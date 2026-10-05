@@ -3,7 +3,6 @@
 import sqlalchemy as sa
 from alembic import op
 
-
 revision = "c1d2e3f4a567"
 down_revision = "fabc45678901"
 branch_labels = None
@@ -38,7 +37,8 @@ def upgrade():
         ("interview_reviews", "feedback"),
     ):
         op.execute(sa.text(f"UPDATE {table_name} SET {column_name} = '' WHERE {column_name} IS NULL"))
-        op.alter_column(table_name, column_name, existing_type=sa.Text(), nullable=False)
+        with op.batch_alter_table(table_name) as batch:
+            batch.alter_column(column_name, existing_type=sa.Text(), nullable=False)
 
 
 def downgrade():
@@ -48,7 +48,8 @@ def downgrade():
         ("interview_reports", "ai_summary"),
         ("interview_reviews", "feedback"),
     ):
-        op.alter_column(table_name, column_name, existing_type=sa.Text(), nullable=True)
+        with op.batch_alter_table(table_name) as batch:
+            batch.alter_column(column_name, existing_type=sa.Text(), nullable=True)
     op.create_index(
         "ix_interview_rounds_job_active",
         "interview_rounds",

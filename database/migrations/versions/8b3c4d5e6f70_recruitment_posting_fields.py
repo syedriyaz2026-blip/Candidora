@@ -1,8 +1,7 @@
 """Add agency verification details and structured recruitment posting fields."""
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "8b3c4d5e6f70"
 down_revision = "7a2b3c4d5e6f"
@@ -36,9 +35,10 @@ def upgrade():
     op.execute(sa.text("UPDATE jobs SET responsibilities = '' WHERE responsibilities IS NULL"))
     op.execute(sa.text("UPDATE jobs SET required_qualifications = '' WHERE required_qualifications IS NULL"))
     op.execute(sa.text("UPDATE jobs SET education = '' WHERE education IS NULL"))
-    op.alter_column("jobs", "responsibilities", existing_type=sa.Text(), nullable=False)
-    op.alter_column("jobs", "required_qualifications", existing_type=sa.Text(), nullable=False)
-    op.alter_column("jobs", "education", existing_type=sa.Text(), nullable=False)
+    with op.batch_alter_table("jobs") as batch:
+        batch.alter_column("responsibilities", existing_type=sa.Text(), nullable=False)
+        batch.alter_column("required_qualifications", existing_type=sa.Text(), nullable=False)
+        batch.alter_column("education", existing_type=sa.Text(), nullable=False)
     op.create_index("ix_jobs_lifecycle_status", "jobs", ["lifecycle_status"], unique=False)
 
 

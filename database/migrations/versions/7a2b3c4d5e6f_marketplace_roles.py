@@ -1,8 +1,7 @@
 """Add explicit account types and moderated agency job postings."""
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "7a2b3c4d5e6f"
 down_revision = "5f1d6c7a8b90"
@@ -49,14 +48,16 @@ def upgrade():
     op.add_column("jobs", sa.Column("approval_status", sa.String(length=30), nullable=False, server_default="APPROVED"))
     op.add_column("jobs", sa.Column("published_at", sa.DateTime(), nullable=True))
     op.add_column("jobs", sa.Column("agency_id", sa.String(length=36), nullable=True))
-    op.create_foreign_key("fk_jobs_agency_id", "jobs", "agencies", ["agency_id"], ["id"], ondelete="SET NULL")
+    with op.batch_alter_table("jobs") as batch:
+        batch.create_foreign_key("fk_jobs_agency_id", "agencies", ["agency_id"], ["id"], ondelete="SET NULL")
     op.create_index("ix_jobs_agency_id", "jobs", ["agency_id"], unique=False)
     op.create_index("ix_jobs_approval_status", "jobs", ["approval_status"], unique=False)
 
 
 def downgrade():
     op.drop_index("ix_jobs_approval_status", table_name="jobs")
-    op.drop_constraint("fk_jobs_agency_id", "jobs", type_="foreignkey")
+    with op.batch_alter_table("jobs") as batch:
+        batch.drop_constraint("fk_jobs_agency_id", type_="foreignkey")
     op.drop_index("ix_jobs_agency_id", table_name="jobs")
     op.drop_column("jobs", "agency_id")
     op.drop_column("jobs", "published_at")

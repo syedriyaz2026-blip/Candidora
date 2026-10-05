@@ -32,11 +32,13 @@ def upgrade():
     op.create_index("ix_recruitment_stages_created_at", "recruitment_stages", ["created_at"], unique=False)
     op.add_column("applications", sa.Column("stage_id", sa.String(length=36), nullable=True))
     op.create_index("ix_applications_stage_id", "applications", ["stage_id"], unique=False)
-    op.create_foreign_key("fk_applications_stage_id", "applications", "recruitment_stages", ["stage_id"], ["id"], ondelete="SET NULL")
+    with op.batch_alter_table("applications") as batch:
+        batch.create_foreign_key("fk_applications_stage_id", "recruitment_stages", ["stage_id"], ["id"], ondelete="SET NULL")
 
 
 def downgrade():
-    op.drop_constraint("fk_applications_stage_id", "applications", type_="foreignkey")
+    with op.batch_alter_table("applications") as batch:
+        batch.drop_constraint("fk_applications_stage_id", type_="foreignkey")
     op.drop_index("ix_applications_stage_id", table_name="applications")
     op.drop_column("applications", "stage_id")
     op.drop_table("recruitment_stages")

@@ -34,11 +34,13 @@ def upgrade():
     op.add_column("job_matches", sa.Column("job_version", sa.Integer(), nullable=False, server_default="1"))
     op.add_column("job_matches", sa.Column("engine_version", sa.String(length=30), nullable=False, server_default="rules-v2"))
     op.add_column("job_matches", sa.Column("input_hash", sa.String(length=64), nullable=False, server_default=""))
-    op.create_foreign_key("fk_job_matches_resume_version", "job_matches", "resume_versions", ["resume_version_id"], ["id"], ondelete="SET NULL")
+    with op.batch_alter_table("job_matches") as batch:
+        batch.create_foreign_key("fk_job_matches_resume_version", "resume_versions", ["resume_version_id"], ["id"], ondelete="SET NULL")
 
 
 def downgrade():
-    op.drop_constraint("fk_job_matches_resume_version", "job_matches", type_="foreignkey")
+    with op.batch_alter_table("job_matches") as batch:
+        batch.drop_constraint("fk_job_matches_resume_version", type_="foreignkey")
     for name in ("input_hash", "engine_version", "job_version", "resume_version_id"):
         op.drop_column("job_matches", name)
     op.drop_column("jobs", "requirements_version")
