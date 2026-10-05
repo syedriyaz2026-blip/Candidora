@@ -1,6 +1,7 @@
-from datetime import timezone
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from backend import models as m
@@ -325,6 +326,28 @@ def schedule_interview(application_id: str, session_id: str, data: s.InterviewSc
     add_event(db, session, "SCHEDULED", user.id, {"scheduled_for": data.scheduled_for.isoformat()})
     db.commit()
     return public(session)
+
+
+@router.get("/applications/{application_id}/interviews/{session_id}/calendar.ics")
+def interview_calendar(application_id: str, session_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    session, application, round_row = candidate_session(db, application_id, user.id, session_id)
+    if session.status != "SCHEDULED" or not session.scheduled_for:
+        raise HTTPException(409, "Only scheduled interviews can be added to a calendar")
+    job = db.get(m.Job, application.job_id)
+    start = session.scheduled_for.replace(tzinfo=timezone.utc)
+    duration = int(round_row.config.get("duration_minutes") or 60)
+    end = start + timedelta(minutes=max(15, min(duration, 480)))
+    stamp = m.utcnow().replace(tzinfo=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    def escape(value):
+        return str(value or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    title = f"Candidora interview · {job.title if job else 'Interview'}"
+    body = escape(round_row.config.get("instructions") or "Review your interview instructions before joining.")
+    content = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Candidora//Interview//EN", "BEGIN:VEVENT",
+        f"UID:{session.id}@candidora", f"DTSTAMP:{stamp}", f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}",
+        f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}", f"SUMMARY:{escape(title)}", f"DESCRIPTION:{body}", "END:VEVENT", "END:VCALENDAR", "",
+    ])
+    return Response(content, media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="candidora-interview-{session.id}.ics"'})
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/start")
