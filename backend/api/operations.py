@@ -594,6 +594,7 @@ def ready(db=Depends(get_db)):
         checks["storage"] = "UNAVAILABLE"
 
     if settings().app_env == "production":
+        checks["antivirus"] = "CONFIGURED" if settings().antivirus_command.strip() else "UNAVAILABLE"
         try:
             client = redis.Redis.from_url(settings().redis_url, socket_connect_timeout=1, socket_timeout=1)
             client.ping()
@@ -603,8 +604,9 @@ def ready(db=Depends(get_db)):
             checks["broker"] = "UNAVAILABLE"
     else:
         checks["broker"] = "NOT_REQUIRED"
+        checks["antivirus"] = "NOT_REQUIRED"
 
-    ready_state = all(value in {"UP", "NOT_REQUIRED"} for value in checks.values())
+    ready_state = all(value in {"UP", "NOT_REQUIRED", "CONFIGURED"} for value in checks.values())
     payload = {"status": "ready" if ready_state else "not_ready", "checks": checks}
     return JSONResponse(payload, status_code=200 if ready_state else 503)
 

@@ -27,9 +27,19 @@ def test_liveness_and_readiness_are_distinct(client):
     assert response.status_code == 200
     assert response.json() == {
         "status": "ready",
-        "checks": {"database": "UP", "storage": "UP", "broker": "NOT_REQUIRED"},
+        "checks": {"database": "UP", "storage": "UP", "broker": "NOT_REQUIRED", "antivirus": "NOT_REQUIRED"},
     }
     assert "DATABASE_URL" not in response.text
+
+
+def test_production_readiness_requires_antivirus_configuration(client, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings(), "app_env", "production")
+    monkeypatch.setattr(settings(), "antivirus_command", "")
+    response = client.get("/api/ready")
+    assert response.status_code == 503
+    assert response.json()["checks"]["antivirus"] == "UNAVAILABLE"
 
 
 def test_password_hash_and_session_cookie(client, user, db):
