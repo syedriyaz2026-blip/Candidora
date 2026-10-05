@@ -11,7 +11,7 @@ OpenAPI generated from `backend.main:app` with the project virtual environment: 
 | Agency | `/api/agency/*`, `/api/public/jobs*` | Membership/approved agency | DB jobs/pipeline/workflows | Tested/partial |
 | Outreach | `/api/connections*`, `/api/emails*` | Candidate owner + consent | DB; optional provider | Fixture tested; live unverified |
 | Operations | scheduler, automation, notifications, dashboard, settings, privacy purpose catalog/consents, export/delete | Authenticated owner | DB/tasks/files | Tested/partial |
-| Admin | `/api/admin/*` | `admin_user` | Moderation/users/workflows/audit | Partial |
+| Admin | `/api/admin/*` including `/api/admin/privacy/retention-eligibility` | `admin_user` | Moderation/users/workflows/audit/read-only retention eligibility | Partial |
 | Health/OAuth | `/api/health`, `/api/ready`, `/api/system-health`, OAuth routes | Health public; system health authenticated; provider flow | DB/optional Redis/provider | Partial |
 
 For exact method/path/schema details, use the generated OpenAPI document from the running app; route source remains authoritative. Response contracts commonly use public-filtered row dictionaries, paginated `{items,total,page,page_size}`, or endpoint-specific objects. Errors use `detail`, with 422 validation, 401/403 auth, 404 ownership/resource, 409 conflicts, 413 size, 429 limits, and 500/503 dependency behavior.

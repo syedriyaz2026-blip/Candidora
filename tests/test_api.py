@@ -181,6 +181,17 @@ def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db)
     assert "user_id" not in result and "properties" not in result
 
 
+def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, db):
+    assert client.get("/api/admin/privacy/retention-eligibility").status_code == 403
+    account = db.get(m.User, user["id"])
+    account.is_admin = True
+    db.commit()
+    result = client.get("/api/admin/privacy/retention-eligibility")
+    assert result.status_code == 200
+    assert result.json()["read_only"] is True
+    assert result.json()["account_count"] >= 0
+
+
 def test_email_verification_is_single_use(client, user, db):
     assert client.get("/api/auth/email-verification").json() == {"verified": False}
     requested = client.post("/api/auth/email-verification/request")

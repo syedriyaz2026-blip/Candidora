@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, select, text, update
 
 from backend import models as m
-from backend import privacy, storage, storage_cleanup
+from backend import privacy, retention, storage, storage_cleanup
 from backend import schemas as s
 from backend.config import settings
 from backend.db import Base, get_db
@@ -208,6 +208,12 @@ def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(
     active = len(activity)
     returning = sum(len(dates) >= 2 for dates in activity.values())
     return {"days": days, "active_users": active, "returning_users": returning, "returning_rate": round(returning / active * 100, 1) if active else 0, "events": len(rows)}
+
+
+@router.get("/admin/privacy/retention-eligibility")
+def retention_eligibility(user=Depends(admin_user), db=Depends(get_db)):
+    result = retention.report(db)
+    return {**result, "account_count": len(result["accounts"]), "resume_count": len(result["resumes"]), "read_only": True}
 
 
 @router.get("/scheduler")
