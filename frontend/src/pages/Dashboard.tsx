@@ -62,6 +62,9 @@ export function Dashboard() {
       setFocusDone({});
     }
   }, [focusDate]);
+  useEffect(() => {
+    void send("/events", { event: "dashboard.viewed", properties: { days } }, "POST").catch(() => undefined);
+  }, []);
   const focusItems = [
     {
       id: "review-actions",
