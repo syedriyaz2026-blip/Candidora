@@ -1137,6 +1137,7 @@ export function Admin() {
                           <Button busy={busy} onClick={() => act(async () => { await send(`/admin/marketplace/jobs/${row.id}/decision`, { decision: "PUBLISHED", note: "Job approved through admin moderation." }); marketplace.reload(); }, "Job published")}>Publish</Button>
                           <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/marketplace/jobs/${row.id}/decision`, { decision: "REJECTED", note: "Job rejected through admin moderation." }); marketplace.reload(); }, "Job rejected")}>Reject</Button>
                         </div>}
+                        {tab === "users" && row.active === false && <Button busy={busy} onClick={() => act(async () => { await send(`/admin/users/${row.id}/role`, { account_type: row.account_type || "candidate", active: true, note: "Account reactivated by platform administrator." }); query.reload(); }, "Account reactivated")}>Reactivate</Button>}
                       </td>
                     </tr>
                   ))}
