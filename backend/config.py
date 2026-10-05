@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     max_upload_mb: int = 8
     antivirus_command: str = ""
+    retention_enforcement_enabled: bool = False
     session_hours: int = 12
     smtp_host: str = ""
     smtp_port: int = 587

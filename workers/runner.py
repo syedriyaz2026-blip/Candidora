@@ -13,6 +13,7 @@ from backend.config import settings
 from backend.db import SessionLocal
 from backend.emailer import deliver
 from backend.outreach_drafts import draft_for_match
+from backend.retention import purge_expired_resumes
 from backend.schemas import JobInput
 from backend.services import (
     create_application,
@@ -27,6 +28,22 @@ from backend.services import (
 from scheduler.service import heartbeat, recover_leases
 
 logger = logging.getLogger(__name__)
+_last_retention_run = None
+
+
+def run_retention_if_due(now=None):
+    """Run the opt-in daily resume retention sweep from the worker process."""
+    global _last_retention_run
+    if not settings().retention_enforcement_enabled:
+        return []
+    now = now or m.utcnow()
+    if _last_retention_run and (now - _last_retention_run).total_seconds() < 86400:
+        return []
+    with SessionLocal() as db:
+        deleted = purge_expired_resumes(db, now=now)
+    _last_retention_run = now
+    logger.info("retention sweep completed deleted_resumes=%s", len(deleted))
+    return deleted
 
 
 def discovery(db, run):
@@ -274,6 +291,7 @@ def main():
             execute_task(task_id)
         for cleanup_id in cleanup_ids:
             execute_storage_cleanup(cleanup_id)
+        run_retention_if_due()
         if args.once:
             return
         time.sleep(5)
