@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     s3_secret_key: str = ""
     allow_registration: bool = True
     max_upload_mb: int = 8
+    antivirus_command: str = ""
     session_hours: int = 12
     smtp_host: str = ""
     smtp_port: int = 587
