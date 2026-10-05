@@ -77,6 +77,20 @@ def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
     assert accepted.status_code == 202
     rejected = client.post("/api/events", json={"event": "raw.resume.content", "properties": {}})
     assert rejected.status_code == 422
+
+
+def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):
+    from backend.config import settings
+    from backend.services import notify
+
+    monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    response = client.put("/api/settings", json={"theme": "light", "email_notifications": True})
+    assert response.status_code == 200
+    notification = notify(db, user["id"], "Queued", "A queued notification", "/dashboard", "info")
+    db.commit()
+    assert notification is not None
+    task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
+    assert task is not None and task.status == "PENDING"
     assert client.get("/api/admin").status_code == 403
 
 

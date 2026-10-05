@@ -11,7 +11,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Matching explanations | Versioned deterministic score with matched/missing/uncertain evidence | Existing and usable |
 | Saved searches | Persisted candidate views plus scheduler-backed daily/weekly in-app alerts | Implemented; provider email delivery remains dependent on configured SMTP |
 | Saved jobs/watchlist | Tenant-scoped save/remove API, authorized saved-only filter, detail action, and Jobs quick view | Implemented |
-| Notification preferences | Settings API, daily summary, match-alert, and email controls | Partial; provider delivery and quiet-hours enforcement remain |
+| Notification preferences | Settings API, daily summary, match-alert, quiet-hours, and worker-backed email delivery | Partial; provider credentials and delivery monitoring remain |
 | Account export/deletion | API and settings UI exist | Partial; backup/provider propagation policy remains |
 | Agency membership | Agency owner/member lifecycle, expiring token invitations, acceptance, and tenant isolation | Partial; broader org administration and provider email delivery remain |
 | Analytics | Candidate/agency dashboards plus allowlisted privacy-filtered product events and admin aggregates | Partial; broader funnel/source attribution and retention reporting remain |
