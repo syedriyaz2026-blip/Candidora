@@ -282,6 +282,7 @@ export function Jobs() {
     }, "Search saved to your workspace");
   };
   const quickViews = [
+    { label: "Saved for later", query: "saved_only=true" },
     { label: "Top matches", query: "min_score=85" },
     { label: "Remote", query: "work_mode=Remote" },
     { label: "Clear view", query: "" },

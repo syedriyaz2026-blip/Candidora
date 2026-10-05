@@ -29,3 +29,4 @@ def test_saved_jobs_are_tenant_scoped_and_deduplicated(client, user):
     assert response.status_code == 200
     assert response.json()["items"] == []
     assert client.get("/api/saved-jobs").json()["items"] == []
+    assert client.get("/api/jobs?saved_only=true").json()["items"] == []

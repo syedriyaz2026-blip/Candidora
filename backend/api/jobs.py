@@ -85,6 +85,7 @@ def jobs(
     source_id: str | None = None,
     min_score: float = Query(default=0, ge=0, le=100),
     work_mode: str = "",
+    saved_only: bool = False,
     show_ignored: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -92,6 +93,11 @@ def jobs(
     db=Depends(get_db),
 ):
     statement = select(m.Job).where(m.Job.user_id == user.id)
+    saved_ids = None
+    if saved_only:
+        saved_setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs"))
+        saved_ids = (saved_setting.value.get("items", []) if saved_setting else [])
+        statement = statement.where(m.Job.id.in_(saved_ids)) if saved_ids else statement.where(m.Job.id == "__no_saved_jobs__")
     if not show_ignored:
         statement = statement.where(m.Job.ignored.is_(False))
     if q:
@@ -119,6 +125,8 @@ def jobs(
         public_statement = select(m.Job).where(
             m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED", m.Job.ignored.is_(False)
         )
+        if saved_only:
+            public_statement = public_statement.where(m.Job.id.in_(saved_ids or ["__no_saved_jobs__"]))
         if q:
             text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
             public_statement = public_statement.where(m.Job.title.ilike(text, escape="\\") | m.Job.company.ilike(text, escape="\\") | m.Job.location.ilike(text, escape="\\"))
