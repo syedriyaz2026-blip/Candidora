@@ -104,7 +104,7 @@ export function AgencyDashboard() {
               <td>{application.candidate?.name || application.candidate?.email || "Candidate"}</td>
               <td>{application.job?.title || "—"}</td>
               <td>{application.match ? `${application.match.score}%` : "Not processed"}</td>
-              <td>{application.interview ? `${application.interview.status} ${application.interview.report?.objective_summary || ""}` : "Not started"}</td>
+              <td>{application.interview ? <><span>{`${application.interview.status} ${application.interview.report?.objective_summary || ""}`}</span>{application.interview.status === "SCHEDULED" && <a className="button ghost compact" href={`/api/agency/interviews/${application.interview.id}/calendar.ics`}>Calendar</a>}</> : "Not started"}</td>
               <td>{explanation.mandatory_missing?.join(", ") || "None recorded"}</td>
               <td>{application.interview?.status === "AWAITING_REVIEW" ? (() => {
                 const draft = reviewDrafts[application.interview.id] || { score: "", feedback: "" };
