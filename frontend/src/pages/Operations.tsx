@@ -676,6 +676,8 @@ export function Settings({
   const matching = useQuery("/matching");
   const preferences = useQuery("/settings");
   const [dailySummary, setDailySummary] = useState(true);
+  const [highMatchNotifications, setHighMatchNotifications] = useState(true);
+  const [emailNotifications, setEmailNotifications] = useState(false);
     const sessions = useQuery<Row[]>("/auth/sessions");
     const loginHistory = useQuery<Row[]>("/auth/login-history");
   const { act, busy } = useAction();
@@ -690,7 +692,20 @@ export function Settings({
   useEffect(() => {
     if (preferences.data)
       setDailySummary(preferences.data.preferences?.daily_summary ?? true);
+    if (preferences.data) {
+      setHighMatchNotifications(preferences.data.preferences?.high_match_notifications ?? true);
+      setEmailNotifications(preferences.data.preferences?.email_notifications ?? false);
+    }
   }, [preferences.data]);
+  const savePreferences = (next: Partial<{ theme: "light" | "dark"; daily_summary: boolean; high_match_notifications: boolean; email_notifications: boolean }>) =>
+    act(async () => {
+      await send(
+        "/settings",
+        { theme: dark ? "dark" : "light", daily_summary: dailySummary, high_match_notifications: highMatchNotifications, email_notifications: emailNotifications, ...next },
+        "PUT",
+      );
+      preferences.reload();
+    }, "Notification preferences saved");
   const total = Object.values(weights).reduce((a, b) => a + b, 0);
   const exportData = () =>
     act(async () => {
@@ -815,17 +830,7 @@ export function Settings({
                 checked={dark}
                 onChange={(value) => {
                   setDark(value);
-                  act(async () => {
-                    await send(
-                      "/settings",
-                      {
-                        theme: value ? "dark" : "light",
-                        daily_summary: dailySummary,
-                        high_match_notifications: true,
-                      },
-                      "PUT",
-                    );
-                  }, "Appearance saved");
+                    savePreferences({ theme: value ? "dark" : "light" });
                 }}
                 label="Dark appearance"
               />
@@ -838,21 +843,19 @@ export function Settings({
               <Toggle
                 checked={dailySummary}
                 label="Daily summary"
-                onChange={(value) =>
-                  act(async () => {
-                    await send(
-                      "/settings",
-                      {
-                        theme: dark ? "dark" : "light",
-                        daily_summary: value,
-                        high_match_notifications: true,
-                      },
-                      "PUT",
-                    );
-                    setDailySummary(value);
-                  }, "Summary preference saved")
-                }
+                onChange={(value) => {
+                  setDailySummary(value);
+                  savePreferences({ daily_summary: value });
+                }}
               />
+            </div>
+            <div className="setting-row">
+              <div><strong>Match alerts</strong><p>Get notified when a role strongly matches your profile.</p></div>
+              <Toggle checked={highMatchNotifications} label="Match alerts" onChange={(value) => { setHighMatchNotifications(value); savePreferences({ high_match_notifications: value }); }} />
+            </div>
+            <div className="setting-row">
+              <div><strong>Email notifications</strong><p>Send eligible notifications to your account email when email delivery is configured.</p></div>
+              <Toggle checked={emailNotifications} label="Email notifications" onChange={(value) => { setEmailNotifications(value); savePreferences({ email_notifications: value }); }} />
             </div>
             <Link className="text-link" to="/notifications">
               Open notification center <ArrowRight size={14} />
