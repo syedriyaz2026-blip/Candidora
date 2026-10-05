@@ -1008,6 +1008,7 @@ export function Admin() {
   const workflows = useQuery<Row[]>("/admin/workflows");
   const agencies = useQuery<Row[]>("/admin/agencies");
   const marketplace = useQuery<{ items: Row[]; total: number }>("/admin/marketplace/jobs");
+  const productEvents = useQuery<{ events: Row[] }>("/admin/analytics/events");
   const { act, busy } = useAction();
   const [tab, setTab] = useState("audit");
   if (!user.is_admin)
@@ -1049,6 +1050,9 @@ export function Admin() {
         <Panel title="Offers"><strong className="stat-value">{metrics.data?.offers?.SENT ?? 0}</strong><p className="muted">Awaiting candidate response · Accepted: {metrics.data?.offers?.ACCEPTED ?? 0} · Declined: {metrics.data?.offers?.DECLINED ?? 0}</p></Panel>
         <Panel title="Operations"><strong className="stat-value">{metrics.data?.failed_workflows ?? "—"}</strong><p className="muted">Failed workflows · Notification failures: {metrics.data?.notification_failures ?? "—"}</p></Panel>
       </div>
+      <Panel title="Product activity" subtitle="Allowlisted events from users who have not opted out of analytics.">
+        {productEvents.data?.events?.length ? <div className="table-wrap"><table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody>{productEvents.data.events.slice(0, 8).map((event) => <tr key={event.event}><td>{event.event}</td><td>{event.count}</td></tr>)}</tbody></table></div> : <Empty title="No product events yet" text="Privacy-safe event activity will appear here." />}
+      </Panel>
       <Panel>
         <LoadState
           loading={tab === "agencies" ? agencies.loading : tab === "marketplace" ? marketplace.loading : tab === "workflows" ? workflows.loading : query.loading}
