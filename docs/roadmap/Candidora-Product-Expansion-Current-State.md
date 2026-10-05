@@ -7,7 +7,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Candidate onboarding | Dashboard setup checklist added in `frontend/src/pages/Dashboard.tsx` | Implemented locally |
 | Application timeline | `ApplicationEvent`, detailed application API, and timeline UI in `Jobs.tsx` | Existing and usable |
 | Agency pipeline | Configurable stages, grouped pipeline API, stage movement, decisions, offers | Existing and usable |
-| Interview workflow | Candidate and agency sessions, consent/readiness, completion evidence, agency review, candidate/agency calendar export, and scheduler reminders | Partial; provider calendar synchronization remains |
+| Interview workflow | Candidate and agency sessions, consent/readiness history, completion evidence, agency review, candidate/agency calendar export, and scheduler reminders | Partial; provider calendar synchronization remains |
 | Matching explanations | Versioned deterministic score with matched/missing/uncertain evidence | Existing and usable |
 | Skills-gap guidance | Tenant-scoped role endpoint and per-role coverage display | Implemented |
 | Saved searches | Persisted candidate views plus scheduler-backed daily/weekly in-app alerts | Implemented; provider email delivery remains dependent on configured SMTP |

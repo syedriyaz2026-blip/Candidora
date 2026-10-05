@@ -120,7 +120,9 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     sessions = client.get(f"/api/applications/{application_id}/interviews")
     assert sessions.status_code == 200 and len(sessions.json()) == 1
     session_id = sessions.json()[0]["id"]
-    assert client.post(f"/api/applications/{application_id}/interviews/{session_id}/start").status_code == 200
+    started = client.post(f"/api/applications/{application_id}/interviews/{session_id}/start")
+    assert started.status_code == 200
+    assert started.json()["evidence"]["consent"] is False
     progress = client.post(f"/api/applications/{application_id}/interviews/{session_id}/progress", json={"completed_tasks": ["screen-introduction"], "responses": {"motivation": "Backend systems"}})
     assert progress.status_code == 200
     incomplete = client.post(f"/api/applications/{application_id}/interviews/{session_id}/complete", json={"idempotency_key": "screen-attempt-1", "evidence": {}, "result": {}})

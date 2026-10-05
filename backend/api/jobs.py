@@ -386,7 +386,13 @@ def start_interview(application_id: str, session_id: str, data: s.InterviewStart
 
         session.expires_at = m.utcnow() + timedelta(minutes=duration_minutes)
     session.evidence = {**session.evidence, "consent": data.consent, "readiness": data.readiness}
-    add_event(db, session, "STARTED", user.id, {"interview_type": round_row.interview_type})
+    add_event(
+        db,
+        session,
+        "STARTED",
+        user.id,
+        {"interview_type": round_row.interview_type, "consent": bool(data.consent), "readiness": data.readiness},
+    )
     db.commit()
     return public(session) | {"round": public(round_row), "instructions": round_row.config.get("instructions", "Review the instructions and submit only the permitted evidence."), "tasks": round_row.config.get("tasks", []), "questions": round_row.config.get("questions", [])}
 
