@@ -67,7 +67,7 @@ Executed for static checks:
 .venv\Scripts\ruff.exe format --check backend workers scheduler tests scripts
 ```
 
-Observed results: Alembic head `i12345678901`; backend tests completed with the existing Starlette/httpx deprecation warning; frontend tests passed 7 tests; frontend build passed; Ruff lint passed; Ruff format check reported 16 files requiring formatting. MySQL migration, Docker/Redis/Celery, browser E2E, live provider, backup/restore, and production deployment were not claimed as verified.
+Observed results: Alembic head `l12345678901`; backend tests, the isolated 114-test MySQL suite, frontend tests/build, and application lint passed. Fresh SQLite and MySQL migration upgrade/downgrade/drift checks passed. Docker/Redis/Celery runtime, browser E2E, live provider, backup/restore drill, and production deployment remain unverified.
 
 ## Prompt 155 — secure file handling
 
@@ -85,7 +85,7 @@ Observed results: Alembic head `i12345678901`; backend tests completed with the 
 |---|---|---|---|
 | In-app event consistency | PASS locally | Business handlers, `notify()`, API notification tests | Verify under MySQL concurrency |
 | Email state and ambiguity | PARTIAL | `backend/emailer.py`, `workers/runner.py`, and tests cover consent re-check, opt-out suppression, and ambiguous-send action-required state | Run approved provider sandbox and bounce/suppression tests |
-| Duplicate notification creation | PARTIAL | Deterministic dedupe lookup; no unique `(user_id, dedupe_key)` constraint | Run read-only duplicate diagnostic, then decide migration |
+| Duplicate notification creation | PARTIAL | Deterministic dedupe lookup plus unique `(user_id, dedupe_key)` index for non-null keys; legacy null-key notifications remain supported | Monitor migration and verify multi-worker contention under production-like load |
 | Worker/retry reliability | PARTIAL | `workers/runner.py`, bounded task attempts, opt-out/inactive-account suppression | Verify broker, multi-worker crash recovery, and queue monitoring |
 
 ## Prompt 158 — audit trails and security events
