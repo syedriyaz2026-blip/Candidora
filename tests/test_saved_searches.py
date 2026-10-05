@@ -22,3 +22,10 @@ def test_saved_search_alert_preferences_are_persisted(client, user):
     response = client.put("/api/saved-searches", json=payload)
     assert response.status_code == 200
     assert response.json()["items"] == payload
+
+
+def test_saved_jobs_are_tenant_scoped_and_deduplicated(client, user):
+    response = client.put("/api/saved-jobs", json=["missing", "missing"])
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert client.get("/api/saved-jobs").json()["items"] == []

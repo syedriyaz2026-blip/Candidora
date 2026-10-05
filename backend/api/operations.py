@@ -495,6 +495,33 @@ def saved_searches(user=Depends(current_user), db=Depends(get_db)):
     return {"items": row.value.get("items", []) if row else []}
 
 
+@router.get("/saved-jobs")
+def saved_jobs(user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs"))
+    return {"items": row.value.get("items", []) if row else []}
+
+
+@router.put("/saved-jobs")
+def save_jobs(data: list[str], user=Depends(current_user), db=Depends(get_db)):
+    items = list(dict.fromkeys(data))[:100]
+    if items:
+        visible = db.scalars(
+            select(m.Job.id).where(
+                m.Job.id.in_(items),
+                (m.Job.user_id == user.id)
+                | ((m.Job.posting_type == "AGENCY") & (m.Job.lifecycle_status == "PUBLISHED") & (m.Job.approval_status == "APPROVED")),
+            )
+        ).all()
+        items = [job_id for job_id in items if job_id in set(visible)]
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs"))
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="saved_jobs")
+        db.add(row)
+    row.value = {"items": items}
+    db.commit()
+    return {"items": items}
+
+
 @router.put("/saved-searches")
 def save_saved_searches(data: list[s.SavedSearchInput], user=Depends(current_user), db=Depends(get_db)):
     if len(data) > 10:

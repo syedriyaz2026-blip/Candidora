@@ -579,8 +579,16 @@ function ContactSuggestions({ jobId }: { jobId: string }) {
 export function JobDetail() {
   const { id } = useParams();
   const query = useQuery<Row>("/jobs/" + id);
+  const savedJobs = useQuery<{ items: string[] }>("/saved-jobs");
   const [shortlist, setShortlist] = useState(false);
+  const { act } = useAction();
   const job = query.data;
+  const isSaved = Boolean(id && savedJobs.data?.items.includes(id));
+  const toggleSaved = () => {
+    if (!id) return;
+    const items = isSaved ? savedJobs.data!.items.filter((item) => item !== id) : [...(savedJobs.data?.items || []), id];
+    act(async () => { await send("/saved-jobs", items, "PUT"); savedJobs.reload(); }, isSaved ? "Removed from your watchlist" : "Saved to your watchlist");
+  };
   return (
     <>
       <Link to="/jobs" className="back-link">
@@ -611,9 +619,10 @@ export function JobDetail() {
                   View application <ArrowRight size={16} />
                 </Link>
               ) : (
-                <Button onClick={() => setShortlist(true)}>
-                  <BookmarkPlus size={16} /> Shortlist
-                </Button>
+                <div className="inline-actions">
+                  <Button variant="secondary" onClick={toggleSaved}><BookmarkPlus size={16} /> {isSaved ? "Saved" : "Save for later"}</Button>
+                  <Button onClick={() => setShortlist(true)}><BookmarkPlus size={16} /> Shortlist</Button>
+                </div>
               )}
             </PageHeader>
             <div className="detail-grid">
