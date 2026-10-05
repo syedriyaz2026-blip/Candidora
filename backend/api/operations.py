@@ -110,6 +110,22 @@ def recruitment_source_attribution(days: int = Query(default=90, ge=1, le=730), 
     return {"days": days, "sources": [{"source": source, "applications": count} for source, count in rows]}
 
 
+@router.get("/admin/analytics/retention")
+def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
+    cutoff = m.utcnow() - timedelta(days=days)
+    rows = db.execute(
+        select(m.Audit.user_id, m.Audit.created_at)
+        .where(m.Audit.action.like("product.%"), m.Audit.created_at >= cutoff)
+        .limit(100000)
+    ).all()
+    activity = {}
+    for user_id, created_at in rows:
+        activity.setdefault(user_id, set()).add(created_at.date())
+    active = len(activity)
+    returning = sum(len(dates) >= 2 for dates in activity.values())
+    return {"days": days, "active_users": active, "returning_users": returning, "returning_rate": round(returning / active * 100, 1) if active else 0, "events": len(rows)}
+
+
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]

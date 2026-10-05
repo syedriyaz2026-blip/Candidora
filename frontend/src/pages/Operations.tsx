@@ -1017,6 +1017,7 @@ export function Admin() {
   const delivery = useQuery<{ statuses: Record<string, number>; oldest_pending_at: string | null; failed: number }>("/admin/analytics/notification-delivery");
   const funnel = useQuery<{ counts: Record<string, number>; conversion: Record<string, number> }>("/admin/analytics/funnel");
   const sources = useQuery<{ sources: Array<{ source: string; applications: number }> }>("/admin/analytics/sources");
+  const retention = useQuery<{ active_users: number; returning_users: number; returning_rate: number; events: number }>("/admin/analytics/retention");
   const { act, busy } = useAction();
   const [tab, setTab] = useState("audit");
   if (!user.is_admin)
@@ -1071,6 +1072,9 @@ export function Admin() {
       </Panel>
       <Panel title="Application sources" subtitle="Distinct applications attributed to configured job-source adapters.">
         {sources.data?.sources?.length ? <div className="table-wrap"><table><thead><tr><th>Source</th><th>Applications</th></tr></thead><tbody>{sources.data.sources.slice(0, 8).map((item) => <tr key={item.source}><td>{item.source}</td><td>{item.applications}</td></tr>)}</tbody></table></div> : <Empty title="No source attribution yet" text="Applications will be attributed when imported jobs have source mappings." />}
+      </Panel>
+      <Panel title="Product retention" subtitle="Aggregate activity over the last 30 days from privacy-safe product events.">
+        <div className="stats-grid compact-grid"><div><strong className="stat-value">{retention.data?.active_users ?? 0}</strong><p className="muted">Active users</p></div><div><strong className="stat-value">{retention.data?.returning_users ?? 0}</strong><p className="muted">Returning users</p></div><div><strong className="stat-value">{retention.data?.returning_rate ?? 0}%</strong><p className="muted">Returning rate</p></div></div>
       </Panel>
       <Panel>
         <LoadState
