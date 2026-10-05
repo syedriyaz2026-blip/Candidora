@@ -1,4 +1,5 @@
 import hashlib
+import time
 from datetime import timezone
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +19,11 @@ from backend.services import enqueue_run, rematch_candidate
 from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api", tags=["Workspace configuration"])
+
+
+def signed_resume_token(row):
+    import jwt
+    return jwt.encode({"purpose": "resume_download", "sub": row.user_id, "resume": row.id, "exp": int(time.time()) + 600}, settings().jwt_secret, algorithm="HS256")
 
 
 def utc_naive(value):
@@ -161,6 +167,32 @@ def download_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get
         media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"},
     )
+
+
+@router.post("/resumes/{resume_id}/download-link")
+def resume_download_link(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    row = owned(db, m.Resume, resume_id, user.id)
+    if not storage.exists(row.storage_key):
+        raise HTTPException(404, "Resume file is missing; upload it again")
+    audit(db, user.id, "resume.download_link.created", row.id)
+    db.commit()
+    return {"url": "/api/resumes/download/" + signed_resume_token(row), "expires_in": 600}
+
+
+@router.get("/resumes/download/{token}")
+def download_resume_by_token(token: str, db=Depends(get_db)):
+    import jwt
+    try:
+        payload = jwt.decode(token, settings().jwt_secret, algorithms=["HS256"])
+        if payload.get("purpose") != "resume_download":
+            raise ValueError
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(404, "Download link is invalid or expired") from None
+    row = db.scalar(select(m.Resume).where(m.Resume.id == payload.get("resume"), m.Resume.user_id == payload.get("sub")))
+    if not row or not storage.exists(row.storage_key):
+        raise HTTPException(404, "Resume file is unavailable")
+    from urllib.parse import quote
+    return Response(storage.get(row.storage_key), media_type="application/octet-stream", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"})
 
 
 @router.delete("/resumes/{resume_id}")
