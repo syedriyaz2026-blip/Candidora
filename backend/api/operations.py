@@ -604,6 +604,9 @@ def save_settings(data: Preferences, user=Depends(current_user), db=Depends(get_
     row.value = data.model_dump()
     if not data.email_notifications:
         row.value.pop("email_notifications", None)
+    for key in ("quiet_hours_start", "quiet_hours_end"):
+        if row.value.get(key) is None:
+            row.value.pop(key, None)
     db.commit()
     return {"preferences": row.value}
 
