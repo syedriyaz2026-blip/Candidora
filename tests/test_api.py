@@ -136,6 +136,8 @@ def test_email_verification_is_single_use(client, user, db):
     confirmed = client.post("/api/auth/email-verification/confirm", json={"token": token})
     assert confirmed.status_code == 200 and confirmed.json()["verified"] is True
     assert client.post("/api/auth/email-verification/confirm", json={"token": token}).status_code == 400
+    results = [client.post("/api/auth/email-verification/request").status_code for _ in range(5)]
+    assert results[-1] == 429
 
 
 def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):

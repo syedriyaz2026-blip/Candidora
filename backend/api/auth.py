@@ -23,7 +23,7 @@ from backend.security import (
     password_hasher,
     public,
 )
-from backend.services import notify
+from backend.services import notify, quota
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -131,8 +131,9 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
 
 
 @router.post("/password/recovery")
-def request_password_recovery(data: s.PasswordRecoveryRequest, db=Depends(get_db)):
+def request_password_recovery(data: s.PasswordRecoveryRequest, request: Request, db=Depends(get_db)):
     """Create a single-use, short-lived recovery request without disclosing account existence."""
+    check_auth_rate(db, request)
     user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower(), m.User.active.is_(True)))
     if user:
         token = jwt.encode({"sub": user.id, "purpose": "password_recovery", "exp": int(time.time()) + 900, "nonce": secrets.token_urlsafe(16)}, settings().jwt_secret, algorithm="HS256")
@@ -155,6 +156,7 @@ def email_verification_status(user=Depends(current_user), db=Depends(get_db)):
 
 @router.post("/email-verification/request")
 def request_email_verification(user=Depends(current_user), db=Depends(get_db)):
+    quota(db, user.id, "email-verification", 5, hourly=True)
     token = verification_token(user)
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification"))
     if not row:
