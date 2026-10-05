@@ -143,6 +143,20 @@ def test_consent_ledger_is_append_only_and_owner_scoped(client, user, db):
     assert db.query(m.ConsentRecord).count() == 2
 
 
+def test_privacy_purpose_catalog_and_consent_validation(client, user):
+    catalog = client.get("/api/privacy/purposes")
+    assert catalog.status_code == 200
+    assert {item["purpose"] for item in catalog.json()["items"]} >= {"product_analytics", "candidate_matching"}
+    assert client.post(
+        "/api/privacy/consents",
+        json={"purpose": "unknown-purpose", "version": "2026-01", "source": "settings"},
+    ).status_code == 422
+    assert client.post(
+        "/api/privacy/consents",
+        json={"purpose": "product_analytics", "version": "old", "source": "settings"},
+    ).status_code == 422
+
+
 def test_consent_history_is_tenant_isolated(client, user):
     created = client.post(
         "/api/privacy/consents",

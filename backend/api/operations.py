@@ -6,8 +6,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, select, text, update
 
 from backend import models as m
+from backend import privacy, storage
 from backend import schemas as s
-from backend import storage
 from backend.config import settings
 from backend.db import Base, get_db
 from backend.security import admin_user, audit, current_user, owned, password_hasher, public
@@ -39,6 +39,11 @@ def record_product_event(data: s.ProductEventInput, user=Depends(current_user), 
 def get_privacy_preferences(user=Depends(current_user), db=Depends(get_db)):
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy"))
     return {"privacy": row.value if row else {"analytics_opt_out": False, "retention_days": 365}}
+
+
+@router.get("/privacy/purposes")
+def list_privacy_purposes(user=Depends(current_user)):
+    return {"items": [privacy.purpose_payload(purpose) for purpose in privacy.PURPOSES]}
 
 
 @router.put("/privacy")
@@ -90,6 +95,11 @@ def current_consents(user=Depends(current_user), db=Depends(get_db)):
 
 @router.post("/privacy/consents", status_code=201)
 def record_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(get_db)):
+    purpose = privacy.PURPOSE_BY_KEY.get(data.purpose)
+    if not purpose:
+        raise HTTPException(422, "Unknown privacy purpose")
+    if data.version != purpose.version:
+        raise HTTPException(422, "Unsupported privacy purpose version")
     row = m.ConsentRecord(
         user_id=user.id,
         purpose=data.purpose,
@@ -107,6 +117,11 @@ def record_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(
 
 @router.post("/privacy/consents/revoke", status_code=201)
 def revoke_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(get_db)):
+    purpose = privacy.PURPOSE_BY_KEY.get(data.purpose)
+    if not purpose:
+        raise HTTPException(422, "Unknown privacy purpose")
+    if data.version != purpose.version:
+        raise HTTPException(422, "Unsupported privacy purpose version")
     row = m.ConsentRecord(
         user_id=user.id,
         purpose=data.purpose,

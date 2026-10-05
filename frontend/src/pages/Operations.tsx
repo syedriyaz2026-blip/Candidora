@@ -678,6 +678,7 @@ export function Settings({
   const mfaStatus = useQuery<{ enabled: boolean }>("/auth/mfa");
   const emailVerification = useQuery<{ verified: boolean }>("/auth/email-verification");
   const privacy = useQuery<{ privacy: { analytics_opt_out: boolean; retention_days: number } }>("/privacy");
+  const privacyPurposes = useQuery<{ items: Array<{ purpose: string; label: string; description: string; version: string }> }>("/privacy/purposes");
   const consents = useQuery<{ items: Array<{ id: string; purpose: string; version: string; action: string; source: string; created_at: string }> }>("/privacy/consents");
   const currentConsents = useQuery<{ items: Array<{ purpose: string; version: string; action: string }> }>("/privacy/consents/current");
   const [dailySummary, setDailySummary] = useState(true);
@@ -905,12 +906,12 @@ export function Settings({
               <div><strong>Active consent choices</strong><p>Current purpose and version decisions used by the workspace.</p></div>
               <span className="muted">{currentConsents.data?.items.filter((consent) => consent.action === "GRANTED").length ?? 0} active</span>
             </div>
-            {currentConsents.data?.items.map((consent) => <div className="setting-row" key={consent.purpose}><div><strong>{consent.purpose}</strong><p>{consent.action} · version {consent.version}</p></div></div>)}
+            {currentConsents.data?.items.map((consent) => { const purpose = privacyPurposes.data?.items.find((item) => item.purpose === consent.purpose); return <div className="setting-row" key={consent.purpose}><div><strong>{purpose?.label ?? consent.purpose}</strong><p>{purpose?.description ?? "Recorded privacy purpose"} · {consent.action} · version {consent.version}</p></div></div>; })}
             <div className="setting-row">
               <div><strong>Consent history</strong><p>Review the purpose and version of your recorded privacy choices.</p></div>
               <span className="muted">{consents.data?.items.length ?? 0} events</span>
             </div>
-            {consents.data?.items.slice(0, 4).map((consent) => <div className="setting-row" key={consent.id}><div><strong>{consent.purpose}</strong><p>{consent.action} · version {consent.version} · {consent.source}</p></div><span className="muted">{date(consent.created_at)}</span></div>)}
+            {consents.data?.items.slice(0, 4).map((consent) => { const purpose = privacyPurposes.data?.items.find((item) => item.purpose === consent.purpose); return <div className="setting-row" key={consent.id}><div><strong>{purpose?.label ?? consent.purpose}</strong><p>{consent.action} · version {consent.version} · {consent.source}</p></div><span className="muted">{date(consent.created_at)}</span></div>; })}
             <div className="setting-row"><div><strong>Retention intent</strong><p>Record how long you want account data retained for future lifecycle and deletion workflows.</p></div><div className="inline-actions"><input aria-label="Retention days" type="number" min={30} max={3650} value={retentionDays} onChange={(event) => setRetentionDays(Number(event.target.value))} /><Button variant="secondary" onClick={() => act(async () => { await send("/privacy", { analytics_opt_out: analyticsOptOut, retention_days: retentionDays }, "PUT"); privacy.reload(); }, "Retention preference saved")}>Save</Button></div></div>
             <div className="danger-zone">
               <strong>Delete your account</strong>
