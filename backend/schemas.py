@@ -21,6 +21,11 @@ class Login(Input):
     password: str = Field(min_length=10, max_length=128)
 
 
+class MfaCode(Input):
+    code: str = Field(pattern=r"^\d{6}$")
+    challenge: str | None = None
+
+
 class Register(Login):
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal["candidate", "agency"] = "candidate"

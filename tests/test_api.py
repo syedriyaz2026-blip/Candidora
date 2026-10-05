@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from backend import mfa
 from backend import models as m
 from backend.main import app
 from backend.security import decrypt
@@ -54,6 +55,20 @@ def test_notification_quiet_hours_preferences_validate_and_persist(client, user)
     assert response.json()["preferences"]["quiet_hours_start"] == "22:00"
     invalid = client.put("/api/settings", json={"theme": "light", "quiet_hours_start": "25:00", "quiet_hours_end": "07:00"})
     assert invalid.status_code == 422
+
+
+def test_mfa_setup_enable_and_login_challenge(client, user):
+    setup = client.post("/api/auth/mfa/setup")
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    enabled = client.post("/api/auth/mfa/enable", json={"code": mfa.code(secret)})
+    assert enabled.status_code == 200
+    client.post("/api/auth/logout")
+    login = client.post("/api/auth/login", json={"email": user["email"], "password": "Test-password-31415!"})
+    assert login.status_code == 200 and login.json()["mfa_required"] is True
+    verified = client.post("/api/auth/mfa/verify", json={"challenge": login.json()["challenge"], "code": mfa.code(secret)})
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["user"]["id"] == user["id"]
     assert client.get("/api/admin").status_code == 403
 
 

@@ -103,6 +103,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const [form, setForm] = useState({ email: "", password: "", name: "", account_type: "candidate" });
   return (
     <main className="login-screen">
@@ -156,14 +158,15 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               setBusy(true);
               setError("");
               try {
-                onLogin(
-                  await send(
-                    "/auth/" + (register ? "register" : "login"),
-                    register
-                      ? form
-                      : { email: form.email, password: form.password },
-                  ),
+                const result = await send(
+                  mfaChallenge ? "/auth/mfa/verify" : "/auth/" + (register ? "register" : "login"),
+                  mfaChallenge ? { challenge: mfaChallenge, code: mfaCode } : register ? form : { email: form.email, password: form.password },
                 );
+                if (result.mfa_required) {
+                  setMfaChallenge(result.challenge);
+                  return;
+                }
+                onLogin(result);
               } catch (err) {
                 setError((err as Error).message);
               } finally {
@@ -203,6 +206,7 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Field>
+            {!register && mfaChallenge && <Field label="Authenticator code" hint="Enter the 6-digit code from your authenticator app."><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></Field>}
             <Field
               label="Password"
               hint={register ? "At least 10 characters." : undefined}

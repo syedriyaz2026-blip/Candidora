@@ -675,6 +675,7 @@ export function Settings({
 }) {
   const matching = useQuery("/matching");
   const preferences = useQuery("/settings");
+  const mfaStatus = useQuery<{ enabled: boolean }>("/auth/mfa");
   const [dailySummary, setDailySummary] = useState(true);
   const [highMatchNotifications, setHighMatchNotifications] = useState(true);
   const [emailNotifications, setEmailNotifications] = useState(false);
@@ -688,6 +689,8 @@ export function Settings({
   const [deleting, setDeleting] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [mfaSecret, setMfaSecret] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   useEffect(() => {
     if (matching.data) setWeights(matching.data.weights);
   }, [matching.data]);
@@ -894,6 +897,11 @@ export function Settings({
                 <Trash2 size={15} /> Delete account
               </Button>
             </div>
+          </Panel>
+          <Panel title="Two-step sign-in" subtitle="Protect your account with an authenticator app.">
+            {mfaStatus.data?.enabled ? <div className="setting-row"><div><strong>MFA is enabled</strong><p>Authenticator verification is required when you sign in.</p></div><div className="inline-actions"><input aria-label="Disable MFA code" inputMode="numeric" pattern="[0-9]{6}" placeholder="6-digit code" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} /><Button variant="secondary" onClick={() => act(async () => { await send("/auth/mfa", { code: mfaCode }, "DELETE"); setMfaCode(""); mfaStatus.reload(); }, "MFA disabled")}>Disable</Button></div></div> : <>
+              {!mfaSecret ? <Button variant="secondary" onClick={() => act(async () => { const result = await send("/auth/mfa/setup"); setMfaSecret(result.secret); }, "MFA setup started")}>Set up authenticator</Button> : <div className="form-grid compact-grid"><p className="muted">Add this secret to your authenticator app: <strong>{mfaSecret}</strong></p><Field label="Authenticator code"><input inputMode="numeric" pattern="[0-9]{6}" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} /></Field><Button onClick={() => act(async () => { await send("/auth/mfa/enable", { code: mfaCode }); setMfaSecret(""); setMfaCode(""); mfaStatus.reload(); }, "MFA enabled")}>Confirm MFA</Button></div>}
+            </>}
           </Panel>
           <Panel title="Active sessions">
             {sessions.data?.map((session) => (

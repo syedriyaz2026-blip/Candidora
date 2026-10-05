@@ -1,12 +1,26 @@
+import time
+
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from backend import mfa
 from backend import models as m
 from backend import schemas as s
 from backend.config import settings
 from backend.db import get_db
-from backend.security import DUMMY_HASH, audit, check_auth_rate, current_user, make_session, password_hasher, public
+from backend.security import (
+    DUMMY_HASH,
+    audit,
+    check_auth_rate,
+    current_user,
+    decrypt,
+    encrypt,
+    make_session,
+    password_hasher,
+    public,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -75,6 +89,10 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     valid = password_hasher.verify(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not valid or not user.active:
         raise HTTPException(401, "Email or password is incorrect")
+    mfa_setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    if mfa_setting and mfa_setting.value.get("enabled"):
+        challenge = jwt.encode({"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300}, settings().jwt_secret, algorithm="HS256")
+        return {"mfa_required": True, "challenge": challenge}
     session = make_session(db, user, response)
     audit(
         db,
@@ -86,6 +104,64 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     )
     db.commit()
     return {"user": public(user), "csrf": session.csrf}
+
+
+@router.post("/mfa/verify")
+def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
+    try:
+        payload = jwt.decode(data.challenge or "", settings().jwt_secret, algorithms=["HS256"])
+        if payload.get("purpose") != "mfa":
+            raise ValueError
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(401, "MFA challenge expired") from None
+    user = db.get(m.User, payload.get("sub"))
+    setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")) if user else None
+    if not user or not user.active or not setting or not mfa.verify(decrypt(setting.value["secret"]).decode(), data.code):
+        raise HTTPException(401, "MFA code is incorrect")
+    session = make_session(db, user, response)
+    audit(db, user.id, "auth.mfa.login", session.id)
+    db.commit()
+    return {"user": public(user), "csrf": session.csrf}
+
+
+@router.post("/mfa/setup")
+def setup_mfa(user=Depends(current_user), db=Depends(get_db)):
+    secret = mfa.new_secret()
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="mfa")
+        db.add(row)
+    row.value = {"enabled": False, "secret": encrypt(secret.encode())}
+    db.commit()
+    return {"secret": secret, "otpauth": f"otpauth://totp/Candidora:{user.email}?secret={secret}&issuer=Candidora"}
+
+
+@router.get("/mfa")
+def mfa_status(user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    return {"enabled": bool(row and row.value.get("enabled"))}
+
+
+@router.post("/mfa/enable")
+def enable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    if not row or not mfa.verify(decrypt(row.value.get("secret", "")).decode(), data.code):
+        raise HTTPException(422, "Enter the current code from your authenticator")
+    row.value = {**row.value, "enabled": True}
+    audit(db, user.id, "auth.mfa.enabled", user.id)
+    db.commit()
+    return {"enabled": True}
+
+
+@router.delete("/mfa")
+def disable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    if not row or not mfa.verify(decrypt(row.value.get("secret", "")).decode(), data.code):
+        raise HTTPException(403, "Enter the current code to disable MFA")
+    row.value = {"enabled": False}
+    audit(db, user.id, "auth.mfa.disabled", user.id)
+    db.commit()
+    return {"enabled": False}
 
 
 @router.get("/me")
