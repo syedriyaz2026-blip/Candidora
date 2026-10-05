@@ -1,6 +1,6 @@
-import time
 import hashlib
 import secrets
+import time
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -30,6 +30,10 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 def recovery_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def verification_token(user):
+    return jwt.encode({"sub": user.id, "purpose": "email_verification", "exp": int(time.time()) + 86400, "nonce": secrets.token_urlsafe(16)}, settings().jwt_secret, algorithm="HS256")
 
 
 def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
@@ -141,6 +145,44 @@ def request_password_recovery(data: s.PasswordRecoveryRequest, db=Depends(get_db
         audit(db, user.id, "auth.password.recovery.requested", user.id)
     db.commit()
     return {"ok": True, "message": "If that account exists, a recovery message will be sent."}
+
+
+@router.get("/email-verification")
+def email_verification_status(user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification"))
+    return {"verified": bool(row and row.value.get("verified"))}
+
+
+@router.post("/email-verification/request")
+def request_email_verification(user=Depends(current_user), db=Depends(get_db)):
+    token = verification_token(user)
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification"))
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="email_verification")
+        db.add(row)
+    row.value = {"verified": False, "digest": recovery_digest(token), "expires_at": time.time() + 86400}
+    notify(db, user.id, "Verify your Candidora email", "Confirm your email address within 24 hours.", "/verify-email?token=" + token, "account")
+    audit(db, user.id, "auth.email_verification.requested", user.id)
+    db.commit()
+    return {"ok": True, "message": "If email delivery is configured, a verification message will be sent."}
+
+
+@router.post("/email-verification/confirm")
+def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
+    try:
+        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"])
+        if payload.get("purpose") != "email_verification":
+            raise ValueError
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(400, "Verification link is invalid or expired") from None
+    user = db.get(m.User, payload.get("sub"))
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == payload.get("sub"), m.SystemSetting.key == "email_verification")) if user else None
+    if not user or not user.active or not row or row.value.get("digest") != recovery_digest(data.token) or float(row.value.get("expires_at", 0)) < time.time():
+        raise HTTPException(400, "Verification link is invalid or expired")
+    row.value = {"verified": True, "verified_at": time.time()}
+    audit(db, user.id, "auth.email_verification.completed", user.id)
+    db.commit()
+    return {"verified": True}
 
 
 @router.post("/password/recovery/reset")

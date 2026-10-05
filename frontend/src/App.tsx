@@ -273,6 +273,12 @@ function ResetPassword({ onComplete }: { onComplete: () => void }) {
   return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">A FRESH START</span><h1>Choose a new password.</h1><p>Secure your workspace, then sign in with the new password.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Reset password</h2><p className="muted">Use at least 10 characters.</p><form onSubmit={async (event) => { event.preventDefault(); setMessage(""); if (!token || password !== confirmation) { setMessage("The recovery link is invalid or the passwords do not match."); return; } setBusy(true); try { await send("/auth/password/recovery/reset", { token, new_password: password }); setMessage("Password updated. You can sign in now."); setTimeout(onComplete, 700); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }}><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} /></Field><Field label="Confirm password"><input type="password" autoComplete="new-password" minLength={10} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>{message && <p className="form-error" role="alert">{message}</p>}<Button type="submit" busy={busy} className="full-width">Update password <ArrowUpRight size={17} /></Button></form><button className="text-button" onClick={onComplete}>Back to sign in</button></div></section></main>;
 }
 
+function VerifyEmail({ onComplete }: { onComplete: () => void }) {
+  const [message, setMessage] = useState("Confirming your email…");
+  useEffect(() => { const token = new URLSearchParams(window.location.search).get("token") || ""; send("/auth/email-verification/confirm", { token }, "POST").then(() => setMessage("Email verified. You can sign in now.")).catch((error) => setMessage((error as Error).message)); }, []);
+  return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>Continue to sign in <ArrowUpRight size={17} /></Button></div></section></main>;
+}
+
 function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -433,6 +439,8 @@ export default function App() {
         <p>Opening your workspace…</p>
       </div>
     );
+  if (!user && location.pathname === "/verify-email")
+    return <VerifyEmail onComplete={() => navigate("/")} />;
   if (!user && location.pathname === "/reset-password")
     return <ResetPassword onComplete={() => navigate("/")} />;
   if (!user)
