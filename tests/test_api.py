@@ -88,6 +88,7 @@ def test_email_notification_preference_creates_durable_delivery_task(client, use
     from backend.services import notify
 
     monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings(), "smtp_from", "notifications@example.test")
     response = client.put("/api/settings", json={"theme": "light", "email_notifications": True})
     assert response.status_code == 200
     notification = notify(db, user["id"], "Queued", "A queued notification", "/dashboard", "info")
