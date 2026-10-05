@@ -19,7 +19,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery and email verification are implemented, provider delivery remains |
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
 | Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |
-| Object storage | Encrypted local adapter plus configurable S3-compatible backend, ownership-checked six-minute download links, and resume upload/download/delete | Partial; production credentials, bucket policy, and deployment verification remain |
+| Object storage | Encrypted local adapter plus configurable S3-compatible backend, ownership-checked six-minute download links, and backend-aware readiness checks | Partial; production credentials, bucket policy, and deployment verification remain |
 | Backup/restore automation | Operational documentation exists | Unverified |
 
 The next implementation work should target missing foundations with the highest dependency fan-out: account recovery, explicit consent/retention enforcement, production object storage, provider calendar synchronization, and broader analytics reporting. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.

@@ -529,8 +529,12 @@ def ready(db=Depends(get_db)):
     except Exception:
         checks["database"] = "UNAVAILABLE"
 
-    storage = settings().storage_path
-    if not storage.is_dir():
+    if settings().storage_backend == "s3":
+        try:
+            storage._client().head_bucket(Bucket=settings().s3_bucket)
+        except Exception:
+            checks["storage"] = "UNAVAILABLE"
+    elif not settings().storage_path.is_dir():
         checks["storage"] = "UNAVAILABLE"
 
     if settings().app_env == "production":
@@ -568,6 +572,7 @@ def system_health(user=Depends(current_user), db=Depends(get_db)):
         "api": "UP",
         "database": "UP",
         "database_engine": db.bind.dialect.name,
+        "storage_backend": settings().storage_backend,
         "redis": redis_status,
         "worker": "UP" if heartbeats.get("worker", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",
         "scheduler": "UP" if heartbeats.get("scheduler", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",
