@@ -76,7 +76,14 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     if not user or not valid or not user.active:
         raise HTTPException(401, "Email or password is incorrect")
     session = make_session(db, user, response)
-    audit(db, user.id, "auth.login", session.id)
+    audit(
+        db,
+        user.id,
+        "auth.login",
+        session.id,
+        ip=request.client.host if request.client else "unknown",
+        user_agent=request.headers.get("user-agent", "")[:300],
+    )
     db.commit()
     return {"user": public(user), "csrf": session.csrf}
 
@@ -104,6 +111,27 @@ def sessions(user=Depends(current_user), db=Depends(get_db)):
                 m.Session.user_id == user.id, m.Session.expires_at > m.utcnow(), m.Session.revoked.is_(False)
             )
         ).all()
+    ]
+
+
+@router.get("/login-history")
+def login_history(user=Depends(current_user), db=Depends(get_db)):
+    """Return recent successful sign-ins without exposing session tokens."""
+    rows = db.scalars(
+        select(m.Audit)
+        .where(m.Audit.user_id == user.id, m.Audit.action == "auth.login")
+        .order_by(m.Audit.created_at.desc())
+        .limit(20)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "created_at": row.created_at,
+            "session_id": row.target_id,
+            "ip": row.detail.get("ip", "unknown"),
+            "user_agent": row.detail.get("user_agent", ""),
+        }
+        for row in rows
     ]
 
 

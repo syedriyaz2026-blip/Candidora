@@ -676,7 +676,8 @@ export function Settings({
   const matching = useQuery("/matching");
   const preferences = useQuery("/settings");
   const [dailySummary, setDailySummary] = useState(true);
-  const sessions = useQuery<Row[]>("/auth/sessions");
+    const sessions = useQuery<Row[]>("/auth/sessions");
+    const loginHistory = useQuery<Row[]>("/auth/login-history");
   const { act, busy } = useAction();
   const { refreshUser } = useApp();
   const [weights, setWeights] = useState<Record<string, number>>({});
@@ -908,6 +909,17 @@ export function Settings({
                 </button>
               </div>
             ))}
+          </Panel>
+          <Panel title="Recent sign-ins" subtitle="Review the last successful sign-ins to your account.">
+            {loginHistory.data?.map((entry) => (
+              <div className="session-row" key={entry.id}>
+                <div>
+                  <strong>{entry.ip || "Unknown location"}</strong>
+                  <small>{date(entry.created_at, true)} · {String(entry.user_agent || "Browser").slice(0, 80)}</small>
+                </div>
+              </div>
+            ))}
+            {!loginHistory.data?.length && <Empty title="No sign-in history" text="Successful sign-ins will appear here." />}
           </Panel>
         </div>
       </div>

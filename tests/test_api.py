@@ -33,6 +33,19 @@ def test_password_hash_and_session_cookie(client, user, db):
     assert stored.password_hash.startswith("$argon2")
     assert "password_hash" not in user
     assert "jobagent_session" in client.cookies
+
+
+def test_login_history_is_scoped_and_does_not_expose_tokens(client, user):
+    login = client.post("/api/auth/login", json={"email": user["email"], "password": "Test-password-31415!"})
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf"]
+    response = client.get("/api/auth/login-history")
+    assert response.status_code == 200
+    assert response.json()
+    entry = response.json()[0]
+    assert entry["session_id"]
+    assert "csrf" not in entry
+    assert "password" not in entry
     assert client.get("/api/admin").status_code == 403
 
 
