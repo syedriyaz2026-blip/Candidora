@@ -9,6 +9,7 @@ export function AgencyDashboard() {
   const jobs = useQuery<{ items: Row[]; total: number }>("/agency/jobs");
   const applications = useQuery<Row[]>("/agency/applications");
   const dashboard = useQuery<Row>("/agency/dashboard");
+  const members = useQuery<Row[]>("/agency/members");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [workflowDraft, setWorkflowDraft] = useState<Array<{ key: string; name: string; stage_type: string }>>([]);
   useEffect(() => {
@@ -25,6 +26,8 @@ export function AgencyDashboard() {
   const [form, setForm] = useState({ title: "", company: "", location: "", description: "", url: "", skills: "" });
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("RECRUITER");
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
     await send(`/agency/applications/${application.id}/decision`, { status, reason });
     applications.reload();
@@ -74,6 +77,15 @@ export function AgencyDashboard() {
         <Panel title="Recruiters"><UsersRound size={22} /><p className="muted">Membership management is backend-authorized.</p></Panel>
         <Panel title="Funnel health"><strong className="stat-value">{dashboard.data?.conversion_rates?.hired_from_submitted ?? "—"}%</strong><p className="muted">Submitted applications reaching hire · Avg. time to hire: {dashboard.data?.average_time_to_hire_days == null ? "—" : `${dashboard.data.average_time_to_hire_days} days`}</p></Panel>
       </div>
+
+      <Panel title="Agency team" subtitle="Invite recruiters with an expiring, email-bound invitation.">
+        <div className="form-grid compact-grid">
+          <Field label="Invite by email"><input type="email" placeholder="recruiter@example.com" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} /></Field>
+          <Field label="Role"><select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}><option value="RECRUITER">Recruiter</option><option value="MANAGER">Manager</option></select></Field>
+          <Button disabled={!inviteEmail} busy={busy} onClick={() => act(async () => { await send("/agency/invitations", { email: inviteEmail, role: inviteRole }, "POST"); setInviteEmail(""); members.reload(); }, "Invitation created")}>Send invitation</Button>
+        </div>
+        {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
+      </Panel>
 
       <Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">
         <LoadState loading={jobs.loading} error={jobs.error} retry={jobs.reload}>
