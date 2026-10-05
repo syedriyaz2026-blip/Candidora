@@ -156,7 +156,7 @@ def invite_agency_member(data: s.AgencyInvitationInput, user=Depends(agency_user
         invitations = m.SystemSetting(user_id=agency.owner_user_id, key="agency_invitations")
         db.add(invitations)
     now = m.utcnow()
-    existing = invitations.value.get("items", [])
+    existing = (invitations.value or {}).get("items", [])
     existing = [item for item in existing if item.get("expires_at", "") > now.isoformat() and not item.get("accepted")]
     existing.append({"token_hash": hashlib.sha256(token.encode()).hexdigest(), "email": str(data.email).lower(), "role": data.role, "agency_id": agency.id, "expires_at": (now + timedelta(days=7)).isoformat()})
     invitations.value = {"items": existing[-50:]}
@@ -173,7 +173,7 @@ def accept_agency_invitation(token: str, user=Depends(current_user), db=Depends(
     digest = hashlib.sha256(token.encode()).hexdigest()
     rows = db.scalars(select(m.SystemSetting).where(m.SystemSetting.key == "agency_invitations")).all()
     for setting in rows:
-        items = setting.value.get("items", [])
+        items = (setting.value or {}).get("items", [])
         invite = next((item for item in items if item.get("token_hash") == digest and item.get("expires_at", "") > m.utcnow().isoformat() and not item.get("accepted")), None)
         if not invite:
             continue

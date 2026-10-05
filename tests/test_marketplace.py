@@ -73,7 +73,6 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     submitted_application = client.post(f"/api/applications/{application_id}/submit")
     assert submitted_application.status_code == 200
     assert submitted_application.json()["status"] == "SUBMITTED"
-
     client.post("/api/auth/logout")
     agency_login = client.post("/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"})
     client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
@@ -253,3 +252,21 @@ def test_multiple_agency_memberships_use_deterministic_context(db):
     agency, selected = current_agency(db, user)
     assert agency.id == first.id
     assert selected.agency_id == first.id
+
+
+def test_agency_invitation_is_email_bound_and_single_use(client):
+    owner = client.post("/api/auth/register", json={"email": "owner-invite@example.com", "name": "Owner", "password": "Owner-password-31415!", "account_type": "agency"})
+    assert owner.status_code == 201
+    client.headers["X-CSRF-Token"] = owner.json()["csrf"]
+    invitation = client.post("/api/agency/invitations", json={"email": "member-invite@example.com", "role": "RECRUITER"})
+    assert invitation.status_code == 201
+    token = invitation.json()["token"]
+    client.post("/api/auth/logout")
+    wrong = client.post("/api/auth/register", json={"email": "wrong-invite@example.com", "name": "Wrong", "password": "Wrong-password-31415!", "account_type": "agency"})
+    client.headers["X-CSRF-Token"] = wrong.json()["csrf"]
+    assert client.post(f"/api/agency/invitations/{token}/accept").status_code == 403
+    client.post("/api/auth/logout")
+    member = client.post("/api/auth/register", json={"email": "member-invite@example.com", "name": "Member", "password": "Member-password-31415!", "account_type": "agency"})
+    client.headers["X-CSRF-Token"] = member.json()["csrf"]
+    assert client.post(f"/api/agency/invitations/{token}/accept").status_code == 200
+    assert client.post(f"/api/agency/invitations/{token}/accept").status_code == 409
