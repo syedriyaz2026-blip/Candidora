@@ -22,7 +22,7 @@ class Login(Input):
 
 
 class MfaCode(Input):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
     challenge: str | None = None
 
 

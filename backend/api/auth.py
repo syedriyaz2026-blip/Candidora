@@ -25,6 +25,19 @@ from backend.security import (
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
+def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
+    secret = decrypt(row.value.get("secret", "")).decode() if row.value.get("secret") else ""
+    if secret and mfa.verify(secret, value):
+        return True
+    digest = mfa.backup_hash(value)
+    hashes = row.value.get("backup_hashes", [])
+    if digest not in hashes:
+        return False
+    if consume:
+        row.value = {**row.value, "backup_hashes": [item for item in hashes if item != digest]}
+    return True
+
+
 @router.post("/register", status_code=201)
 def register(data: s.Register, request: Request, response: Response, db=Depends(get_db)):
     if not settings().allow_registration:
@@ -116,7 +129,7 @@ def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
         raise HTTPException(401, "MFA challenge expired") from None
     user = db.get(m.User, payload.get("sub"))
     setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")) if user else None
-    if not user or not user.active or not setting or not mfa.verify(decrypt(setting.value["secret"]).decode(), data.code):
+    if not user or not user.active or not setting or not valid_mfa_code(setting, data.code, consume=True):
         raise HTTPException(401, "MFA code is incorrect")
     session = make_session(db, user, response)
     audit(db, user.id, "auth.mfa.login", session.id)
@@ -127,13 +140,14 @@ def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
 @router.post("/mfa/setup")
 def setup_mfa(user=Depends(current_user), db=Depends(get_db)):
     secret = mfa.new_secret()
+    recovery_codes = mfa.backup_codes()
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
     if not row:
         row = m.SystemSetting(user_id=user.id, key="mfa")
         db.add(row)
-    row.value = {"enabled": False, "secret": encrypt(secret.encode())}
+    row.value = {"enabled": False, "secret": encrypt(secret.encode()), "backup_hashes": [mfa.backup_hash(code) for code in recovery_codes]}
     db.commit()
-    return {"secret": secret, "otpauth": f"otpauth://totp/Candidora:{user.email}?secret={secret}&issuer=Candidora"}
+    return {"secret": secret, "backup_codes": recovery_codes, "otpauth": f"otpauth://totp/Candidora:{user.email}?secret={secret}&issuer=Candidora"}
 
 
 @router.get("/mfa")
@@ -145,7 +159,7 @@ def mfa_status(user=Depends(current_user), db=Depends(get_db)):
 @router.post("/mfa/enable")
 def enable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db)):
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
-    if not row or not mfa.verify(decrypt(row.value.get("secret", "")).decode(), data.code):
+    if not row or not valid_mfa_code(row, data.code):
         raise HTTPException(422, "Enter the current code from your authenticator")
     row.value = {**row.value, "enabled": True}
     audit(db, user.id, "auth.mfa.enabled", user.id)
@@ -156,7 +170,7 @@ def enable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db)):
 @router.delete("/mfa")
 def disable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db)):
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
-    if not row or not mfa.verify(decrypt(row.value.get("secret", "")).decode(), data.code):
+    if not row or not valid_mfa_code(row, data.code, consume=True):
         raise HTTPException(403, "Enter the current code to disable MFA")
     row.value = {"enabled": False}
     audit(db, user.id, "auth.mfa.disabled", user.id)

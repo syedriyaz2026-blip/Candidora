@@ -61,12 +61,13 @@ def test_mfa_setup_enable_and_login_challenge(client, user):
     setup = client.post("/api/auth/mfa/setup")
     assert setup.status_code == 200
     secret = setup.json()["secret"]
+    backup = setup.json()["backup_codes"][0]
     enabled = client.post("/api/auth/mfa/enable", json={"code": mfa.code(secret)})
     assert enabled.status_code == 200
     client.post("/api/auth/logout")
     login = client.post("/api/auth/login", json={"email": user["email"], "password": "Test-password-31415!"})
     assert login.status_code == 200 and login.json()["mfa_required"] is True
-    verified = client.post("/api/auth/mfa/verify", json={"challenge": login.json()["challenge"], "code": mfa.code(secret)})
+    verified = client.post("/api/auth/mfa/verify", json={"challenge": login.json()["challenge"], "code": backup})
     assert verified.status_code == 200, verified.text
     assert verified.json()["user"]["id"] == user["id"]
     assert client.get("/api/admin").status_code == 403
