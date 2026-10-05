@@ -18,7 +18,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Analytics | Candidate/agency dashboards, allowlisted privacy-filtered product events, opt-out enforcement, admin aggregates, time-bounded recruitment funnel, distinct source attribution, and aggregate returning-user reporting | Implemented locally; production analytics governance and deeper cohort reporting remain |
 | Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery and email verification are implemented, provider delivery remains |
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
-| Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |
+| Calendar synchronization | Interview scheduling, ICS export, separate Google/Microsoft calendar OAuth connections, and provider event creation APIs | Partial; live provider authorization and event delivery remain unverified |
 | Object storage | Encrypted local adapter plus configurable S3-compatible backend, ownership-checked six-minute download links, and backend-aware readiness checks | Partial; production credentials, bucket policy, and deployment verification remain |
 | Backup/restore automation | Operational documentation plus non-destructive encrypted-storage manifest generation and verification tools | Unverified; approved backup destination and isolated restore drill remain |
 

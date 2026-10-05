@@ -168,6 +168,7 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
     calendar = client.get(f"/api/agency/interviews/{sessions[1]['id']}/calendar.ics")
     assert calendar.status_code == 200 and "BEGIN:VCALENDAR" in calendar.text
+    assert client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"}).status_code == 409
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]

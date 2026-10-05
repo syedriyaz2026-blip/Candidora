@@ -609,6 +609,34 @@ def agency_interview_calendar(session_id: str, user=Depends(agency_user), db=Dep
     return Response(content, media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="candidora-interview-{session.id}.ics"'})
 
 
+@router.post("/agency/interviews/{session_id}/calendar-sync")
+def sync_agency_interview_calendar(session_id: str, data: s.CalendarSyncInput, user=Depends(agency_user), db=Depends(get_db)):
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    round_row = db.get(m.InterviewRound, session.round_id) if session else None
+    if not session or not application or not job or not job.agency_id or not round_row:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if session.status != "SCHEDULED" or not session.scheduled_for:
+        raise HTTPException(409, "Only scheduled interviews can be synced")
+    connection = db.scalar(select(m.Connection).where(m.Connection.user_id == user.id, m.Connection.provider == data.provider, m.Connection.status == "CONNECTED"))
+    if not connection:
+        raise HTTPException(409, "Connect the selected calendar provider before syncing")
+    start = session.scheduled_for.replace(tzinfo=timezone.utc)
+    duration = int(round_row.config.get("duration_minutes") or 60)
+    end = start + timedelta(minutes=max(15, min(duration, 480)))
+    try:
+        from backend.calendar_sync import create_event
+        result = create_event(db, connection, f"Candidora interview · {job.title}", round_row.config.get("instructions") or "Review your interview instructions.", start, end)
+    except Exception:
+        raise HTTPException(502, "Calendar provider could not accept this event") from None
+    session.evidence = {**session.evidence, "calendar_sync": {"provider": data.provider, "event_id": result.get("id", "")}}
+    add_event(db, session, "CALENDAR_SYNCED", user.id, {"provider": data.provider, "event_id": result.get("id", "")})
+    db.commit()
+    return {"synced": True, "provider": data.provider, "event_id": result.get("id", "")}
+
+
 @router.get("/admin/agencies")
 def agencies(user=Depends(super_admin_user), db=Depends(get_db)):
     rows = db.scalars(select(m.Agency).order_by(m.Agency.created_at.desc())).all()

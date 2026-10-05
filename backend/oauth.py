@@ -24,16 +24,16 @@ router = APIRouter(prefix="/api/connections/oauth", tags=["Email OAuth"])
 
 def provider_config(provider):
     config = settings()
-    if provider == "gmail":
+    if provider in {"gmail", "google_calendar"}:
         return {
             "client_id": config.google_client_id,
             "client_secret": config.google_client_secret,
             "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
             "token": "https://oauth2.googleapis.com/token",
             "profile": "https://openidconnect.googleapis.com/v1/userinfo",
-            "scope": "openid email https://www.googleapis.com/auth/gmail.send",
+            "scope": "openid email " + ("https://www.googleapis.com/auth/calendar.events" if provider == "google_calendar" else "https://www.googleapis.com/auth/gmail.send"),
         }
-    if provider == "outlook":
+    if provider in {"outlook", "outlook_calendar"}:
         if not re.fullmatch(r"[A-Za-z0-9.-]{1,100}", config.microsoft_tenant):
             raise ValueError("Invalid Microsoft tenant configuration")
         root = f"https://login.microsoftonline.com/{config.microsoft_tenant}/oauth2/v2.0"
@@ -43,7 +43,7 @@ def provider_config(provider):
             "authorize": root + "/authorize",
             "token": root + "/token",
             "profile": "https://graph.microsoft.com/v1.0/me",
-            "scope": "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send",
+            "scope": "offline_access https://graph.microsoft.com/User.Read " + ("https://graph.microsoft.com/Calendars.ReadWrite" if provider == "outlook_calendar" else "https://graph.microsoft.com/Mail.Send"),
         }
     raise HTTPException(404, "Unknown email provider")
 
@@ -69,7 +69,7 @@ def availability(user=Depends(current_user)):
             "provider": name,
             "configured": bool(provider_config(name)["client_id"] and provider_config(name)["client_secret"]),
         }
-        for name in ("gmail", "outlook")
+        for name in ("gmail", "outlook", "google_calendar", "outlook_calendar")
     ]
 
 

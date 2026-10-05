@@ -814,14 +814,14 @@ function OAuthProviders({
   const { act, busy } = useAction();
   return (
     <>
-      {["gmail", "outlook"].map((provider) => {
+      {["gmail", "outlook", "google_calendar", "outlook_calendar"].map((provider) => {
         const connection = connections.find(
           (item) => item.provider === provider,
         );
         const configured = providers.data?.find(
           (item) => item.provider === provider,
         )?.configured;
-        const label = provider === "gmail" ? "Gmail" : "Outlook";
+        const label = provider === "gmail" ? "Gmail" : provider === "outlook" ? "Outlook" : provider === "google_calendar" ? "Google Calendar" : "Outlook Calendar";
         return (
           <div className="oauth-provider" key={provider}>
             <div className="provider-row">
@@ -830,7 +830,7 @@ function OAuthProviders({
                 <strong>{label}</strong>
                 <p>
                   {configured
-                    ? "Secure provider authorization. Passwords stay with your email provider."
+                    ? provider.includes("calendar") ? "Authorize Candidora to add scheduled interviews to your calendar." : "Secure provider authorization. Passwords stay with your email provider."
                     : "Set the provider OAuth client ID and secret to enable connection."}
                 </p>
               </div>

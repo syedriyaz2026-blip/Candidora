@@ -368,6 +368,29 @@ def interview_calendar(application_id: str, session_id: str, user=Depends(candid
     return Response(content, media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="candidora-interview-{session.id}.ics"'})
 
 
+@router.post("/applications/{application_id}/interviews/{session_id}/calendar-sync")
+def sync_interview_calendar(application_id: str, session_id: str, data: s.CalendarSyncInput, user=Depends(candidate_user), db=Depends(get_db)):
+    session, application, round_row = candidate_session(db, application_id, user.id, session_id)
+    if session.status != "SCHEDULED" or not session.scheduled_for:
+        raise HTTPException(409, "Only scheduled interviews can be synced")
+    connection = db.scalar(select(m.Connection).where(m.Connection.user_id == user.id, m.Connection.provider == data.provider, m.Connection.status == "CONNECTED"))
+    if not connection:
+        raise HTTPException(409, "Connect the selected calendar provider before syncing")
+    job = db.get(m.Job, application.job_id)
+    start = session.scheduled_for.replace(tzinfo=timezone.utc)
+    duration = int(round_row.config.get("duration_minutes") or 60)
+    end = start + timedelta(minutes=max(15, min(duration, 480)))
+    try:
+        from backend.calendar_sync import create_event
+        result = create_event(db, connection, f"Candidora interview · {job.title if job else 'Interview'}", round_row.config.get("instructions") or "Review your interview instructions.", start, end)
+    except Exception:
+        raise HTTPException(502, "Calendar provider could not accept this event") from None
+    session.evidence = {**session.evidence, "calendar_sync": {"provider": data.provider, "event_id": result.get("id", "")}}
+    add_event(db, session, "CALENDAR_SYNCED", user.id, {"provider": data.provider, "event_id": result.get("id", "")})
+    db.commit()
+    return {"synced": True, "provider": data.provider, "event_id": result.get("id", "")}
+
+
 @router.post("/applications/{application_id}/interviews/{session_id}/start")
 def start_interview(application_id: str, session_id: str, data: s.InterviewStartInput = s.InterviewStartInput(), user=Depends(candidate_user), db=Depends(get_db)):
     session, _, round_row = candidate_session(db, application_id, user.id, session_id)

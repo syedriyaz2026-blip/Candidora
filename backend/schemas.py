@@ -382,12 +382,17 @@ class RecruitmentWorkflowInput(Input):
 class InterviewScheduleInput(Input):
     scheduled_for: datetime
 
+
     @field_validator("scheduled_for")
     @classmethod
     def timezone_required(cls, value):
         if value.tzinfo is None:
             raise ValueError("Scheduled time must include a timezone")
         return value
+
+
+class CalendarSyncInput(Input):
+    provider: Literal["google_calendar", "outlook_calendar"]
 
 
 class InterviewCompletionInput(Input):
