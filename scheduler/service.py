@@ -75,12 +75,11 @@ def publish_interview_reminders(db, now=None):
     for session in sessions:
         round_row = db.get(m.InterviewRound, session.round_id)
         title = round_row.name if round_row else "Interview"
-        minutes = max(1, int((session.scheduled_for - now).total_seconds() // 60))
         notify(
             db,
             session.user_id,
             "Interview coming up",
-            f"{title} starts in about {minutes} minutes. Review your readiness and instructions.",
+            f"{title} starts within the next 24 hours. Review your readiness and instructions.",
             f"/applications/{session.application_id}",
             "interview",
         )
