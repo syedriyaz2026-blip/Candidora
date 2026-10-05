@@ -1014,6 +1014,7 @@ export function Admin() {
   const agencies = useQuery<Row[]>("/admin/agencies");
   const marketplace = useQuery<{ items: Row[]; total: number }>("/admin/marketplace/jobs");
   const productEvents = useQuery<{ events: Row[] }>("/admin/analytics/events");
+  const delivery = useQuery<{ statuses: Record<string, number>; oldest_pending_at: string | null; failed: number }>("/admin/analytics/notification-delivery");
   const { act, busy } = useAction();
   const [tab, setTab] = useState("audit");
   if (!user.is_admin)
@@ -1057,6 +1058,10 @@ export function Admin() {
       </div>
       <Panel title="Product activity" subtitle="Allowlisted events from users who have not opted out of analytics.">
         {productEvents.data?.events?.length ? <div className="table-wrap"><table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody>{productEvents.data.events.slice(0, 8).map((event) => <tr key={event.event}><td>{event.event}</td><td>{event.count}</td></tr>)}</tbody></table></div> : <Empty title="No product events yet" text="Privacy-safe event activity will appear here." />}
+      </Panel>
+      <Panel title="Notification delivery" subtitle="Aggregate queue health without exposing message bodies or recipient addresses.">
+        <div className="stats-grid compact-grid"><div><strong className="stat-value">{delivery.data?.statuses?.PENDING ?? 0}</strong><p className="muted">Pending</p></div><div><strong className="stat-value">{delivery.data?.failed ?? 0}</strong><p className="muted">Failed or dead</p></div><div><strong className="stat-value">{delivery.data?.statuses?.DELIVERED ?? 0}</strong><p className="muted">Delivered</p></div></div>
+        {delivery.data?.oldest_pending_at && <p className="field-note">Oldest pending delivery: {date(delivery.data.oldest_pending_at, true)}</p>}
       </Panel>
       <Panel>
         <LoadState

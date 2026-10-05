@@ -62,6 +62,21 @@ def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depe
     return {"days": days, "events": [{"event": action.removeprefix("product."), "count": count} for action, count in rows]}
 
 
+@router.get("/admin/analytics/notification-delivery")
+def notification_delivery_summary(user=Depends(admin_user), db=Depends(get_db)):
+    counts = db.execute(
+        select(m.NotificationDelivery.status, func.count()).group_by(m.NotificationDelivery.status)
+    ).all()
+    oldest_pending = db.scalar(
+        select(func.min(m.NotificationDelivery.created_at)).where(m.NotificationDelivery.status == "PENDING")
+    )
+    return {
+        "statuses": {status: count for status, count in counts},
+        "oldest_pending_at": oldest_pending,
+        "failed": sum(count for status, count in counts if status in {"FAILED", "DEAD"}),
+    }
+
+
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]
