@@ -12,7 +12,16 @@
 
 ## Current evidence
 
-The repository contains deployment guidance and encrypted file storage, but no configured backup service, backup schedule, retention policy, key escrow procedure, restore log, or isolated restore result. Existing application and local MySQL data were not touched during this audit.
+The repository contains deployment guidance, encrypted file storage, and read-only manifest tools. No configured backup service, backup schedule, retention policy, key escrow procedure, restore log, or isolated restore result exists yet. Existing application and local MySQL data were not touched during this audit.
+
+Before an approved backup, generate and retain a manifest beside the backup artifact:
+
+```powershell
+python scripts/create-storage-manifest.py D:\approved-storage D:\backup\storage-manifest.json
+python scripts/verify-storage-manifest.py D:\isolated-restore D:\backup\storage-manifest.json
+```
+
+The verifier reports missing, changed, and unexpected objects without decrypting or modifying storage. An `ok` result is evidence for file integrity only; it is not a restore or recoverability certification.
 
 ## Required recovery procedure
 
@@ -25,4 +34,3 @@ The repository contains deployment guidance and encrypted file storage, but no c
 7. Repeat on a scheduled cadence and alert on backup age or restore-test age.
 
 Until this drill is completed, recoverability must remain unverified.
-
