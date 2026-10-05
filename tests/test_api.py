@@ -1,4 +1,5 @@
 from datetime import timedelta
+import hashlib
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -109,6 +110,22 @@ def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db)
     result = client.get("/api/admin/analytics/retention").json()
     assert result["active_users"] == 1 and result["returning_users"] == 1
     assert "user_id" not in result and "properties" not in result
+
+
+def test_email_verification_is_single_use(client, user, db):
+    assert client.get("/api/auth/email-verification").json() == {"verified": False}
+    requested = client.post("/api/auth/email-verification/request")
+    assert requested.status_code == 200
+    setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"))
+    assert setting and setting.value.get("digest")
+    import jwt
+    from backend.config import settings
+    token = jwt.encode({"sub": user["id"], "purpose": "email_verification", "exp": 4102444800, "nonce": "test"}, settings().jwt_secret, algorithm="HS256")
+    setting.value = {"verified": False, "digest": hashlib.sha256(token.encode()).hexdigest(), "expires_at": 4102444800}
+    db.commit()
+    confirmed = client.post("/api/auth/email-verification/confirm", json={"token": token})
+    assert confirmed.status_code == 200 and confirmed.json()["verified"] is True
+    assert client.post("/api/auth/email-verification/confirm", json={"token": token}).status_code == 400
 
 
 def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):
