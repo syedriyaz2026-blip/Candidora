@@ -216,6 +216,37 @@ def retention_eligibility(user=Depends(admin_user), db=Depends(get_db)):
     return {**result, "account_count": len(result["accounts"]), "resume_count": len(result["resumes"]), "read_only": True}
 
 
+@router.get("/admin/privacy/legal-holds")
+def list_legal_holds(user=Depends(admin_user), db=Depends(get_db)):
+    rows = db.scalars(select(m.LegalHold).order_by(m.LegalHold.created_at.desc())).all()
+    return {"items": [{"id": row.id, "subject_type": row.subject_type, "subject_id": row.subject_id, "reason": row.reason, "active": row.active, "created_at": row.created_at, "released_at": row.released_at} for row in rows]}
+
+
+@router.post("/admin/privacy/legal-holds", status_code=201)
+def create_legal_hold(data: s.LegalHoldInput, user=Depends(admin_user), db=Depends(get_db)):
+    if data.subject_type == "USER" and not db.get(m.User, data.subject_id):
+        raise HTTPException(404, "User not found")
+    if data.subject_type == "RESUME" and not db.get(m.Resume, data.subject_id):
+        raise HTTPException(404, "Resume not found")
+    row = m.LegalHold(subject_type=data.subject_type, subject_id=data.subject_id, reason=data.reason)
+    db.add(row)
+    audit(db, user.id, "privacy.legal_hold.created", row.id, subject_type=data.subject_type, subject_id=data.subject_id)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "subject_type": row.subject_type, "subject_id": row.subject_id, "active": row.active}
+
+
+@router.post("/admin/privacy/legal-holds/{hold_id}/release")
+def release_legal_hold(hold_id: str, user=Depends(admin_user), db=Depends(get_db)):
+    row = db.get(m.LegalHold, hold_id)
+    if not row:
+        raise HTTPException(404, "Legal hold not found")
+    row.active, row.released_at = False, m.utcnow()
+    audit(db, user.id, "privacy.legal_hold.released", row.id)
+    db.commit()
+    return {"id": row.id, "active": row.active, "released_at": row.released_at}
+
+
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]

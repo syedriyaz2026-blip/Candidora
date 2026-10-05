@@ -192,6 +192,19 @@ def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, d
     assert result.json()["account_count"] >= 0
 
 
+def test_admin_legal_hold_lifecycle(client, user, db):
+    assert client.get("/api/admin/privacy/legal-holds").status_code == 403
+    account = db.get(m.User, user["id"])
+    account.is_admin = True
+    db.commit()
+    created = client.post("/api/admin/privacy/legal-holds", json={"subject_type": "USER", "subject_id": user["id"], "reason": "Open investigation"})
+    assert created.status_code == 201
+    hold_id = created.json()["id"]
+    assert client.get("/api/admin/privacy/legal-holds").json()["items"][0]["active"] is True
+    released = client.post(f"/api/admin/privacy/legal-holds/{hold_id}/release")
+    assert released.status_code == 200 and released.json()["active"] is False
+
+
 def test_email_verification_is_single_use(client, user, db):
     assert client.get("/api/auth/email-verification").json() == {"verified": False}
     requested = client.post("/api/auth/email-verification/request")

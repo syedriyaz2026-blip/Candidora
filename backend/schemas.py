@@ -59,6 +59,12 @@ class PrivacyPreferences(Input):
     retention_days: int = Field(default=365, ge=30, le=3650)
 
 
+class LegalHoldInput(Input):
+    subject_type: Literal["USER", "RESUME"]
+    subject_id: str = Field(min_length=1, max_length=36)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class ConsentInput(Input):
     purpose: str = Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9_.-]*$")
     version: str = Field(min_length=1, max_length=40)

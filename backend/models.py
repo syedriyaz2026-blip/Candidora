@@ -447,6 +447,18 @@ class StorageCleanup(Record, Base):
     error: Mapped[str | None] = mapped_column(String(400))
 
 
+class LegalHold(Record, Base):
+    """Administrative hold that excludes a user or resume from retention work."""
+
+    __tablename__ = "legal_holds"
+    __table_args__ = (Index("ix_legal_holds_subject_active", "subject_type", "subject_id", "active"),)
+    subject_type: Mapped[str] = mapped_column(String(20))
+    subject_id: Mapped[str] = mapped_column(String(36))
+    reason: Mapped[str] = mapped_column(String(500))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
 class Notification(Owned, Base):
     __tablename__ = "notifications"
     __table_args__ = (
