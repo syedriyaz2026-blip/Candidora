@@ -9,10 +9,11 @@ from sqlalchemy import select, update
 
 from backend import models as m
 from backend import schemas as s
+from backend import storage
 from backend.config import settings
 from backend.db import get_db
 from backend.resume_parser import PARSER_VERSION, parse_resume
-from backend.security import audit, candidate_user, decrypt, encrypt, owned, public
+from backend.security import audit, candidate_user, owned, public
 from backend.services import enqueue_run, rematch_candidate
 
 router = APIRouter(prefix="/api", tags=["Workspace configuration"])
@@ -72,10 +73,7 @@ def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db
             422, "Unable to parse this file. Use a readable, unencrypted PDF, DOCX or UTF-8 TXT."
         ) from None
     key = uuid4().hex
-    directory = settings().storage_path
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / key
-    target.write_text(encrypt(content), encoding="ascii")
+    storage.put(key, content)
     try:
         first = db.scalar(select(m.Resume.id).where(m.Resume.user_id == user.id)) is None
         row = m.Resume(
@@ -94,7 +92,7 @@ def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db
         rematch_candidate(db, user.id)
         db.commit()
     except Exception:
-        target.unlink(missing_ok=True)
+        storage.remove(key)
         raise
     return public(row)
 
@@ -122,10 +120,9 @@ def update_resume(resume_id: str, data: s.ResumeUpdate, user=Depends(candidate_u
 @router.post("/resumes/{resume_id}/reparse")
 def reparse_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
-    target = settings().storage_path / row.storage_key
-    if not target.is_file():
+    if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
-    content = decrypt(target.read_text(encoding="ascii"))
+    content = storage.get(row.storage_key)
     attempt = m.ResumeParseAttempt(user_id=user.id, filename=row.filename, status="RUNNING", parser_version=PARSER_VERSION)
     db.add(attempt)
     db.flush()
@@ -149,13 +146,12 @@ def reparse_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_
 @router.get("/resumes/{resume_id}/download")
 def download_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
-    target = settings().storage_path / row.storage_key
-    if not target.is_file():
+    if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
     from urllib.parse import quote
 
     return Response(
-        decrypt(target.read_text(encoding="ascii")),
+        storage.get(row.storage_key),
         media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"},
     )
@@ -168,7 +164,7 @@ def delete_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_d
     audit(db, user.id, "resume.deleted", row.id)
     db.delete(row)
     db.commit()
-    (settings().storage_path / key).unlink(missing_ok=True)
+    storage.remove(key)
     return {"ok": True}
 
 
