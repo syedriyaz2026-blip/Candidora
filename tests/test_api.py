@@ -136,6 +136,10 @@ def test_consent_ledger_is_append_only_and_owner_scoped(client, user, db):
         ("REVOKED", "candidate_matching"),
         ("GRANTED", "candidate_matching"),
     ]
+    current = client.get("/api/privacy/consents/current")
+    assert current.status_code == 200
+    assert len(current.json()["items"]) == 1
+    assert current.json()["items"][0]["action"] == "REVOKED"
     assert db.query(m.ConsentRecord).count() == 2
 
 

@@ -679,6 +679,7 @@ export function Settings({
   const emailVerification = useQuery<{ verified: boolean }>("/auth/email-verification");
   const privacy = useQuery<{ privacy: { analytics_opt_out: boolean; retention_days: number } }>("/privacy");
   const consents = useQuery<{ items: Array<{ id: string; purpose: string; version: string; action: string; source: string; created_at: string }> }>("/privacy/consents");
+  const currentConsents = useQuery<{ items: Array<{ purpose: string; version: string; action: string }> }>("/privacy/consents/current");
   const [dailySummary, setDailySummary] = useState(true);
   const [highMatchNotifications, setHighMatchNotifications] = useState(true);
   const [emailNotifications, setEmailNotifications] = useState(false);
@@ -898,8 +899,13 @@ export function Settings({
             </Button>
             <div className="setting-row">
               <div><strong>Product analytics</strong><p>Allow anonymous product usage events to improve the workspace.</p></div>
-              <Toggle checked={!analyticsOptOut} label="Product analytics" onChange={(value) => { setAnalyticsOptOut(!value); act(async () => { await send("/privacy", { analytics_opt_out: !value, retention_days: retentionDays }, "PUT"); await send(value ? "/privacy/consents" : "/privacy/consents/revoke", { purpose: "product_analytics", version: "2026-01", source: "settings" }, "POST"); privacy.reload(); consents.reload(); }, "Privacy preference saved"); }} />
+              <Toggle checked={!analyticsOptOut} label="Product analytics" onChange={(value) => { setAnalyticsOptOut(!value); act(async () => { await send("/privacy", { analytics_opt_out: !value, retention_days: retentionDays }, "PUT"); await send(value ? "/privacy/consents" : "/privacy/consents/revoke", { purpose: "product_analytics", version: "2026-01", source: "settings" }, "POST"); privacy.reload(); consents.reload(); currentConsents.reload(); }, "Privacy preference saved"); }} />
             </div>
+            <div className="setting-row">
+              <div><strong>Active consent choices</strong><p>Current purpose and version decisions used by the workspace.</p></div>
+              <span className="muted">{currentConsents.data?.items.filter((consent) => consent.action === "GRANTED").length ?? 0} active</span>
+            </div>
+            {currentConsents.data?.items.map((consent) => <div className="setting-row" key={consent.purpose}><div><strong>{consent.purpose}</strong><p>{consent.action} · version {consent.version}</p></div></div>)}
             <div className="setting-row">
               <div><strong>Consent history</strong><p>Review the purpose and version of your recorded privacy choices.</p></div>
               <span className="muted">{consents.data?.items.length ?? 0} events</span>

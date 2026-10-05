@@ -75,6 +75,19 @@ def list_consents(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [_consent_payload(row) for row in rows]}
 
 
+@router.get("/privacy/consents/current")
+def current_consents(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.ConsentRecord)
+        .where(m.ConsentRecord.user_id == user.id)
+        .order_by(m.ConsentRecord.created_at.desc())
+    ).all()
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.purpose, row)
+    return {"items": [_consent_payload(row) for row in latest.values()]}
+
+
 @router.post("/privacy/consents", status_code=201)
 def record_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(get_db)):
     row = m.ConsentRecord(
