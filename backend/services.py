@@ -48,7 +48,7 @@ def notify(db, user_id, title, body, href="/dashboard", category="info"):
         start = time.fromisoformat(quiet_start)
         end = time.fromisoformat(quiet_end)
         in_quiet_hours = start <= current < end if start < end else current >= start or current < end
-    if values.get("email_notifications") and settings().smtp_host and settings().smtp_from and not in_quiet_hours:
+    if (values.get("email_notifications") or category == "account") and settings().smtp_host and settings().smtp_from and not in_quiet_hours:
         db.add(m.NotificationDelivery(notification_id=notification.id, channel="EMAIL", status="PENDING"))
         db.add(m.Task(user_id=user_id, kind="notification_email", target_id=notification.id))
     return notification

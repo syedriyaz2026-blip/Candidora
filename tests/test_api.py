@@ -1,5 +1,5 @@
-from datetime import timedelta
 import hashlib
+from datetime import timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -119,6 +119,7 @@ def test_email_verification_is_single_use(client, user, db):
     setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"))
     assert setting and setting.value.get("digest")
     import jwt
+
     from backend.config import settings
     token = jwt.encode({"sub": user["id"], "purpose": "email_verification", "exp": 4102444800, "nonce": "test"}, settings().jwt_secret, algorithm="HS256")
     setting.value = {"verified": False, "digest": hashlib.sha256(token.encode()).hexdigest(), "expires_at": 4102444800}
@@ -142,6 +143,18 @@ def test_email_notification_preference_creates_durable_delivery_task(client, use
     task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
     assert task is not None and task.status == "PENDING"
     assert client.get("/api/admin").status_code == 403
+
+
+def test_account_security_notification_queues_without_general_email_opt_in(client, user, db, monkeypatch):
+    from backend.config import settings
+    from backend.services import notify
+
+    monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings(), "smtp_from", "notifications@example.test")
+    notification = notify(db, user["id"], "Verify email", "Confirm your email", "/verify-email", "account")
+    db.commit()
+    task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
+    assert task is not None
 
 
 def test_secret_not_echoed_by_validation(client):
@@ -211,6 +224,7 @@ def test_signed_resume_download_link_is_short_lived_and_authorized(client, user)
         register(other, "signed-link-boundary@example.com")
         assert other.post(f"/api/resumes/{resume_id}/download-link").status_code == 404
     import jwt
+
     from backend.config import settings
     expired = jwt.encode({"purpose": "resume_download", "sub": user["id"], "resume": resume_id, "exp": 1}, settings().jwt_secret, algorithm="HS256")
     assert client.get("/api/resumes/download/" + expired).status_code == 404
