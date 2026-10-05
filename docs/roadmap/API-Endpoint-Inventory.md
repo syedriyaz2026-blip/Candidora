@@ -1,6 +1,6 @@
 # API Endpoint Inventory
 
-OpenAPI generated from `backend.main:app` with the project virtual environment: **100 paths, 49 schemas**. The routers are `backend/api/auth.py`, `resources.py`, `jobs.py`, `agency.py`, `outreach.py`, `operations.py`, and `backend/oauth.py`.
+OpenAPI generated from `backend.main:app` with the project virtual environment: **135 paths, 61 schemas**. The routers are `backend/api/auth.py`, `resources.py`, `jobs.py`, `agency.py`, `outreach.py`, `operations.py`, and `backend/oauth.py`.
 
 | Area | Actual route groups | Auth/authorization | Data/side effects | Coverage |
 |---|---|---|---|---|
@@ -10,7 +10,7 @@ OpenAPI generated from `backend.main:app` with the project virtual environment: 
 | Applications/interviews | `/api/applications*` | Candidate owner; agency checks | DB lifecycle/events | Tested |
 | Agency | `/api/agency/*`, `/api/public/jobs*` | Membership/approved agency | DB jobs/pipeline/workflows | Tested/partial |
 | Outreach | `/api/connections*`, `/api/emails*` | Candidate owner + consent | DB; optional provider | Fixture tested; live unverified |
-| Operations | scheduler, automation, notifications, dashboard, settings, export/delete | Authenticated owner | DB/tasks/files | Tested/partial |
+| Operations | scheduler, automation, notifications, dashboard, settings, privacy purpose catalog/consents, export/delete | Authenticated owner | DB/tasks/files | Tested/partial |
 | Admin | `/api/admin/*` | `admin_user` | Moderation/users/workflows/audit | Partial |
 | Health/OAuth | `/api/health`, `/api/ready`, `/api/system-health`, OAuth routes | Health public; system health authenticated; provider flow | DB/optional Redis/provider | Partial |
 
