@@ -65,5 +65,6 @@ def downgrade():
     op.drop_column("jobs", "posting_type")
     op.drop_table("agency_members")
     op.drop_table("agencies")
+    op.drop_index("ix_users_agency_status", table_name="users")
     op.drop_column("users", "agency_status")
     op.drop_column("users", "account_type")
