@@ -432,6 +432,21 @@ class Task(Owned, Base):
     error: Mapped[str | None] = mapped_column(String(400))
 
 
+class StorageCleanup(Record, Base):
+    """Durable deletion intent for objects whose owner may be deleted."""
+
+    __tablename__ = "storage_cleanups"
+    __table_args__ = (Index("ix_storage_cleanups_status_available", "status", "available_at"),)
+    storage_key: Mapped[str] = mapped_column(String(500), unique=True)
+    reason: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=8)
+    available_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    lease_until: Mapped[datetime | None] = mapped_column(Timestamp)
+    error: Mapped[str | None] = mapped_column(String(400))
+
+
 class Notification(Owned, Base):
     __tablename__ = "notifications"
     __table_args__ = (

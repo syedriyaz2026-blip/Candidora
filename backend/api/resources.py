@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from backend import models as m
 from backend import schemas as s
-from backend import storage
+from backend import storage, storage_cleanup
 from backend.config import settings
 from backend.db import get_db
 from backend.resume_parser import PARSER_VERSION, parse_resume
@@ -199,10 +199,11 @@ def download_resume_by_token(token: str, db=Depends(get_db)):
 def delete_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
     key = row.storage_key
+    cleanup = storage_cleanup.enqueue(db, key, "resume_deleted")
     audit(db, user.id, "resume.deleted", row.id)
     db.delete(row)
     db.commit()
-    storage.remove(key)
+    storage_cleanup.process(db, cleanup.id)
     return {"ok": True}
 
 

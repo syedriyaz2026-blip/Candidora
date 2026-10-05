@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, select, text, update
 
 from backend import models as m
-from backend import privacy, storage
+from backend import privacy, storage, storage_cleanup
 from backend import schemas as s
 from backend.config import settings
 from backend.db import Base, get_db
@@ -791,9 +791,10 @@ def delete_account(data: DeleteAccount, response: Response, user=Depends(current
     if not password_hasher.verify(data.password, user.password_hash):
         raise HTTPException(403, "Password is incorrect")
     files = [row.storage_key for row in db.scalars(select(m.Resume).where(m.Resume.user_id == user.id)).all()]
+    cleanups = [storage_cleanup.enqueue(db, key, "account_deleted") for key in files]
     db.delete(user)
     db.commit()
-    for key in files:
-        storage.remove(key)
+    for cleanup in cleanups:
+        storage_cleanup.process(db, cleanup.id)
     response.delete_cookie("jobagent_session", path="/api")
     return {"ok": True}

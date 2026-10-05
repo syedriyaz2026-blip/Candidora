@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 
 from backend import models as m
+from backend import storage_cleanup
 from backend.adapters import NotSupported, SourceUnavailable, adapter_for
 from backend.config import settings
 from backend.db import SessionLocal
@@ -245,6 +246,11 @@ def execute_task(task_id):
             logger.warning("task_failed task_id=%s attempt=%s type=%s", task.id, task.attempts, type(exc).__name__)
 
 
+def execute_storage_cleanup(cleanup_id):
+    with SessionLocal() as db:
+        return storage_cleanup.process(db, cleanup_id)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
@@ -259,8 +265,15 @@ def main():
                 .where(m.Task.status.in_(["PENDING", "RETRY"]), m.Task.available_at <= m.utcnow())
                 .limit(20)
             ).all()
+            cleanup_ids = db.scalars(
+                select(m.StorageCleanup.id)
+                .where(m.StorageCleanup.status.in_(["PENDING", "RETRY"]), m.StorageCleanup.available_at <= m.utcnow())
+                .limit(20)
+            ).all()
         for task_id in ids:
             execute_task(task_id)
+        for cleanup_id in cleanup_ids:
+            execute_storage_cleanup(cleanup_id)
         if args.once:
             return
         time.sleep(5)
