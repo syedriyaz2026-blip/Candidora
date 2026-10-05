@@ -49,6 +49,10 @@ def test_production_configuration_rejects_insecure_settings():
         database_url="mysql+pymysql://test:test@localhost/test",
         cookie_secure=True,
         frontend_origin="https://example.com",
+        storage_backend="s3",
+        s3_bucket="candidora-production",
+        s3_region="eu-west-1",
+        antivirus_command="clamdscan --no-summary {path}",
     )
     assert valid.cookie_secure
 
