@@ -1,0 +1,573 @@
+from datetime import datetime
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator, model_validator
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Login(Input):
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=128)
+
+
+class Register(Login):
+    name: str = Field(min_length=2, max_length=120)
+    account_type: Literal["candidate", "agency"] = "candidate"
+    organization_name: str | None = Field(default=None, min_length=2, max_length=160)
+    organization_contact_email: EmailStr | None = None
+    organization_phone: str = Field(default="", max_length=40)
+    organization_website: HttpUrl | None = None
+    verification_information: str = Field(default="", max_length=5000)
+
+
+class ProfileInput(Input):
+    full_name: str = Field(default="", max_length=120)
+    email: EmailStr | None = None
+    phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=160)
+    current_company: str = Field(default="", max_length=160)
+    designation: str = Field(default="", max_length=160)
+    experience: float = Field(default=0, ge=0, le=70)
+    skills: list[str] = Field(default_factory=list, max_length=100)
+    primary_skills: list[str] = Field(default_factory=list, max_length=100)
+    secondary_skills: list[str] = Field(default_factory=list, max_length=100)
+    preferred_locations: list[str] = Field(default_factory=list, max_length=50)
+    work_mode: Literal["Any", "Remote", "Hybrid", "Onsite"] = "Any"
+    current_salary: float | None = Field(default=None, ge=0)
+    expected_salary: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    notice_days: int = Field(default=30, ge=0, le=365)
+    education: str = Field(default="", max_length=5000)
+    certifications: list[str] = Field(default_factory=list, max_length=100)
+    portfolio: str = Field(default="", max_length=500)
+    github: str = Field(default="", max_length=500)
+    linkedin: str = Field(default="", max_length=500)
+    naukri: str = Field(default="", max_length=500)
+    summary: str = Field(default="", max_length=10000)
+
+    @field_validator("skills", "primary_skills", "secondary_skills", "preferred_locations", "certifications")
+    @classmethod
+    def bounded_list_items(cls, value):
+        if any(len(item) > 160 for item in value):
+            raise ValueError("Each profile list entry must be at most 160 characters")
+        return value
+
+
+DEFAULT_WEIGHTS = {
+    "skills": 40,
+    "experience": 20,
+    "location": 10,
+    "salary": 10,
+    "work_mode": 10,
+    "education": 0,
+    "keywords": 10,
+}
+
+
+class Weights(Input):
+    weights: dict[str, float]
+
+    @field_validator("weights")
+    @classmethod
+    def validate_weights(cls, value):
+        if set(value) != set(DEFAULT_WEIGHTS) or any(not 0 <= v <= 100 for v in value.values()):
+            raise ValueError("Provide all seven matching weights, each between 0 and 100")
+        if abs(sum(value.values()) - 100) > 0.001:
+            raise ValueError("Matching weights must total 100%")
+        return value
+
+
+class RoleConfig(Input):
+    keywords: list[str] = Field(default_factory=list, max_length=50)
+    alternative_titles: list[str] = Field(default_factory=list, max_length=30)
+    required_skills: list[str] = Field(default_factory=list, max_length=50)
+    preferred_skills: list[str] = Field(default_factory=list, max_length=50)
+    excluded_keywords: list[str] = Field(default_factory=list, max_length=50)
+    locations: list[str] = Field(default_factory=list, max_length=30)
+    work_mode: Literal["Any", "Remote", "Hybrid", "Onsite"] = "Any"
+    experience_min: float = Field(default=0, ge=0, le=70)
+    experience_max: float = Field(default=15, ge=0, le=70)
+    salary_min: float | None = Field(default=None, ge=0)
+    salary_max: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    employment_type: Literal["Any", "Full Time", "Contract", "Part Time"] = "Full Time"
+    notice_days: int = Field(default=30, ge=0, le=365)
+    application_mode: Literal["manual", "semi", "automatic"] = "manual"
+    daily_application_limit: int = Field(default=10, ge=0, le=100)
+    daily_search_limit: int = Field(default=100, ge=1, le=1000)
+    minimum_match: float = Field(default=70, ge=0, le=100)
+    max_age_days: int = Field(default=30, ge=1, le=365)
+    source_ids: list[str] = Field(default_factory=list, max_length=25)
+    email_template_id: str | None = None
+    email_enabled: bool = False
+    email_provider: Literal["smtp", "gmail", "outlook"] = "smtp"
+    daily_email_draft_limit: int = Field(default=10, ge=0, le=50)
+
+    @model_validator(mode="after")
+    def ranges(self):
+        if self.email_enabled and not self.email_template_id:
+            raise ValueError("Select an outreach template before enabling automatic drafts")
+        if self.experience_max < self.experience_min:
+            raise ValueError("Maximum experience must be at least minimum experience")
+        if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
+            raise ValueError("Maximum salary must be at least minimum salary")
+        return self
+
+    @field_validator(
+        "keywords",
+        "alternative_titles",
+        "required_skills",
+        "preferred_skills",
+        "excluded_keywords",
+        "locations",
+    )
+    @classmethod
+    def bounded_terms(cls, value):
+        if any(len(item) > 160 for item in value):
+            raise ValueError("Each role filter must be at most 160 characters")
+        return value
+
+
+class RoleInput(Input):
+    name: str = Field(min_length=2, max_length=160)
+    enabled: bool = True
+    resume_id: str | None = None
+    config: RoleConfig = Field(default_factory=RoleConfig)
+
+
+class SourceConfig(Input):
+    board: str = Field(default="", max_length=100, pattern=r"^[a-zA-Z0-9_-]*$")
+    company: str = Field(default="", max_length=160)
+    search_enabled: bool = True
+    application_enabled: bool = False
+    email_enabled: bool = False
+    daily_limit: int = Field(default=20, ge=1, le=100)
+    requests_per_hour: int = Field(default=5, ge=1, le=30)
+    authorization_confirmed: bool = False
+
+
+class SourceInput(Input):
+    name: str = Field(min_length=2, max_length=100)
+    adapter: Literal[
+        "greenhouse",
+        "lever",
+        "manual",
+        "linkedin",
+        "naukri",
+        "indeed",
+        "foundit",
+        "wellfound",
+        "glassdoor",
+        "shine",
+        "internshala",
+        "cutshort",
+        "hirist",
+        "instahyre",
+        "workday",
+        "company",
+    ] = "manual"
+    enabled: bool = False
+    config: SourceConfig = Field(default_factory=SourceConfig)
+
+    @model_validator(mode="after")
+    def capabilities(self):
+        if self.adapter in {"greenhouse", "lever"} and self.enabled and not self.config.board:
+            raise ValueError("A public board identifier is required")
+        if self.config.application_enabled:
+            raise ValueError("Submission is MANUAL for these adapters; use the prepared application and source link")
+        return self
+
+
+class JobInput(Input):
+    title: str = Field(min_length=2, max_length=200)
+    company: str = Field(min_length=1, max_length=160)
+    location: str = Field(default="", max_length=200)
+    description: str = Field(min_length=20, max_length=100000)
+    url: HttpUrl
+    source_id: str
+    external_id: str = Field(min_length=1, max_length=200)
+    skills: list[str] = Field(default_factory=list, max_length=100)
+    work_mode: Literal["Unknown", "Remote", "Hybrid", "Onsite"] = "Unknown"
+    employment_type: str = Field(default="Unknown", max_length=80)
+    salary_min: float | None = Field(default=None, ge=0)
+    salary_max: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+
+    experience_min: float | None = Field(default=None, ge=0, le=70)
+    experience_max: float | None = Field(default=None, ge=0, le=70)
+    education: str = Field(default="", max_length=5000)
+    posted_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def salary_range(self):
+        if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
+            raise ValueError("Maximum salary must be at least minimum salary")
+        return self
+
+    @field_validator("url")
+    @classmethod
+    def no_url_credentials(cls, value):
+        if value.username or value.password:
+            raise ValueError("URLs cannot contain credentials")
+        return value
+
+
+class ApplicationInput(Input):
+    job_id: str
+    role_id: str
+
+
+class ApplicationDecisionInput(Input):
+    status: Literal[
+        "SHORTLISTED",
+        "REJECTED",
+        "INFO_REQUESTED",
+        "ON_HOLD",
+        "INTERVIEW_APPROVED",
+        "OFFER",
+        "OFFER_ACCEPTED",
+        "OFFER_DECLINED",
+        "HIRED",
+    ]
+    reason: str = Field(default="", max_length=2000)
+
+
+class ApplicationStageInput(Input):
+    stage_id: str
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class OfferInput(Input):
+    title: str = Field(min_length=2, max_length=160)
+    salary: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    start_date: datetime | None = None
+    expires_at: datetime | None = None
+    terms: str = Field(default="", max_length=20000)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date and self.start_date.tzinfo is None:
+            raise ValueError("Start date must include a timezone")
+        if self.expires_at and self.expires_at.tzinfo is None:
+            raise ValueError("Offer expiry must include a timezone")
+        if self.start_date and self.expires_at and self.expires_at <= self.start_date:
+            raise ValueError("Offer expiry must be after the start date")
+        return self
+
+
+class OfferDecisionInput(Input):
+    decision: Literal["ACCEPT", "DECLINE"]
+    note: str = Field(min_length=3, max_length=2000)
+
+
+INTERVIEW_TYPES = {
+    "RECRUITER_SCREEN",
+    "Q_AND_A",
+    "TECHNICAL_ASSESSMENT",
+    "CODING_TASK",
+    "LIVE_VIDEO",
+    "BROWSER_ASSESSMENT",
+    "HUMAN_INTERVIEW",
+    "HR_MANAGERIAL",
+}
+
+
+class InterviewRoundInput(Input):
+    name: str = Field(min_length=2, max_length=160)
+    position: int = Field(ge=1, le=100)
+    interview_type: str
+    config: dict = Field(default_factory=dict)
+
+    @field_validator("interview_type")
+    @classmethod
+    def valid_interview_type(cls, value):
+        if value not in INTERVIEW_TYPES:
+            raise ValueError("Unsupported interview type")
+        return value
+
+
+class InterviewWorkflowInput(Input):
+    rounds: list[InterviewRoundInput] = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def ordered_unique_rounds(self):
+        positions = [round.position for round in self.rounds]
+        if len(positions) != len(set(positions)) or positions != sorted(positions):
+            raise ValueError("Interview rounds must have unique, ascending positions")
+        return self
+
+
+RECRUITMENT_STAGE_TYPES = {"SCREENING", "ASSESSMENT", "INTERVIEW", "OFFER", "DECISION", "CUSTOM"}
+
+
+class RecruitmentStageInput(Input):
+    key: str = Field(min_length=2, max_length=40, pattern=r"^[a-zA-Z0-9_-]+$")
+    name: str = Field(min_length=2, max_length=160)
+    position: int = Field(ge=1, le=100)
+    stage_type: str = "CUSTOM"
+    config: dict = Field(default_factory=dict)
+
+    @field_validator("stage_type")
+    @classmethod
+    def valid_stage_type(cls, value):
+        if value not in RECRUITMENT_STAGE_TYPES:
+            raise ValueError("Unsupported recruitment stage type")
+        return value
+
+
+class RecruitmentWorkflowInput(Input):
+    stages: list[RecruitmentStageInput] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def ordered_unique_stages(self):
+        positions = [stage.position for stage in self.stages]
+        keys = [stage.key.casefold() for stage in self.stages]
+        if len(positions) != len(set(positions)) or positions != sorted(positions):
+            raise ValueError("Recruitment stages must have unique, ascending positions")
+        if len(keys) != len(set(keys)):
+            raise ValueError("Recruitment stage keys must be unique")
+        return self
+
+
+class InterviewScheduleInput(Input):
+    scheduled_for: datetime
+
+    @field_validator("scheduled_for")
+    @classmethod
+    def timezone_required(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("Scheduled time must include a timezone")
+        return value
+
+
+class InterviewCompletionInput(Input):
+    idempotency_key: str = Field(min_length=8, max_length=100)
+    evidence: dict = Field(default_factory=dict)
+    result: dict = Field(default_factory=dict)
+
+
+class InterviewProgressInput(Input):
+    completed_tasks: list[str] = Field(default_factory=list, max_length=500)
+    responses: dict = Field(default_factory=dict)
+
+
+class InterviewFailureInput(Input):
+    reason: str = Field(min_length=3, max_length=2000)
+    recoverable: bool = True
+
+
+class InterviewStartInput(Input):
+    consent: bool = False
+    readiness: dict = Field(default_factory=dict)
+
+
+class InterviewReviewInput(Input):
+    decision: Literal["PASS", "FAIL", "RETRY", "REQUEST_INTERVIEW"]
+    reason: str = Field(min_length=3, max_length=2000)
+    feedback: str = Field(default="", max_length=10000)
+    score: float | None = Field(default=None, ge=0, le=100)
+
+
+class WorkflowDefinitionInput(Input):
+    name: str = Field(min_length=2, max_length=120)
+    trigger: str = Field(min_length=2, max_length=60)
+    definition: dict = Field(default_factory=dict)
+    policy: dict = Field(default_factory=dict)
+
+
+class WorkflowDecisionInput(Input):
+    status: Literal["ACTIVATE", "PAUSE", "RETIRE"]
+
+
+class AgencyJobInput(Input):
+    title: str = Field(min_length=2, max_length=200)
+    company: str = Field(min_length=2, max_length=160)
+    location: str = Field(default="", max_length=200)
+    description: str = Field(min_length=20, max_length=100000)
+    url: HttpUrl
+    skills: list[str] = Field(default_factory=list, max_length=100)
+    work_mode: Literal["Unknown", "Remote", "Hybrid", "Onsite"] = "Unknown"
+    employment_type: str = Field(default="Full Time", max_length=80)
+    salary_min: float | None = Field(default=None, ge=0)
+    salary_max: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    experience_min: float | None = Field(default=None, ge=0, le=70)
+    experience_max: float | None = Field(default=None, ge=0, le=70)
+    application_deadline: datetime | None = None
+    responsibilities: str = Field(default="", max_length=20000)
+    required_qualifications: str = Field(default="", max_length=20000)
+    mandatory_skills: list[str] = Field(default_factory=list, max_length=100)
+    preferred_skills: list[str] = Field(default_factory=list, max_length=100)
+    education: str = Field(default="", max_length=5000)
+    certifications: list[str] = Field(default_factory=list, max_length=100)
+    vacancies: int | None = Field(default=None, ge=1, le=100000)
+    recruiter_contact: EmailStr | None = None
+    submit_for_review: bool = False
+
+    @model_validator(mode="after")
+    def ranges(self):
+        if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
+            raise ValueError("Maximum salary must be at least minimum salary")
+        if self.experience_min is not None and self.experience_max is not None and self.experience_max < self.experience_min:
+            raise ValueError("Maximum experience must be at least minimum experience")
+        if self.url.username or self.url.password:
+            raise ValueError("URLs cannot contain credentials")
+        if self.application_deadline is not None and self.application_deadline.tzinfo is None:
+            raise ValueError("Application deadline must include a timezone")
+        return self
+
+
+class AgencyJobDecision(Input):
+    decision: Literal["PUBLISHED", "REJECTED", "PAUSED", "CLOSED"]
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class AgencyDecision(Input):
+    decision: Literal["APPROVED", "VERIFIED", "SUSPENDED", "REJECTED", "REACTIVATION_PENDING"]
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class UserRoleDecision(Input):
+    account_type: Literal["candidate", "agency"]
+    active: bool = True
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class AgencyProfileInput(Input):
+    name: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=10000)
+    contact_email: EmailStr
+    contact_phone: str = Field(default="", max_length=40)
+    website: HttpUrl | None = None
+    verification_info: dict = Field(default_factory=dict)
+
+
+class AgencyMemberInput(Input):
+    email: EmailStr
+    role: Literal["RECRUITER", "MANAGER"] = "RECRUITER"
+
+
+class AgencyJobStatusInput(Input):
+    action: Literal["SUBMIT", "PAUSE", "CLOSE", "REOPEN", "ARCHIVE"]
+    note: str = Field(default="", max_length=2000)
+
+
+class ApplicationUpdate(Input):
+    status: Literal[
+        "SHORTLISTED",
+        "SUBMITTED",
+        "INFO_REQUESTED",
+        "INTERVIEW_APPROVED",
+        "HIRED",
+        "APPROVAL_REQUIRED",
+        "READY_TO_APPLY",
+        "MANUAL_REVIEW",
+        "ACTION_REQUIRED",
+        "APPLIED",
+        "REJECTED",
+        "INTERVIEW",
+        "SELECTED",
+        "OFFER",
+        "WITHDRAWN",
+        "FAILED",
+        "BLOCKED",
+    ]
+    note: str = Field(min_length=3, max_length=2000)
+    evidence: str | None = Field(default=None, max_length=2000)
+
+
+class AnswerInput(Input):
+    question: str = Field(min_length=2, max_length=300)
+    answer: str = Field(min_length=1, max_length=10000)
+    category: str = Field(default="General", max_length=60)
+    role_id: str | None = None
+
+
+class ContactInput(Input):
+    name: str = Field(min_length=2, max_length=160)
+    company: str = Field(min_length=1, max_length=160)
+    email: EmailStr
+    designation: str = Field(default="", max_length=160)
+    source: str = Field(min_length=3, max_length=1000)
+    consent: bool = False
+    contacted: bool = False
+    follow_up_at: datetime | None = None
+
+
+class TemplateInput(Input):
+    name: str = Field(min_length=2, max_length=120)
+    subject: str = Field(min_length=1, max_length=250, pattern=r"^[^\r\n]+$")
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class EmailInput(Input):
+    contact_id: str
+    provider: Literal["smtp", "gmail", "outlook"] = "smtp"
+    job_id: str | None = None
+    template_id: str | None = None
+    subject: str = Field(default="", max_length=250, pattern=r"^[^\r\n]*$")
+    body: str = Field(default="", max_length=20000)
+
+
+class SendEmail(Input):
+    authorized: Literal[True]
+    scheduled_at: datetime | None = None
+
+
+class ScheduleInput(Input):
+    role_id: str
+    enabled: bool = True
+    hour: int = Field(default=8, ge=0, le=23)
+    minute: int = Field(default=0, ge=0, le=59)
+    timezone: str = "Asia/Kolkata"
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_zone(cls, value):
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Unknown timezone") from exc
+        return value
+
+
+class ConnectionInput(Input):
+    provider: Literal["smtp"]
+    username: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=1000)
+
+
+class ResumeParsedUpdate(Input):
+    skills: list[str] | None = Field(default=None, max_length=200)
+    years_experience: float | None = Field(default=None, ge=0, le=70)
+    name: str | None = Field(default=None, max_length=160)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=40)
+    summary: str | None = Field(default=None, max_length=10000)
+    education: list[str] | None = Field(default=None, max_length=100)
+    experience: list[str] | None = Field(default=None, max_length=200)
+    employment_history: list[str] | None = Field(default=None, max_length=200)
+    projects: list[str] | None = Field(default=None, max_length=100)
+    achievements: list[str] | None = Field(default=None, max_length=200)
+    tools: list[str] | None = Field(default=None, max_length=200)
+    certifications: list[str] | None = Field(default=None, max_length=100)
+    review_required: bool | None = None
+
+    @field_validator("skills", "education", "experience", "employment_history", "projects", "achievements", "tools", "certifications")
+    @classmethod
+    def string_items(cls, value):
+        if value is not None and any(not isinstance(item, str) or len(item) > 2000 for item in value):
+            raise ValueError("List fields must contain short text values")
+        return value
+
+
+class ResumeUpdate(Input):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    is_default: bool | None = None
+    archived: bool | None = None
+    parsed: ResumeParsedUpdate | None = None

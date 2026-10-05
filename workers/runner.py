@@ -1,0 +1,243 @@
+import argparse
+import logging
+import time
+from datetime import timedelta
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+
+from backend import models as m
+from backend.adapters import NotSupported, SourceUnavailable, adapter_for
+from backend.config import settings
+from backend.db import SessionLocal
+from backend.emailer import deliver
+from backend.outreach_drafts import draft_for_match
+from backend.schemas import JobInput
+from backend.services import (
+    create_application,
+    import_job,
+    match_job,
+    notify,
+    passes_filters,
+    prepare_application,
+    quota,
+    relevant,
+)
+from scheduler.service import heartbeat, recover_leases
+
+logger = logging.getLogger(__name__)
+
+
+def discovery(db, run):
+    db.refresh(run)
+    if run.status == "CANCELLED":
+        return
+    role = db.get(m.Role, run.role_id)
+    if not role or not role.enabled:
+        run.status, run.ended_at = "CANCELLED", m.utcnow()
+        db.commit()
+        return
+    started_at = run.started_at or m.utcnow()
+    # Guard the transition in the database as well as in the ORM snapshot. A
+    # cancel request can arrive after the task is claimed but before discovery
+    # starts; a stale snapshot must never resurrect that run.
+    claimed = db.execute(
+        update(m.Run)
+        .where(m.Run.id == run.id, m.Run.status.in_(["QUEUED", "RETRY", "RUNNING"]))
+        .values(status="RUNNING", started_at=started_at)
+    )
+    if not claimed.rowcount:
+        db.refresh(run)
+        return
+    db.refresh(run)
+    logs = list(run.logs or [])
+    counters = {"found": 0, "new": 0, "matched": 0, "applications": 0, "emails": 0, "email_drafts": 0, "errors": 0}
+    db.commit()
+    source_ids = role.config.get("source_ids", [])
+    sources = db.scalars(
+        select(m.Source).where(
+            m.Source.user_id == role.user_id, m.Source.id.in_(source_ids), m.Source.enabled.is_(True)
+        )
+    ).all()
+    failures = []
+    if not sources:
+        logs.append(
+            {"time": m.utcnow().isoformat(), "message": "No enabled sources selected. Configure the role's sources."}
+        )
+    for source in sources:
+        db.refresh(run)
+        if run.status == "CANCELLED":
+            return
+        if not source.config.get("search_enabled", True):
+            continue
+        try:
+            if source.adapter == "manual":
+                jobs = db.scalars(
+                    select(m.Job)
+                    .join(m.JobSource, m.Job.id == m.JobSource.job_id)
+                    .where(m.JobSource.source_id == source.id)
+                ).all()
+            else:
+                if source.adapter not in {"greenhouse", "lever"}:
+                    raise NotSupported("NOT_SUPPORTED: source requires manual search and import")
+                quota(db, role.user_id, "source:" + source.id, source.config.get("requests_per_hour", 5), hourly=True)
+                quota(db, role.user_id, "source-day:" + source.id, source.config.get("daily_limit", 20))
+                db.commit()
+                items = adapter_for(source).search_jobs()
+                jobs = []
+                for item in items[: role.config.get("daily_search_limit", 100)]:
+                    job, new = import_job(db, role.user_id, JobInput(source_id=source.id, **item))
+                    counters["new"] += int(new)
+                    jobs.append(job)
+                source.last_success, source.last_error, source.status = m.utcnow(), None, "CONNECTED"
+            for job in jobs:
+                if not relevant(job, role):
+                    continue
+                quota(db, role.user_id, "search:" + role.id, role.config.get("daily_search_limit", 100))
+                counters["found"] += 1
+                match = match_job(db, role.user_id, job, role)
+                if passes_filters(job, role, match):
+                    counters["matched"] += 1
+                    existing = db.scalar(
+                        select(m.Application).where(
+                            m.Application.user_id == role.user_id, m.Application.job_id == job.id
+                        )
+                    )
+                    if not existing:
+                        application = create_application(db, role.user_id, job.id, role.id)
+                        if role.config.get("application_mode") in {"semi", "automatic"}:
+                            prepare_application(db, application)
+                    counters["email_drafts"] += draft_for_match(db, role, job)
+            logs.append(
+                {
+                    "time": m.utcnow().isoformat(),
+                    "source": source.name,
+                    "message": f"Processed {len(jobs)} jobs; outreach drafts require review. No applications or emails sent.",
+                }
+            )
+            db.commit()
+        except NotSupported as exc:
+            logs.append({"time": m.utcnow().isoformat(), "source": source.name, "message": str(exc)})
+            source.status = "MANUAL"
+            db.commit()
+        except (SourceUnavailable, HTTPException) as exc:
+            reason = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            source.last_error = str(reason)[:400]
+            counters["errors"] += 1
+            failures.append(source.name)
+            logs.append({"time": m.utcnow().isoformat(), "source": source.name, "message": str(reason)})
+            db.commit()
+    db.refresh(run)
+    if run.status == "CANCELLED":
+        return
+    run.counters, run.logs = counters, logs
+    if failures:
+        db.commit()
+        raise SourceUnavailable("Discovery incomplete for: " + ", ".join(failures))
+    manual_only = not sources or all(source.adapter not in {"greenhouse", "lever", "manual"} for source in sources)
+    run.status, run.ended_at = ("ACTION_REQUIRED" if manual_only else "COMPLETED"), m.utcnow()
+    notify(
+        db,
+        role.user_id,
+        f"{role.name}: discovery {'needs setup' if manual_only else 'complete'}",
+        f"{counters['found']} jobs processed, {counters['matched']} matching estimates above your threshold.",
+        "/automation",
+        "action" if manual_only else "info",
+    )
+    db.commit()
+
+
+def execute_task(task_id):
+    with SessionLocal() as db:
+        task = db.get(m.Task, task_id)
+        if not task or task.status not in {"PENDING", "RETRY", "DISPATCHED"} or task.available_at > m.utcnow():
+            return
+        changed = db.execute(
+            update(m.Task)
+            .where(m.Task.id == task.id, m.Task.status.in_(["PENDING", "RETRY", "DISPATCHED"]))
+            .values(status="RUNNING", attempts=m.Task.attempts + 1, lease_until=m.utcnow() + timedelta(minutes=30))
+        )
+        db.commit()
+        if not changed.rowcount:
+            return
+        heartbeat(db, "worker")
+        db.refresh(task)
+        if task.status == "CANCELLED":
+            return
+        try:
+            if task.kind == "discovery":
+                run = db.get(m.Run, task.target_id)
+                if run and run.status != "CANCELLED" and task.status == "RUNNING":
+                    discovery(db, run)
+            elif task.kind == "email":
+                email = db.get(m.EmailMessage, task.target_id)
+                if email and email.status in {"QUEUED", "SCHEDULED"}:
+                    quota(db, task.user_id, "emails", settings().email_daily_limit)
+                    db.commit()
+                    deliver(db, email)
+            elif task.kind == "workflow":
+                from backend.workflow_engine import execute_workflow
+
+                execution = execute_workflow(db, task.target_id)
+                if execution and execution.status == "RETRY":
+                    raise ValueError(execution.error or "Workflow retry requested")
+                if execution and execution.status == "FAILED":
+                    raise ValueError(execution.error or "Workflow failed permanently")
+            else:
+                raise ValueError("Unsupported worker task kind")
+            db.refresh(task)
+            db.execute(
+                update(m.Task)
+                .where(m.Task.id == task.id, m.Task.status == "RUNNING")
+                .values(status="COMPLETED", error=None)
+            )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            task = db.get(m.Task, task_id)
+            if not task or task.status == "CANCELLED":
+                return
+            reason = str(exc)[:400] if isinstance(exc, (SourceUnavailable, ValueError)) else type(exc).__name__
+            task.error = reason
+            task.status = "RETRY" if task.attempts < task.max_attempts else "DEAD"
+            task.available_at = m.utcnow() + timedelta(seconds=min(3600, 30 * 2**task.attempts))
+            if task.kind == "discovery":
+                run = db.get(m.Run, task.target_id)
+                if run and run.status != "CANCELLED":
+                    run.status = "RETRY" if task.status == "RETRY" else "FAILED"
+                    run.logs = [*run.logs, {"time": m.utcnow().isoformat(), "message": reason}]
+                    if task.status == "DEAD":
+                        run.ended_at = m.utcnow()
+            if task.kind == "email" and task.status == "DEAD":
+                email = db.get(m.EmailMessage, task.target_id)
+                if email and email.status not in {"SENT", "ACTION_REQUIRED"}:
+                    email.status, email.error = "FAILED", reason
+            if task.status == "DEAD":
+                notify(db, task.user_id, "Automation needs attention", reason, "/automation", "error")
+            db.commit()
+            logger.warning("task_failed task_id=%s attempt=%s type=%s", task.id, task.attempts, type(exc).__name__)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    while True:
+        with SessionLocal() as db:
+            recover_leases(db)
+            heartbeat(db, "worker")
+            ids = db.scalars(
+                select(m.Task.id)
+                .where(m.Task.status.in_(["PENDING", "RETRY"]), m.Task.available_at <= m.utcnow())
+                .limit(20)
+            ).all()
+        for task_id in ids:
+            execute_task(task_id)
+        if args.once:
+            return
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,619 @@
+"""Agency organizations, moderated job publishing, and public job listings."""
+
+import hashlib
+from datetime import timezone
+from urllib.parse import urlsplit, urlunsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+
+from backend import models as m
+from backend import schemas as s
+from backend.db import get_db
+from backend.interviews import add_event, advance_after_review, build_report
+from backend.matching import analyze_job_description
+from backend.security import agency_membership, agency_user, audit, public, super_admin_user, verified_agency_user
+from backend.services import notify, record_application_decision, rematch_candidate
+from backend.workflow_engine import validate_definition
+
+router = APIRouter(prefix="/api", tags=["Agency recruitment"])
+APPROVED_AGENCY_STATES = {"APPROVED", "VERIFIED"}
+
+
+def clean_url(value):
+    parsed = urlsplit(str(value))
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"), parsed.query, ""))
+
+
+def agency_job_view(db, job):
+    result = public(job)
+    owner = db.get(m.User, job.user_id)
+    agency = db.get(m.Agency, job.agency_id) if job.agency_id else None
+    result["agency"] = {"id": agency.id, "name": agency.name} if agency else ({"id": owner.id, "name": owner.name} if owner else None)
+    return result
+
+
+def current_agency(db, user, require_approved=False):
+    membership = db.scalar(
+        select(m.AgencyMember)
+        .where(m.AgencyMember.user_id == user.id, m.AgencyMember.active.is_(True))
+        .order_by(m.AgencyMember.created_at, m.AgencyMember.id)
+    )
+    if not membership:
+        raise HTTPException(403, "No active agency membership exists")
+    agency = db.get(m.Agency, membership.agency_id)
+    if not agency or (require_approved and agency.status not in APPROVED_AGENCY_STATES):
+        raise HTTPException(403, "Agency approval is required for this action")
+    return agency, membership
+
+
+def job_values(data: s.AgencyJobInput):
+    deadline = data.application_deadline
+    if deadline and deadline.tzinfo:
+        deadline = deadline.astimezone(timezone.utc).replace(tzinfo=None)
+    return {
+        "title": data.title, "company": data.company, "location": data.location, "description": data.description,
+        "skills": data.mandatory_skills or data.skills, "responsibilities": data.responsibilities,
+        "required_qualifications": data.required_qualifications, "mandatory_skills": data.mandatory_skills,
+        "preferred_skills": data.preferred_skills, "education": data.education, "certifications": data.certifications,
+        "application_deadline": deadline, "vacancies": data.vacancies, "recruiter_contact": str(data.recruiter_contact or ""),
+        "details": {"work_mode": data.work_mode, "employment_type": data.employment_type, "salary_min": data.salary_min,
+                    "salary_max": data.salary_max, "currency": data.currency, "experience_min": data.experience_min,
+                    "experience_max": data.experience_max},
+    }
+
+
+def agency_job_query(agency_id, q="", status=None):
+    statement = select(m.Job).where(m.Job.agency_id == agency_id, m.Job.posting_type == "AGENCY")
+    if status:
+        statement = statement.where(m.Job.lifecycle_status == status)
+    if q:
+        text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(m.Job.title.ilike(text, escape="\\") | m.Job.company.ilike(text, escape="\\") | m.Job.description.ilike(text, escape="\\"))
+    return statement
+
+
+@router.get("/public/jobs")
+def public_jobs(q: str = "", location: str = "", page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db=Depends(get_db)):
+    statement = select(m.Job).where(m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED", m.Job.ignored.is_(False))
+    if q:
+        text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(m.Job.title.ilike(text, escape="\\") | m.Job.company.ilike(text, escape="\\") | m.Job.description.ilike(text, escape="\\"))
+    if location:
+        statement = statement.where(m.Job.location.ilike("%" + location + "%"))
+    total = db.scalar(select(func.count()).select_from(statement.subquery()))
+    rows = db.scalars(statement.order_by(m.Job.published_at.desc(), m.Job.created_at.desc(), m.Job.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/public/jobs/{job_id}")
+def public_job(job_id: str, db=Depends(get_db)):
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return agency_job_view(db, job)
+
+
+@router.get("/agency/profile")
+def agency_profile(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    return public(agency) | {"verification_status": agency.status}
+
+
+@router.put("/agency/profile")
+def update_agency_profile(data: s.AgencyProfileInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        raise HTTPException(403, "Only agency managers can edit the organization profile")
+    agency.name, agency.description = data.name, data.description
+    agency.contact_email, agency.contact_phone = str(data.contact_email).lower(), data.contact_phone
+    agency.website, agency.verification_info = str(data.website or ""), data.verification_info
+    audit(db, user.id, "agency.profile.updated", agency.id)
+    db.commit()
+    return public(agency) | {"verification_status": agency.status}
+
+
+@router.get("/agency/members")
+def agency_members(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    rows = db.scalars(select(m.AgencyMember).where(m.AgencyMember.agency_id == agency.id).order_by(m.AgencyMember.created_at)).all()
+    return [{**public(row), "user": public(db.get(m.User, row.user_id))} for row in rows]
+
+
+@router.post("/agency/members", status_code=201)
+def add_agency_member(data: s.AgencyMemberInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        raise HTTPException(403, "Only agency managers can manage recruiters")
+    member_user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower()))
+    if not member_user or member_user.account_type != "agency":
+        raise HTTPException(422, "Recruiter must have an agency account")
+    if db.scalar(select(m.AgencyMember).where(m.AgencyMember.agency_id == agency.id, m.AgencyMember.user_id == member_user.id)):
+        raise HTTPException(409, "This recruiter is already a member of the agency")
+    db.add(m.AgencyMember(agency_id=agency.id, user_id=member_user.id, role=data.role, active=True))
+    audit(db, user.id, "agency.member.added", member_user.id, agency_id=agency.id, role=data.role)
+    db.commit()
+    return {"user": public(member_user), "role": data.role, "agency_id": agency.id}
+
+
+@router.get("/agency/jobs")
+def agency_jobs(q: str = "", status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    statement = agency_job_query(agency.id, q, status)
+    total = db.scalar(select(func.count()).select_from(statement.subquery()))
+    rows = db.scalars(statement.order_by(m.Job.updated_at.desc(), m.Job.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/agency/jobs", status_code=201)
+def create_agency_job(data: s.AgencyJobInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER", "RECRUITER"}:
+        raise HTTPException(403, "You cannot create jobs for this agency")
+    values, url = job_values(data), clean_url(data.url)
+    fingerprint = hashlib.sha256((agency.id + "|" + url).encode()).hexdigest()
+    if db.scalar(select(m.Job).where(m.Job.agency_id == agency.id, m.Job.fingerprint == fingerprint)):
+        raise HTTPException(409, "Your agency already has a job with this URL")
+    normalized = data.company.strip().casefold()
+    company = db.scalar(select(m.Company).where(m.Company.user_id == user.id, m.Company.normalized_name == normalized))
+    if not company:
+        company = m.Company(user_id=user.id, name=data.company, normalized_name=normalized, location=data.location)
+        db.add(company)
+        db.flush()
+    job = m.Job(user_id=user.id, agency_id=agency.id, company_id=company.id, url=url, fingerprint=fingerprint, posting_type="AGENCY", approval_status="DRAFT", lifecycle_status="DRAFT", posted_at=m.utcnow(), **{key: value for key, value in values.items() if key != "details"}, details=values["details"])
+    job.requirements = analyze_job_description(job)
+    db.add(job)
+    db.flush()
+    audit(db, user.id, "agency.job.created", job.id)
+    if data.submit_for_review:
+        if agency.status not in APPROVED_AGENCY_STATES:
+            raise HTTPException(403, "Agency approval is required before submitting a job for review")
+        job.approval_status, job.lifecycle_status = "PENDING_REVIEW", "PENDING_REVIEW"
+        audit(db, user.id, "agency.job.submitted", job.id)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.put("/agency/jobs/{job_id}")
+def update_agency_job(job_id: str, data: s.AgencyJobInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job.lifecycle_status in {"CLOSED", "ARCHIVED"}:
+        raise HTTPException(409, "Closed or archived jobs cannot be edited")
+    values = job_values(data)
+    for key, value in values.items():
+        setattr(job, key, value)
+    job.url = clean_url(data.url)
+    job.requirements = analyze_job_description(job)
+    job.requirements_version += 1
+    if job.lifecycle_status == "PUBLISHED":
+        job.lifecycle_status, job.approval_status, job.published_at = "PENDING_REVIEW", "PENDING_REVIEW", None
+    if data.submit_for_review:
+        if agency.status not in APPROVED_AGENCY_STATES:
+            raise HTTPException(403, "Agency approval is required before submitting a job for review")
+        job.lifecycle_status, job.approval_status = "PENDING_REVIEW", "PENDING_REVIEW"
+    audit(db, user.id, "agency.job.updated", job.id)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.post("/agency/jobs/{job_id}/submit", status_code=202)
+def submit_agency_job(job_id: str, user=Depends(verified_agency_user), db=Depends(get_db)):
+    return change_job_status(job_id, s.AgencyJobStatusInput(action="SUBMIT"), user, db)
+
+
+@router.post("/agency/jobs/{job_id}/status")
+def change_job_status(job_id: str, data: s.AgencyJobStatusInput, user=Depends(verified_agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user, require_approved=True)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    transitions = {"SUBMIT": {"DRAFT", "REJECTED", "PAUSED"}, "PAUSE": {"PUBLISHED"}, "CLOSE": {"PUBLISHED", "PAUSED"}, "REOPEN": {"CLOSED"}, "ARCHIVE": {"DRAFT", "REJECTED", "PAUSED", "CLOSED"}}
+    if job.lifecycle_status not in transitions[data.action]:
+        raise HTTPException(409, f"Cannot {data.action.lower()} a job in {job.lifecycle_status.lower()} state")
+    if data.action == "SUBMIT":
+        job.lifecycle_status, job.approval_status = "PENDING_REVIEW", "PENDING_REVIEW"
+    elif data.action == "PAUSE":
+        job.lifecycle_status = "PAUSED"
+    elif data.action == "CLOSE":
+        job.lifecycle_status = "CLOSED"
+    elif data.action == "REOPEN":
+        job.lifecycle_status, job.approval_status = "DRAFT", "DRAFT"
+    else:
+        job.lifecycle_status = "ARCHIVED"
+    audit(db, user.id, "agency.job." + data.action.lower(), job.id, note=data.note)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.get("/agency/applications")
+def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    rows = db.scalars(select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency.id).order_by(m.Application.updated_at.desc())).all()
+    result = []
+    for row in rows:
+        match = db.scalar(select(m.Match).where(m.Match.user_id == row.user_id, m.Match.job_id == row.job_id, m.Match.role_id == row.role_id))
+        stage = db.get(m.RecruitmentStage, row.stage_id) if row.stage_id else None
+        offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
+        candidate = db.get(m.User, row.user_id)
+        profile = db.scalar(select(m.Profile).where(m.Profile.user_id == row.user_id))
+        resume = db.get(m.Resume, row.resume_id) if row.resume_id else None
+        interview = db.scalar(select(m.InterviewSession).where(m.InterviewSession.application_id == row.id).order_by(m.InterviewSession.created_at.desc()))
+        result.append({
+            **public(row),
+            "candidate": public(candidate),
+            "candidate_profile": profile.data if profile else {},
+            "resume": {"id": resume.id, "filename": resume.filename, "parsed": resume.parsed} if resume else None,
+            "job": public(db.get(m.Job, row.job_id)),
+            "match": public(match) if match else None,
+            "stage": public(stage) if stage else None,
+            "offer": public(offer) if offer else None,
+            "interview": ({**public(interview), "report": public(db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == interview.id)))} if interview else None),
+        })
+    return result
+
+
+@router.get("/agency/jobs/{job_id}/pipeline")
+def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    """Return an ATS-style, stage-grouped view of candidates for one agency job."""
+    agency, _ = current_agency(db, user)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    applications = db.scalars(
+        select(m.Application)
+        .where(m.Application.job_id == job.id)
+        .order_by(m.Application.updated_at.desc())
+    ).all()
+    stages = {
+        "SUBMITTED": [],
+        "SHORTLISTED": [],
+        "INFO_REQUESTED": [],
+        "ON_HOLD": [],
+        "INTERVIEW_APPROVED": [],
+        "OFFER": [],
+        "OFFER_ACCEPTED": [],
+        "OFFER_DECLINED": [],
+        "HIRED": [],
+        "REJECTED": [],
+        "WITHDRAWN": [],
+    }
+    for application in applications:
+        candidate = db.get(m.User, application.user_id)
+        profile = db.scalar(select(m.Profile).where(m.Profile.user_id == application.user_id))
+        match = db.scalar(select(m.Match).where(m.Match.user_id == application.user_id, m.Match.job_id == application.job_id, m.Match.role_id == application.role_id))
+        payload = {
+            **public(application),
+            "candidate": public(candidate),
+            "candidate_profile": profile.data if profile else {},
+            "match": public(match) if match else None,
+            "stage": public(db.get(m.RecruitmentStage, application.stage_id)) if application.stage_id else None,
+            "events": [public(event) for event in db.scalars(select(m.ApplicationEvent).where(m.ApplicationEvent.application_id == application.id).order_by(m.ApplicationEvent.created_at)).all()],
+        }
+        stages.setdefault(application.status, []).append(payload)
+    workflow = db.scalars(
+        select(m.RecruitmentStage)
+        .where(m.RecruitmentStage.job_id == job.id, m.RecruitmentStage.active.is_(True))
+        .order_by(m.RecruitmentStage.position)
+    ).all()
+    workflow_stages = {stage.key: [] for stage in workflow}
+    workflow_stages["UNASSIGNED"] = []
+    for application in applications:
+        stage = db.get(m.RecruitmentStage, application.stage_id) if application.stage_id else None
+        workflow_stages.setdefault(stage.key if stage else "UNASSIGNED", []).append(
+            next((item for group in stages.values() for item in group if item["id"] == application.id), None)
+        )
+    return {
+        "job": agency_job_view(db, job),
+        "stages": stages,
+        "workflow": [public(stage) for stage in workflow],
+        "workflow_stages": workflow_stages,
+        "totals": {key: len(value) for key, value in stages.items()},
+    }
+
+
+@router.put("/agency/jobs/{job_id}/recruitment-workflow")
+def configure_recruitment_workflow(job_id: str, data: s.RecruitmentWorkflowInput, user=Depends(agency_user), db=Depends(get_db)):
+    """Configure arbitrary job stages such as screening, assessment, interviews, HR and offer."""
+    agency, _ = current_agency(db, user, require_approved=True)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    agency_membership(db, user, agency.id, {"OWNER", "MANAGER", "RECRUITER"})
+    existing = db.scalars(select(m.RecruitmentStage).where(m.RecruitmentStage.job_id == job.id)).all()
+    by_key = {stage.key.casefold(): stage for stage in existing}
+    for stage in existing:
+        stage.active = False
+    active = []
+    for item in data.stages:
+        stage = by_key.get(item.key.casefold()) or m.RecruitmentStage(job_id=job.id, key=item.key)
+        stage.position, stage.key, stage.name = item.position, item.key, item.name
+        stage.stage_type, stage.config, stage.active = item.stage_type, item.config, True
+        db.add(stage)
+        active.append(stage)
+    db.flush()
+    first = min(active, key=lambda stage: stage.position)
+    for application in db.scalars(select(m.Application).where(m.Application.job_id == job.id)).all():
+        current = db.get(m.RecruitmentStage, application.stage_id) if application.stage_id else None
+        if not current or not current.active:
+            application.stage_id = first.id
+    audit(db, user.id, "agency.recruitment_workflow.updated", job.id, stages=[stage.key for stage in active])
+    db.commit()
+    return {"job_id": job.id, "stages": [public(stage) for stage in sorted(active, key=lambda item: item.position)]}
+
+
+@router.post("/agency/applications/{application_id}/stage")
+def move_application_stage(application_id: str, data: s.ApplicationStageInput, user=Depends(agency_user), db=Depends(get_db)):
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or not job.agency_id:
+        raise HTTPException(404, "Application not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if application.status in {"REJECTED", "WITHDRAWN", "HIRED"}:
+        raise HTTPException(409, "Terminal applications cannot move to another recruitment stage")
+    target = db.scalar(select(m.RecruitmentStage).where(m.RecruitmentStage.id == data.stage_id, m.RecruitmentStage.job_id == job.id, m.RecruitmentStage.active.is_(True)))
+    if not target:
+        raise HTTPException(404, "Recruitment stage not found")
+    previous = db.get(m.RecruitmentStage, application.stage_id) if application.stage_id else None
+    application.stage_id = target.id
+    db.add(m.ApplicationEvent(user_id=application.user_id, application_id=application.id, status="STAGE_CHANGED", note=data.note))
+    audit(db, user.id, "agency.application.stage_changed", application.id, from_stage=previous.key if previous else None, to_stage=target.key, note=data.note)
+    notify(db, application.user_id, "Recruitment stage updated", f"Your application moved to {target.name}.", f"/applications/{application.id}", "application")
+    db.commit()
+    return {"application": public(application), "stage": public(target)}
+
+
+@router.post("/agency/applications/{application_id}/decision")
+def decide_application(application_id: str, data: s.ApplicationDecisionInput, user=Depends(agency_user), db=Depends(get_db)):
+    application = db.get(m.Application, application_id)
+    if not application:
+        raise HTTPException(404, "Application not found")
+    job = db.get(m.Job, application.job_id)
+    if not job or not job.agency_id:
+        raise HTTPException(404, "Application not found")
+    agency_membership(db, user, job.agency_id)
+    if data.status in {"REJECTED", "INTERVIEW_APPROVED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED", "HIRED"} and not data.reason:
+        raise HTTPException(422, "A reason is required for this decision")
+    record_application_decision(db, application, user, data.status, data.reason)
+    audit(db, user.id, "agency.application." + data.status.lower(), application.id, note=data.reason)
+    db.commit()
+    return {"application": public(application), "decision": data.status}
+
+
+@router.post("/agency/applications/{application_id}/offer", status_code=201)
+def create_application_offer(application_id: str, data: s.OfferInput, user=Depends(agency_user), db=Depends(get_db)):
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or not job.agency_id:
+        raise HTTPException(404, "Application not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if application.status not in {"INTERVIEW_APPROVED", "OFFER"}:
+        raise HTTPException(409, "An offer can only be created after interview approval")
+    pending_round = db.scalar(
+        select(m.InterviewSession).where(
+            m.InterviewSession.application_id == application.id,
+            m.InterviewSession.status.in_({"AUTHORIZED", "SCHEDULED", "IN_PROGRESS", "AWAITING_REVIEW"}),
+        )
+    )
+    if pending_round:
+        raise HTTPException(409, "All configured interview rounds must be reviewed before issuing an offer")
+    existing = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
+    if existing and existing.status not in {"SENT", "DRAFT"}:
+        raise HTTPException(409, "This offer has already received a candidate response")
+    if application.status != "OFFER":
+        record_application_decision(db, application, user, "OFFER", "Offer issued after human recruitment review.")
+    values = data.model_dump(mode="json")
+    for field in ("start_date", "expires_at"):
+        if values[field]:
+            values[field] = data.__getattribute__(field).astimezone(timezone.utc).replace(tzinfo=None)
+    offer = existing or m.Offer(application_id=application.id, agency_id=job.agency_id, created_by_user_id=user.id)
+    offer.title, offer.salary, offer.currency = values["title"], values["salary"], values["currency"]
+    offer.start_date, offer.expires_at, offer.terms, offer.status = values["start_date"], values["expires_at"], values["terms"], "SENT"
+    db.add(offer)
+    db.flush()
+    notify(db, application.user_id, "Offer received", f"You received an offer for {offer.title}.", f"/applications/{application.id}", "application")
+    audit(db, user.id, "agency.application.offer_issued", application.id, offer_id=offer.id)
+    db.commit()
+    return {"application": public(application), "offer": public(offer)}
+
+
+@router.put("/agency/jobs/{job_id}/interview-workflow")
+def configure_interview_workflow(job_id: str, data: s.InterviewWorkflowInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user, require_approved=True)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    agency_membership(db, user, agency.id, {"OWNER", "MANAGER", "RECRUITER"})
+    existing = db.scalars(select(m.InterviewRound).where(m.InterviewRound.job_id == job.id)).all()
+    for round_row in existing:
+        round_row.active = False
+    for item in data.rounds:
+        round_row = next((row for row in existing if row.position == item.position), None)
+        if not round_row:
+            round_row = m.InterviewRound(job_id=job.id, position=item.position)
+            db.add(round_row)
+        round_row.name, round_row.interview_type, round_row.config, round_row.active = item.name, item.interview_type, item.config, True
+    audit(db, user.id, "agency.interview_workflow.updated", job.id, note=f"{len(data.rounds)} rounds configured")
+    db.commit()
+    return {"job_id": job.id, "rounds": [public(row) for row in db.scalars(select(m.InterviewRound).where(m.InterviewRound.job_id == job.id, m.InterviewRound.active.is_(True)).order_by(m.InterviewRound.position)).all()]}
+
+
+@router.get("/agency/workflows")
+def agency_workflows(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    return [public(row) for row in db.scalars(select(m.WorkflowDefinition).where((m.WorkflowDefinition.scope_type == "PLATFORM") | ((m.WorkflowDefinition.scope_type == "AGENCY") & (m.WorkflowDefinition.scope_id == agency.id))).order_by(m.WorkflowDefinition.name, m.WorkflowDefinition.version.desc())).all()]
+
+
+@router.post("/agency/workflows", status_code=201)
+def create_agency_workflow(data: s.WorkflowDefinitionInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user, require_approved=True)
+    validate_definition(data.trigger, data.definition, data.policy, agency=True)
+    version = (db.scalar(select(func.max(m.WorkflowDefinition.version)).where(m.WorkflowDefinition.scope_type == "AGENCY", m.WorkflowDefinition.scope_id == agency.id, m.WorkflowDefinition.name == data.name)) or 0) + 1
+    row = m.WorkflowDefinition(scope_type="AGENCY", scope_id=agency.id, name=data.name, version=version, trigger=data.trigger, definition=data.definition, policy=data.policy)
+    db.add(row)
+    audit(db, user.id, "agency.workflow.created", row.name, version=version)
+    db.commit()
+    return public(row)
+
+
+@router.post("/agency/interviews/{session_id}/review")
+def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends(agency_user), db=Depends(get_db)):
+    session = db.get(m.InterviewSession, session_id)
+    if not session or session.status != "AWAITING_REVIEW":
+        raise HTTPException(409, "This interview is not awaiting review")
+    application = db.get(m.Application, session.application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or not job.agency_id:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if data.decision == "RETRY":
+        session.status = "FAILED"
+        report = build_report(db, session, application)
+        db.add(m.InterviewReview(session_id=session.id, reviewer_user_id=user.id, decision=data.decision, reason=data.reason, feedback=data.feedback, score=data.score))
+        add_event(db, session, "RETRY_REQUESTED", user.id, {"reason": data.reason})
+        db.commit()
+        return {"session": public(session), "report": public(report), "next_session": None, "application_status": application.status}
+    session.status = "COMPLETED" if data.decision == "PASS" else "FAILED"
+    report = build_report(db, session, application)
+    db.add(m.InterviewReview(session_id=session.id, reviewer_user_id=user.id, decision=data.decision, reason=data.reason, feedback=data.feedback, score=data.score))
+    next_session = advance_after_review(db, session, application, user.id, data.decision == "PASS", data.reason)
+    audit(db, user.id, "agency.interview.reviewed", session.id, note=data.reason)
+    db.commit()
+    return {"session": public(session), "report": public(report), "next_session": public(next_session) if next_session else None, "application_status": application.status}
+
+
+@router.post("/agency/interviews/{session_id}/schedule")
+def schedule_agency_interview(session_id: str, data: s.InterviewScheduleInput, user=Depends(agency_user), db=Depends(get_db)):
+    """Let an authorized recruiter schedule a human or assessment session."""
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    if not session or not application or not job or not job.agency_id:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if session.status not in {"AUTHORIZED", "SCHEDULED"}:
+        raise HTTPException(409, "This interview cannot be scheduled")
+    session.scheduled_for = data.scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
+    session.status = "SCHEDULED"
+    add_event(db, session, "SCHEDULED", user.id, {"scheduled_for": data.scheduled_for.isoformat(), "scheduled_by": user.id})
+    db.add(m.Notification(
+        user_id=application.user_id,
+        title="Interview scheduled",
+        body="A recruiter scheduled your next recruitment round.",
+        href=f"/applications/{application.id}",
+        category="interview",
+    ))
+    audit(db, user.id, "agency.interview.scheduled", session.id, application_id=application.id)
+    db.commit()
+    return {"session": public(session), "round": public(db.get(m.InterviewRound, session.round_id))}
+
+
+@router.get("/agency/interviews/{session_id}")
+def get_agency_interview(session_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    if not session or not application or not job or not job.agency_id:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    return {
+        **public(session),
+        "application": public(application),
+        "round": public(db.get(m.InterviewRound, session.round_id)),
+        "report": public(db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == session.id))),
+        "reviews": [public(review) for review in db.scalars(select(m.InterviewReview).where(m.InterviewReview.session_id == session.id).order_by(m.InterviewReview.created_at)).all()],
+        "events": [public(event) for event in db.scalars(select(m.InterviewEvent).where(m.InterviewEvent.session_id == session.id).order_by(m.InterviewEvent.created_at)).all()],
+    }
+
+
+@router.get("/admin/agencies")
+def agencies(user=Depends(super_admin_user), db=Depends(get_db)):
+    rows = db.scalars(select(m.Agency).order_by(m.Agency.created_at.desc())).all()
+    return [{**public(row), "owner": public(db.get(m.User, row.owner_user_id))} for row in rows]
+
+
+@router.post("/admin/agencies/{agency_id}/decision")
+def decide_agency(agency_id: str, data: s.AgencyDecision, user=Depends(super_admin_user), db=Depends(get_db)):
+    agency = db.scalar(select(m.Agency).where((m.Agency.id == agency_id) | (m.Agency.owner_user_id == agency_id)))
+    if not agency:
+        raise HTTPException(404, "Agency not found")
+    agency.status = "APPROVED" if data.decision == "VERIFIED" else data.decision
+    owner = db.get(m.User, agency.owner_user_id)
+    if owner:
+        owner.agency_status = agency.status
+        notify(db, owner.id, "Agency verification updated", f"Your agency verification status is now {agency.status.replace('_', ' ').title()}.", "/agency", "admin")
+    audit(db, user.id, "agency." + data.decision.lower(), agency.id, note=data.note)
+    db.commit()
+    return public(agency) | {"verification_status": agency.status}
+
+
+@router.get("/admin/marketplace/jobs")
+def moderation_queue(status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(super_admin_user), db=Depends(get_db)):
+    statement = select(m.Job).where(m.Job.posting_type == "AGENCY")
+    if status:
+        statement = statement.where(m.Job.lifecycle_status == status)
+    total = db.scalar(select(func.count()).select_from(statement.subquery()))
+    rows = db.scalars(statement.order_by(m.Job.updated_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/admin/marketplace/jobs/{job_id}/decision")
+def decide_job(job_id: str, data: s.AgencyJobDecision, user=Depends(super_admin_user), db=Depends(get_db)):
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    agency = db.get(m.Agency, job.agency_id) if job.agency_id else None
+    if data.decision == "PUBLISHED":
+        if job.lifecycle_status != "PENDING_REVIEW":
+            raise HTTPException(409, "Only jobs submitted for review can be published")
+        if not agency or agency.status not in APPROVED_AGENCY_STATES:
+            raise HTTPException(409, "The agency must be approved before publishing this job")
+        job.approval_status, job.lifecycle_status, job.published_at = "APPROVED", "PUBLISHED", m.utcnow()
+        for candidate_id in db.scalars(select(m.User.id).where(m.User.account_type == "candidate", m.User.active.is_(True))).all():
+            rematch_candidate(db, candidate_id)
+    elif data.decision == "REJECTED":
+        job.approval_status, job.lifecycle_status, job.published_at = "REJECTED", "REJECTED", None
+    else:
+        job.approval_status, job.lifecycle_status = "APPROVED", data.decision
+        job.published_at = None
+    notify(
+        db,
+        job.user_id,
+        "Job moderation updated",
+        f"{job.title} is now {job.lifecycle_status.replace('_', ' ').title()}.",
+        "/agency",
+        "admin",
+    )
+    audit(db, user.id, "agency.job." + data.decision.lower(), job.id, note=data.note)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.post("/admin/users/{user_id}/role")
+def decide_user_role(user_id: str, data: s.UserRoleDecision, user=Depends(super_admin_user), db=Depends(get_db)):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id and data.account_type != "agency":
+        raise HTTPException(422, "Super Admin cannot demote their own account")
+    if target.is_admin:
+        raise HTTPException(403, "Super Admin accounts cannot be changed through this endpoint")
+    target.account_type, target.active = data.account_type, data.active
+    if data.account_type == "agency" and target.agency_status == "NOT_APPLICABLE":
+        target.agency_status = "PENDING"
+        agency = m.Agency(owner_user_id=target.id, name=target.name, status="PENDING")
+        db.add(agency)
+        db.flush()
+        db.add(m.AgencyMember(agency_id=agency.id, user_id=target.id, role="OWNER", active=True))
+    if data.account_type == "candidate":
+        target.agency_status = "NOT_APPLICABLE"
+        for membership in db.scalars(select(m.AgencyMember).where(m.AgencyMember.user_id == target.id)).all():
+            membership.active = False
+            agency = db.get(m.Agency, membership.agency_id)
+            if agency and agency.owner_user_id == target.id:
+                agency.status = "SUSPENDED"
+    audit(db, user.id, "admin.user.role_changed", target.id, account_type=data.account_type, active=data.active, note=data.note)
+    db.commit()
+    return public(target)

@@ -1,0 +1,58 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
+    app_env: str = "development"
+    database_url: str = "sqlite:///.runtime/dev.db"
+    db_pool_size: int = Field(default=20, ge=1, le=500)
+    db_max_overflow: int = Field(default=40, ge=0, le=1000)
+    db_pool_timeout: int = Field(default=30, ge=1, le=300)
+    db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
+    db_echo: bool = False
+    redis_url: str = "redis://127.0.0.1:16387/0"
+    jwt_secret: str
+    encryption_key: str
+    frontend_origin: str = "http://localhost:5177"
+    cookie_secure: bool = False
+    storage_path: Path = ROOT / ".runtime/uploads"
+    allow_registration: bool = True
+    max_upload_mb: int = 8
+    session_hours: int = 12
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_from: str = ""
+    smtp_tls: bool = True
+    email_daily_limit: int = 30
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    microsoft_client_id: str = ""
+    microsoft_client_secret: str = ""
+    microsoft_tenant: str = "common"
+
+    @model_validator(mode="after")
+    def secure_config(self):
+        if len(self.jwt_secret) < 32:
+            raise ValueError("JWT_SECRET must contain at least 32 characters")
+        from cryptography.fernet import Fernet
+
+        Fernet(self.encryption_key.encode())
+        if self.app_env == "production":
+            if not self.cookie_secure or not self.database_url.startswith("mysql"):
+                raise ValueError("Production requires secure cookies and MySQL")
+            if not self.frontend_origin.startswith("https://"):
+                raise ValueError("Production requires an HTTPS origin")
+        if not self.storage_path.is_absolute():
+            self.storage_path = ROOT / self.storage_path
+        return self
+
+
+@lru_cache
+def settings() -> Settings:
+    return Settings()

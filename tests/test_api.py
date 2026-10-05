@@ -1,0 +1,212 @@
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from backend import models as m
+from backend.main import app
+from backend.security import decrypt
+from tests.conftest import register
+
+
+def test_auth_csrf_logout(client):
+    assert client.get("/api/profile").status_code == 401
+    register(client)
+    token = client.headers.pop("X-CSRF-Token")
+    assert client.put("/api/profile", json={"full_name": "Someone"}).status_code == 403
+    client.headers["X-CSRF-Token"] = token
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_liveness_and_readiness_are_distinct(client):
+    assert client.get("/api/health").json() == {"status": "ok", "api": "UP"}
+    response = client.get("/api/ready")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"database": "UP", "storage": "UP", "broker": "NOT_REQUIRED"},
+    }
+    assert "DATABASE_URL" not in response.text
+
+
+def test_password_hash_and_session_cookie(client, user, db):
+    stored = db.get(m.User, user["id"])
+    assert stored.password_hash.startswith("$argon2")
+    assert "password_hash" not in user
+    assert "jobagent_session" in client.cookies
+    assert client.get("/api/admin").status_code == 403
+
+
+def test_secret_not_echoed_by_validation(client):
+    secret = "private!"
+    response = client.post("/api/auth/register", json={"email": "invalid", "password": secret, "name": "Riya"})
+    assert response.status_code == 422
+    assert secret not in response.text
+
+
+def test_cross_origin_login_rejected(client):
+    response = client.post("/api/auth/login", headers={"Origin": "https://untrusted.example"}, json={})
+    assert response.status_code == 403
+
+
+def test_tenant_isolation(client, role):
+    with TestClient(app) as second:
+        register(second, "another@example.com")
+        assert second.get("/api/roles").json() == []
+        assert second.get("/api/roles/" + role["id"]).status_code == 404
+        assert second.post("/api/roles/" + role["id"] + "/run").status_code == 404
+
+
+def test_role_duplicate_and_limits(client, role):
+    copied = client.post(f"/api/roles/{role['id']}/duplicate").json()
+    assert copied["id"] != role["id"] and copied["enabled"] is False
+    bad = client.post("/api/roles", json={"name": "Bad role", "config": {"daily_application_limit": -1}})
+    assert bad.status_code == 422
+
+
+def test_source_cannot_claim_unsupported_submit(client, user):
+    response = client.post(
+        "/api/sources",
+        json={"name": "LinkedIn", "adapter": "linkedin", "enabled": True, "config": {"application_enabled": True}},
+    )
+    assert response.status_code == 422
+
+
+def test_resume_upload_encrypted_corrected_and_download(client, user, db):
+    content = b"Riya Shah\nriya@example.com\n4 years of experience in Python and FastAPI\nSkills\nPython SQL Docker"
+    response = client.post("/api/resumes", files={"file": ("resume.txt", content, "text/plain")})
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert "Python" in data["parsed"]["skills"] and data["is_default"]
+    assert "storage_key" not in data
+    resume = db.get(m.Resume, data["id"])
+    from backend.config import settings
+
+    stored = (settings().storage_path / resume.storage_key).read_text()
+    assert "Riya" not in stored and decrypt(stored) == content
+    assert client.get(f"/api/resumes/{data['id']}/download").content == content
+    response = client.patch(f"/api/resumes/{data['id']}", json={"parsed": {"years_experience": 5}})
+    assert response.json()["parsed"]["years_experience"] == 5
+    assert client.delete(f"/api/resumes/{data['id']}").status_code == 200
+    assert not (settings().storage_path / resume.storage_key).exists()
+
+
+def test_private_resume_boundaries_reject_cross_tenant_api_access(client, user):
+    uploaded = client.post(
+        "/api/resumes",
+        files={
+            "file": (
+                "private.txt",
+                b"Riya Shah\nriya@example.com\n4 years of experience in Python and FastAPI\nSkills\nPython SQL Docker",
+                "text/plain",
+            )
+        },
+    )
+    assert uploaded.status_code == 201
+    resume_id = uploaded.json()["id"]
+
+    with TestClient(app) as other:
+        register(other, "resume-boundary@example.com")
+        assert other.get(f"/api/resumes/{resume_id}/download").status_code == 404
+        assert other.patch(f"/api/resumes/{resume_id}", json={"parsed": {"summary": "tamper"}}).status_code == 404
+        assert other.delete(f"/api/resumes/{resume_id}").status_code == 404
+        assert all(item["id"] != resume_id for item in other.get("/api/resumes").json())
+
+
+def test_reject_invalid_resume(client, user):
+    assert client.post("/api/resumes", files={"file": ("evil.pdf", b"not a pdf", "application/pdf")}).status_code == 422
+
+
+def test_matching_configuration_validation(client, user):
+    weights = client.get("/api/matching").json()
+    weights["weights"]["skills"] = 20
+    assert client.put("/api/matching", json=weights).status_code == 422
+
+
+def test_job_deduplication_and_score(client, role, job_payload):
+    client.put("/api/profile", json={"full_name": "Riya Shah", "experience": 4, "skills": ["Python", "FastAPI"]})
+    first = client.post("/api/jobs/import", json=job_payload)
+    assert first.status_code == 201, first.text
+    second = client.post("/api/jobs/import", json=job_payload)
+    assert second.json()["id"] == first.json()["id"]
+    assert second.json()["created"] is False
+    assert first.json()["matches"][0]["explanation"]["missing_skills"] == ["Docker"]
+    assert client.get("/api/jobs").json()["total"] == 1
+    variant = {
+        **job_payload,
+        "company": "EXAMPLE  LABS",
+        "title": "PYTHON Backend Engineer",
+        "external_id": "different-source-record",
+        "url": "https://example.com/copy",
+    }
+    assert client.post("/api/jobs/import", json=variant).json()["id"] == first.json()["id"]
+
+
+def test_application_requires_evidence_and_does_not_fake_apply(client, role, job_payload):
+    job = client.post("/api/jobs/import", json=job_payload).json()
+    application = client.post("/api/applications", json={"job_id": job["id"], "role_id": role["id"]}).json()
+    prepared = client.post(f"/api/applications/{application['id']}/prepare").json()
+    assert prepared["status"] == "ACTION_REQUIRED"
+    assert prepared["prepared"]["submission_supported"] is False
+    response = client.patch(f"/api/applications/{application['id']}", json={"status": "APPLIED", "note": "I submitted"})
+    assert response.status_code == 422
+    response = client.patch(
+        f"/api/applications/{application['id']}",
+        json={"status": "APPLIED", "note": "Manual submission", "evidence": "Confirmation reference TEST-123"},
+    )
+    assert response.status_code == 200
+    assert response.json()["events"][-1]["note"].startswith("User-reported:")
+
+
+def test_connections_mask_secrets(client, user, db):
+    response = client.post(
+        "/api/connections", json={"provider": "smtp", "username": "me@example.com", "password": "top-secret"}
+    )
+    assert response.status_code == 200 and "top-secret" not in response.text
+    assert "top-secret" not in client.get("/api/connections").text
+    secret = db.scalar(select(m.Connection)).encrypted_secret
+    assert "top-secret" not in secret and b"top-secret" in decrypt(secret)
+
+
+def test_export_omits_secrets(client, user):
+    response = client.get("/api/account/export")
+    assert response.status_code == 200
+    assert "password_hash" not in response.text and "encrypted_secret" not in response.text
+
+
+def test_run_is_durable_and_idempotent(client, role, db):
+    first = client.post(f"/api/roles/{role['id']}/run")
+    second = client.post(f"/api/roles/{role['id']}/run")
+    assert first.status_code == 202 and first.json()["id"] == second.json()["id"]
+    assert len(db.scalars(select(m.Task)).all()) == 1
+
+
+def test_schedule_timezone_validation(client, role):
+    assert client.post("/api/scheduler", json={"role_id": role["id"], "timezone": "Invalid/Nowhere"}).status_code == 422
+    response = client.post("/api/scheduler", json={"role_id": role["id"], "hour": 8, "timezone": "Asia/Kolkata"})
+    assert response.status_code == 200 and response.json()["next_run"]
+
+
+def test_email_draft_preview_and_authorization(client, user):
+    contact = client.post(
+        "/api/contacts",
+        json={
+            "name": "Recruiter",
+            "company": "Example",
+            "email": "hr@example.com",
+            "source": "User-provided business contact",
+            "consent": True,
+        },
+    ).json()
+    template = client.post(
+        "/api/email-templates",
+        json={
+            "name": "Interest",
+            "subject": "Hello {{company}}",
+            "body": "Dear {{recruiter_name}}, I am {{candidate_name}}.",
+        },
+    ).json()
+    email = client.post("/api/emails", json={"contact_id": contact["id"], "template_id": template["id"]}).json()
+    assert email["subject"] == "Hello Example" and "Riya Shah" in email["body"]
+    assert email["status"] == "DRAFT"
+    assert client.post(f"/api/emails/{email['id']}/send", json={"authorized": False}).status_code == 422
+    assert client.post(f"/api/emails/{email['id']}/send", json={"authorized": True}).status_code == 422

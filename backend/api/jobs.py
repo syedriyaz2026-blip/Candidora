@@ -1,0 +1,441 @@
+from datetime import timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+
+from backend import models as m
+from backend import schemas as s
+from backend.db import get_db
+from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
+from backend.security import agency_membership, audit, candidate_user, current_user, owned, public
+from backend.services import (
+    create_application,
+    event,
+    import_job,
+    match_job,
+    notify,
+    prepare_application,
+    quota,
+    record_application_decision,
+)
+
+router = APIRouter(prefix="/api", tags=["Jobs and applications"])
+
+
+def job_views(db, jobs, role_id=None):
+    """Build job cards with batched enrichment queries for list endpoints."""
+    if not jobs:
+        return []
+    job_ids = [job.id for job in jobs]
+    user_id = jobs[0].user_id
+    match_query = select(m.Match).where(m.Match.user_id == user_id, m.Match.job_id.in_(job_ids))
+    if role_id:
+        match_query = match_query.where(m.Match.role_id == role_id)
+    matches_by_job = {}
+    for match in db.scalars(match_query.order_by(m.Match.score.desc())).all():
+        matches_by_job.setdefault(match.job_id, []).append(match)
+    sources_by_job = {}
+    for row in db.execute(
+        select(m.JobSource.job_id, m.Source.name, m.Source.adapter, m.JobSource.url)
+        .join(m.Source, m.Source.id == m.JobSource.source_id)
+        .where(m.JobSource.job_id.in_(job_ids), m.Source.user_id == user_id)
+    ).all():
+        sources_by_job.setdefault(row.job_id, []).append({"name": row.name, "adapter": row.adapter, "url": row.url})
+    applications_by_job = {
+        application.job_id: application
+        for application in db.scalars(
+            select(m.Application).where(m.Application.user_id == user_id, m.Application.job_id.in_(job_ids))
+        ).all()
+    }
+    result = []
+    for job in jobs:
+        data = public(job)
+        matches = matches_by_job.get(job.id, [])
+        data["matches"] = [public(match) for match in matches]
+        data["score"] = matches[0].score if matches else None
+        data["sources"] = sources_by_job.get(job.id, [])
+        application = applications_by_job.get(job.id)
+        data["application_id"] = application.id if application else None
+        data["status"] = application.status if application else "DISCOVERED"
+        result.append(data)
+    return result
+
+
+def job_view(db, job, role_id=None):
+    return job_views(db, [job], role_id)[0]
+
+
+def public_agency_job_view(db, job, user_id):
+    from backend.api.agency import agency_job_view
+
+    result = agency_job_view(db, job)
+    application = db.scalar(select(m.Application).where(m.Application.user_id == user_id, m.Application.job_id == job.id))
+    result["application_id"] = application.id if application else None
+    result["status"] = application.status if application else "DISCOVERED"
+    result["score"] = None
+    result["matches"] = []
+    result["sources"] = []
+    return result
+
+
+@router.get("/jobs")
+def jobs(
+    q: str = "",
+    role_id: str | None = None,
+    source_id: str | None = None,
+    min_score: float = Query(default=0, ge=0, le=100),
+    work_mode: str = "",
+    show_ignored: bool = False,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    user=Depends(candidate_user),
+    db=Depends(get_db),
+):
+    statement = select(m.Job).where(m.Job.user_id == user.id)
+    if not show_ignored:
+        statement = statement.where(m.Job.ignored.is_(False))
+    if q:
+        text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(
+            m.Job.title.ilike(text, escape="\\")
+            | m.Job.company.ilike(text, escape="\\")
+            | m.Job.location.ilike(text, escape="\\")
+        )
+    if role_id or min_score:
+        match_ids = select(m.Match.job_id).where(m.Match.user_id == user.id, m.Match.score >= min_score)
+        if role_id:
+            owned(db, m.Role, role_id, user.id)
+            match_ids = match_ids.where(m.Match.role_id == role_id)
+        statement = statement.where(m.Job.id.in_(match_ids))
+    if source_id:
+        statement = statement.where(m.Job.id.in_(select(m.JobSource.job_id).where(m.JobSource.source_id == source_id)))
+    if work_mode:
+        statement = statement.where(m.Job.details["work_mode"].as_string() == work_mode)
+    personal_total = db.scalar(select(func.count()).select_from(statement.subquery()))
+    personal_rows = db.scalars(statement.order_by(m.Job.created_at.desc(), m.Job.id.desc()).limit(page * page_size)).all()
+    public_rows = []
+    public_total = 0
+    if not role_id and min_score == 0:
+        public_statement = select(m.Job).where(
+            m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED", m.Job.ignored.is_(False)
+        )
+        if q:
+            text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+            public_statement = public_statement.where(m.Job.title.ilike(text, escape="\\") | m.Job.company.ilike(text, escape="\\") | m.Job.location.ilike(text, escape="\\"))
+        if work_mode:
+            public_statement = public_statement.where(m.Job.details["work_mode"].as_string() == work_mode)
+        public_total = db.scalar(select(func.count()).select_from(public_statement.subquery()))
+        public_rows = db.scalars(public_statement.order_by(m.Job.published_at.desc(), m.Job.created_at.desc(), m.Job.id.desc()).limit(page * page_size)).all()
+    combined = [(row.created_at, job_views(db, [row], role_id)[0]) for row in personal_rows]
+    combined += [((row.published_at or row.created_at), public_agency_job_view(db, row, user.id)) for row in public_rows]
+    combined.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
+    items = [item[1] for item in combined[(page - 1) * page_size : page * page_size]]
+    return {"items": items, "total": personal_total + public_total, "page": page, "page_size": page_size}
+
+
+@router.post("/jobs/import", status_code=201)
+def add_job(data: s.JobInput, user=Depends(candidate_user), db=Depends(get_db)):
+    job, created = import_job(db, user.id, data)
+    for role in db.scalars(select(m.Role).where(m.Role.user_id == user.id, m.Role.enabled.is_(True))).all():
+        match_job(db, user.id, job, role)
+    audit(db, user.id, "job.imported" if created else "job.deduplicated", job.id)
+    db.commit()
+    return {**job_view(db, job), "created": created}
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.user_id == user.id))
+    if job:
+        return job_view(db, job)
+    public_job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED"))
+    if not public_job:
+        raise HTTPException(404, "Record not found")
+    return public_agency_job_view(db, public_job, user.id)
+
+
+@router.get("/jobs/{job_id}/contacts")
+def contact_suggestions(job_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    from backend.contact_finder import business_contacts
+
+    return business_contacts(owned(db, m.Job, job_id, user.id))
+
+
+@router.post("/jobs/{job_id}/ignore")
+def ignore_job(job_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    job = owned(db, m.Job, job_id, user.id)
+    job.ignored = not job.ignored
+    db.commit()
+    return public(job)
+
+
+@router.post("/matches/{role_id}/recalculate")
+def recalculate(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    role = owned(db, m.Role, role_id, user.id)
+    jobs = db.scalars(select(m.Job).where(m.Job.user_id == user.id)).all()
+    for job in jobs:
+        match_job(db, user.id, job, role)
+    db.commit()
+    return {"matched": len(jobs)}
+
+
+def application_view(db, row, detailed=False):
+    result = public(row)
+    result["job"] = public(db.get(m.Job, row.job_id))
+    result["role"] = public(db.get(m.Role, row.role_id))
+    match = db.scalar(select(m.Match).where(m.Match.job_id == row.job_id, m.Match.role_id == row.role_id))
+    result["score"] = match.score if match else None
+    result["match"] = public(match) if match else None
+    stage = db.get(m.RecruitmentStage, row.stage_id) if row.stage_id else None
+    result["stage"] = public(stage) if stage else None
+    result["workflow"] = [
+        public(item)
+        for item in db.scalars(
+            select(m.RecruitmentStage)
+            .where(m.RecruitmentStage.job_id == row.job_id, m.RecruitmentStage.active.is_(True))
+            .order_by(m.RecruitmentStage.position)
+        ).all()
+    ]
+    offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
+    result["offer"] = public(offer) if offer else None
+    if detailed:
+        result["events"] = [
+            public(e)
+            for e in db.scalars(
+                select(m.ApplicationEvent)
+                .where(m.ApplicationEvent.application_id == row.id)
+                .order_by(m.ApplicationEvent.created_at)
+            ).all()
+        ]
+        result["decisions"] = [
+            {**public(decision), "actor": public(db.get(m.User, decision.actor_user_id))}
+            for decision in db.scalars(
+                select(m.ApplicationDecision)
+                .where(m.ApplicationDecision.application_id == row.id)
+                .order_by(m.ApplicationDecision.created_at)
+            ).all()
+        ]
+    return result
+
+
+def accessible_application(db, application_id, user):
+    row = db.get(m.Application, application_id)
+    if not row:
+        raise HTTPException(404, "Application not found")
+    if row.user_id == user.id:
+        return row
+    job = db.get(m.Job, row.job_id)
+    if user.is_admin:
+        return row
+    if job and user.account_type == "agency" and job.agency_id:
+        agency_membership(db, user, job.agency_id)
+        return row
+    if job and user.account_type == "agency" and job.user_id == user.id:
+        return row
+    raise HTTPException(404, "Application not found")
+
+
+@router.get("/applications")
+def applications(role_id: str | None = None, status: str | None = None, user=Depends(candidate_user), db=Depends(get_db)):
+    statement = select(m.Application).where(m.Application.user_id == user.id)
+    if role_id:
+        statement = statement.where(m.Application.role_id == role_id)
+    if status:
+        statement = statement.where(m.Application.status == status)
+    return [application_view(db, row) for row in db.scalars(statement.order_by(m.Application.updated_at.desc())).all()]
+
+
+@router.post("/applications", status_code=201)
+def shortlist(data: s.ApplicationInput, user=Depends(candidate_user), db=Depends(get_db)):
+    row = create_application(db, user.id, data.job_id, data.role_id)
+    db.commit()
+    return application_view(db, row, True)
+
+
+@router.post("/applications/{application_id}/submit")
+def submit_application(application_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    row = owned(db, m.Application, application_id, user.id)
+    if row.status not in {"SHORTLISTED", "INFO_REQUESTED"}:
+        raise HTTPException(409, "This application cannot be submitted from its current state")
+    job = db.get(m.Job, row.job_id)
+    if not job or job.lifecycle_status in {"CLOSED", "ARCHIVED"} or (job.posting_type == "AGENCY" and job.lifecycle_status != "PUBLISHED"):
+        raise HTTPException(409, "This job is no longer accepting applications")
+    event(db, row, "SUBMITTED", "Candidate explicitly submitted this application.")
+    row.applied_at = row.applied_at or m.utcnow()
+    db.add(m.Notification(user_id=row.user_id, title="Application submitted", body="Your application was submitted for recruiter review.", href=f"/applications/{row.id}", category="application"))
+    db.commit()
+    return application_view(db, row, True)
+
+
+@router.get("/applications/{application_id}")
+def get_application(application_id: str, user=Depends(current_user), db=Depends(get_db)):
+    return application_view(db, accessible_application(db, application_id, user), True)
+
+
+@router.post("/applications/{application_id}/offer/decision")
+def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(candidate_user), db=Depends(get_db)):
+    application = owned(db, m.Application, application_id, user.id)
+    offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
+    if not offer or offer.status != "SENT":
+        raise HTTPException(409, "There is no offer awaiting your response")
+    job = db.get(m.Job, application.job_id)
+    target_status = "OFFER_ACCEPTED" if data.decision == "ACCEPT" else "OFFER_DECLINED"
+    record_application_decision(db, application, user, target_status, data.note)
+    offer.status = "ACCEPTED" if data.decision == "ACCEPT" else "DECLINED"
+    offer.response_note = data.note
+    if job and job.agency_id:
+        notify(db, job.user_id, "Candidate responded to offer", f"A candidate {offer.status.lower()} the offer for {offer.title}.", "/agency", "application")
+    audit(db, user.id, "candidate.offer." + offer.status.lower(), offer.id, application_id=application.id)
+    db.commit()
+    return application_view(db, application, True)
+
+
+@router.get("/applications/{application_id}/interviews")
+def application_interviews(application_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    row = owned(db, m.Application, application_id, user.id)
+    sessions = db.scalars(select(m.InterviewSession).where(m.InterviewSession.application_id == row.id).order_by(m.InterviewSession.created_at)).all()
+    result = []
+    for session in sessions:
+        report = db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == session.id))
+        reviews = db.scalars(select(m.InterviewReview).where(m.InterviewReview.session_id == session.id).order_by(m.InterviewReview.created_at)).all()
+        result.append({
+            **public(session),
+            "round": public(db.get(m.InterviewRound, session.round_id)),
+            "report": public(report) if report else None,
+            "reviews": [{"decision": review.decision, "reason": review.reason, "feedback": review.feedback, "score": review.score, "created_at": review.created_at} for review in reviews],
+        })
+    return result
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/schedule")
+def schedule_interview(application_id: str, session_id: str, data: s.InterviewScheduleInput, user=Depends(candidate_user), db=Depends(get_db)):
+    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    if session.status not in {"AUTHORIZED", "SCHEDULED"}:
+        raise HTTPException(409, "This interview cannot be scheduled")
+    session.scheduled_for = data.scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
+    session.status = "SCHEDULED"
+    add_event(db, session, "SCHEDULED", user.id, {"scheduled_for": data.scheduled_for.isoformat()})
+    db.commit()
+    return public(session)
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/start")
+def start_interview(application_id: str, session_id: str, data: s.InterviewStartInput = s.InterviewStartInput(), user=Depends(candidate_user), db=Depends(get_db)):
+    session, _, round_row = candidate_session(db, application_id, user.id, session_id)
+    if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
+        raise HTTPException(409, "This interview session is not available")
+    requires_media = round_row.config.get("camera") or round_row.config.get("microphone") or round_row.config.get("screen_share")
+    if requires_media and not data.consent:
+        raise HTTPException(422, "Explicit interview consent is required before requesting device access")
+    if requires_media and not data.readiness.get("ready"):
+        raise HTTPException(422, "Browser and device readiness must be confirmed before starting")
+    session.status = "IN_PROGRESS"
+    session.started_at = session.started_at or m.utcnow()
+    duration_minutes = round_row.config.get("duration_minutes")
+    if duration_minutes and session.expires_at is None:
+        from datetime import timedelta
+
+        session.expires_at = m.utcnow() + timedelta(minutes=duration_minutes)
+    session.evidence = {**session.evidence, "consent": data.consent, "readiness": data.readiness}
+    add_event(db, session, "STARTED", user.id, {"interview_type": round_row.interview_type})
+    db.commit()
+    return public(session) | {"round": public(round_row), "instructions": round_row.config.get("instructions", "Review the instructions and submit only the permitted evidence."), "tasks": round_row.config.get("tasks", []), "questions": round_row.config.get("questions", [])}
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/progress")
+def update_interview_progress(application_id: str, session_id: str, data: s.InterviewProgressInput, user=Depends(candidate_user), db=Depends(get_db)):
+    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    if session.status != "IN_PROGRESS":
+        raise HTTPException(409, "Progress can only be saved for an active interview")
+    if session.expires_at and session.expires_at < m.utcnow():
+        session.status = "EXPIRED"
+        add_event(db, session, "EXPIRED", user.id, {"reason": "Session duration elapsed"})
+        db.commit()
+        raise HTTPException(409, "This interview session has expired")
+    session.evidence = {**session.evidence, "completed_tasks": data.completed_tasks, "responses": data.responses}
+    add_event(db, session, "PROGRESS_SAVED", user.id, {"completed_tasks": data.completed_tasks})
+    db.commit()
+    return public(session)
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/failure")
+def report_interview_failure(application_id: str, session_id: str, data: s.InterviewFailureInput, user=Depends(candidate_user), db=Depends(get_db)):
+    session, application, _ = candidate_session(db, application_id, user.id, session_id)
+    if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
+        raise HTTPException(409, "This interview cannot accept a technical failure report")
+    session.status = "FAILED" if not data.recoverable else "AUTHORIZED"
+    add_event(db, session, "TECHNICAL_FAILURE", user.id, {"reason": data.reason, "recoverable": data.recoverable})
+    db.add(m.Notification(user_id=application.user_id, title="Interview technical issue", body=data.reason, href=f"/applications/{application.id}", category="interview"))
+    db.commit()
+    return public(session)
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/complete")
+def complete_interview(application_id: str, session_id: str, data: s.InterviewCompletionInput, user=Depends(candidate_user), db=Depends(get_db)):
+    session, application, round_row = candidate_session(db, application_id, user.id, session_id)
+    if session.completion_key == data.idempotency_key or session.status == "COMPLETED":
+        return public(session)
+    if session.status != "IN_PROGRESS":
+        raise HTTPException(409, "Start the interview before completing it")
+    if session.expires_at and session.expires_at < m.utcnow():
+        session.status = "EXPIRED"
+        add_event(db, session, "EXPIRED", user.id, {"reason": "Session duration elapsed"})
+        db.commit()
+        raise HTTPException(409, "This interview session has expired")
+    if not completion_is_valid(round_row, data.evidence, data.result):
+        raise HTTPException(422, "Explicit completion evidence is required for this interview type")
+    session.status = "AWAITING_REVIEW" if round_row.config.get("human_review", True) else "COMPLETED"
+    session.completed_at = m.utcnow()
+    session.evidence, session.result = {**session.evidence, **data.evidence}, data.result
+    session.completion_key = data.idempotency_key
+    report = build_report(db, session, application)
+    add_event(db, session, "COMPLETED", user.id, {"idempotency_key": data.idempotency_key})
+    if session.status == "AWAITING_REVIEW":
+        db.add(m.Notification(user_id=application.user_id, title="Interview submitted", body="Your interview is awaiting recruiter review.", href=f"/applications/{application.id}", category="interview"))
+    db.commit()
+    return public(session) | {"report": public(report)}
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/cancel")
+def cancel_interview(application_id: str, session_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    if session.status in {"COMPLETED", "AWAITING_REVIEW", "CANCELLED"}:
+        raise HTTPException(409, "This interview cannot be cancelled")
+    session.status = "CANCELLED"
+    add_event(db, session, "CANCELLED", user.id)
+    db.commit()
+    return public(session)
+
+
+@router.post("/applications/{application_id}/prepare")
+def prepare(application_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    row = owned(db, m.Application, application_id, user.id)
+    if row.applied_at:
+        raise HTTPException(409, "This application has already been recorded as submitted")
+    prepare_application(db, row)
+    db.commit()
+    return application_view(db, row, True)
+
+
+@router.patch("/applications/{application_id}")
+def update_application(application_id: str, data: s.ApplicationUpdate, user=Depends(current_user), db=Depends(get_db)):
+    row = accessible_application(db, application_id, user)
+    if row.user_id != user.id and not user.is_admin and user.account_type != "agency":
+        raise HTTPException(403, "You cannot update this application")
+    if row.user_id != user.id:
+        raise HTTPException(403, "Use the agency decision endpoint for recruiter decisions")
+    if data.status in {"INTERVIEW_APPROVED", "HIRED", "INFO_REQUESTED"}:
+        raise HTTPException(403, "Only an authorized recruiter can set this application state")
+    if data.status == "WITHDRAWN" and row.status in {"HIRED", "REJECTED", "WITHDRAWN"}:
+        raise HTTPException(409, "This application cannot be withdrawn from its current state")
+    if data.status in {"APPLIED", "INTERVIEW", "SELECTED", "OFFER", "REJECTED"}:
+        if not data.evidence and not row.evidence:
+            raise HTTPException(422, "Add submission or recruiter confirmation evidence before recording this status")
+        if data.status == "APPLIED" and row.applied_at is None:
+            role = db.get(m.Role, row.role_id)
+            quota(db, row.user_id, "applications:" + role.id, role.config.get("daily_application_limit", 10))
+            row.applied_at = m.utcnow()
+        row.evidence = data.evidence or row.evidence
+    event(db, row, data.status, ("Agency update: " if row.user_id != user.id else "User-reported: ") + data.note)
+    db.commit()
+    return application_view(db, row, True)

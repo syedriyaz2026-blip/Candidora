@@ -1,0 +1,524 @@
+from datetime import timedelta
+
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import case, func, select, text, update
+
+from backend import models as m
+from backend import schemas as s
+from backend.config import settings
+from backend.db import Base, get_db
+from backend.security import admin_user, audit, current_user, owned, password_hasher, public
+from backend.workflow_engine import validate_definition
+from scheduler.service import next_occurrence
+
+router = APIRouter(prefix="/api", tags=["Automation and reporting"])
+
+
+@router.get("/scheduler")
+def schedules(user=Depends(current_user), db=Depends(get_db)):
+    return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]
+
+
+@router.post("/scheduler")
+def save_schedule(data: s.ScheduleInput, user=Depends(current_user), db=Depends(get_db)):
+    owned(db, m.Role, data.role_id, user.id)
+    row = db.scalar(select(m.Schedule).where(m.Schedule.role_id == data.role_id))
+    if not row:
+        row = m.Schedule(user_id=user.id, role_id=data.role_id)
+        db.add(row)
+    for key, value in data.model_dump().items():
+        setattr(row, key, value)
+    row.next_run = next_occurrence(data.hour, data.minute, data.timezone)
+    db.flush()
+    audit(db, user.id, "schedule.updated", row.id)
+    db.commit()
+    return public(row)
+
+
+@router.delete("/scheduler/{schedule_id}")
+def delete_schedule(schedule_id: str, user=Depends(current_user), db=Depends(get_db)):
+    db.delete(owned(db, m.Schedule, schedule_id, user.id))
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/automation")
+def runs(user=Depends(current_user), db=Depends(get_db)):
+    return [
+        public(row)
+        for row in db.scalars(
+            select(m.Run).where(m.Run.user_id == user.id).order_by(m.Run.created_at.desc()).limit(100)
+        ).all()
+    ]
+
+
+@router.get("/automation/{run_id}")
+def run_detail(run_id: str, user=Depends(current_user), db=Depends(get_db)):
+    return public(owned(db, m.Run, run_id, user.id))
+
+
+@router.post("/automation/{run_id}/retry")
+def retry(run_id: str, user=Depends(current_user), db=Depends(get_db)):
+    run = owned(db, m.Run, run_id, user.id)
+    if run.status not in {"FAILED", "ACTION_REQUIRED", "CANCELLED"}:
+        raise HTTPException(409, "Only finished failures or cancelled runs can be retried")
+    task = db.scalar(select(m.Task).where(m.Task.target_id == run.id, m.Task.kind == "discovery"))
+    if not task:
+        raise HTTPException(404, "Worker task not found")
+    task.status, task.attempts, task.available_at = "PENDING", 0, m.utcnow()
+    run.status, run.ended_at = "QUEUED", None
+    audit(db, user.id, "run.retry", run.id)
+    db.commit()
+    return public(run)
+
+
+@router.post("/automation/{run_id}/cancel")
+def cancel(run_id: str, user=Depends(current_user), db=Depends(get_db)):
+    run = owned(db, m.Run, run_id, user.id)
+    if run.status in {"COMPLETED", "FAILED"}:
+        raise HTTPException(409, "Run already finished")
+    run.status, run.ended_at = "CANCELLED", m.utcnow()
+    db.execute(update(m.Task).where(m.Task.target_id == run.id, m.Task.kind == "discovery").values(status="CANCELLED"))
+    db.commit()
+    return public(run)
+
+
+@router.get("/notifications")
+def notifications(page: int | None = Query(default=None, ge=1), page_size: int = Query(default=50, ge=1, le=200), user=Depends(current_user), db=Depends(get_db)):
+    statement = select(m.Notification).where(m.Notification.user_id == user.id).order_by(m.Notification.created_at.desc())
+    total = db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.user_id == user.id))
+    if page:
+        rows = db.scalars(statement.offset((page - 1) * page_size).limit(page_size)).all()
+        return {"items": [public(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+    return [
+        public(row)
+        for row in db.scalars(statement.limit(200)).all()
+    ]
+
+
+@router.post("/notifications/read-all")
+def read_notifications(user=Depends(current_user), db=Depends(get_db)):
+    db.execute(update(m.Notification).where(m.Notification.user_id == user.id).values(read=True))
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/companies")
+def companies(user=Depends(current_user), db=Depends(get_db)):
+    companies = db.scalars(select(m.Company).where(m.Company.user_id == user.id)).all()
+    job_counts = dict(
+        db.execute(
+            select(m.Job.company_id, func.count()).where(m.Job.user_id == user.id).group_by(m.Job.company_id)
+        ).all()
+    )
+    application_metrics = {
+        company_id: (applications, interviews, offers)
+        for company_id, applications, interviews, offers in db.execute(
+            select(
+                m.Job.company_id,
+                func.count(m.Application.id),
+                func.sum(case((m.Application.status == "INTERVIEW", 1), else_=0)),
+                func.sum(case((m.Application.status == "OFFER", 1), else_=0)),
+            )
+            .join(m.Application, m.Application.job_id == m.Job.id)
+            .where(m.Job.user_id == user.id, m.Application.user_id == user.id)
+            .group_by(m.Job.company_id)
+        ).all()
+    }
+    return [
+        {
+            **public(company),
+            "jobs": job_counts.get(company.id, 0),
+            "applications": application_metrics.get(company.id, (0, 0, 0))[0],
+            "interviews": application_metrics.get(company.id, (0, 0, 0))[1],
+            "offers": application_metrics.get(company.id, (0, 0, 0))[2],
+        }
+        for company in companies
+    ]
+
+
+@router.get("/dashboard")
+def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_user), db=Depends(get_db)):
+    today = m.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = today - timedelta(days=days - 1)
+    roles = db.scalars(select(m.Role).where(m.Role.user_id == user.id)).all()
+    action_statuses = {"ACTION_REQUIRED", "MANUAL_REVIEW", "APPROVAL_REQUIRED", "BLOCKED"}
+    activity = [
+        {
+            "date": (since + timedelta(days=offset)).strftime("%Y-%m-%d"),
+            "jobs": 0,
+            "applications": 0,
+            "emails": 0,
+        }
+        for offset in range(days)
+    ]
+    activity_by_date = {item["date"]: item for item in activity}
+    for created_at in db.scalars(select(m.Job.created_at).where(m.Job.user_id == user.id, m.Job.created_at >= since)):
+        item = activity_by_date.get(created_at.strftime("%Y-%m-%d"))
+        if item:
+            item["jobs"] += 1
+    for applied_at in db.scalars(
+        select(m.Application.applied_at).where(
+            m.Application.user_id == user.id,
+            m.Application.applied_at.is_not(None),
+            m.Application.applied_at >= since,
+        )
+    ):
+        item = activity_by_date.get(applied_at.strftime("%Y-%m-%d"))
+        if item:
+            item["applications"] += 1
+    for sent_at in db.scalars(
+        select(m.EmailMessage.sent_at).where(
+            m.EmailMessage.user_id == user.id,
+            m.EmailMessage.sent_at.is_not(None),
+            m.EmailMessage.sent_at >= since,
+        )
+    ):
+        item = activity_by_date.get(sent_at.strftime("%Y-%m-%d"))
+        if item:
+            item["emails"] += 1
+    by_source = db.execute(
+        select(m.Source.name, func.count(m.JobSource.id))
+        .outerjoin(m.JobSource, m.Source.id == m.JobSource.source_id)
+        .where(m.Source.user_id == user.id)
+        .group_by(m.Source.id)
+    ).all()
+    application_statuses = dict(
+        db.execute(
+            select(m.Application.status, func.count())
+            .where(m.Application.user_id == user.id)
+            .group_by(m.Application.status)
+        ).all()
+    )
+    applied = db.scalar(
+        select(func.count())
+        .select_from(m.Application)
+        .where(m.Application.user_id == user.id, m.Application.applied_at.is_not(None))
+    )
+    interviews = sum(application_statuses.get(status, 0) for status in {"INTERVIEW", "SELECTED", "OFFER"})
+    match_rows = db.execute(
+        select(m.Match.job_id, m.Match.role_id, m.Match.score).where(m.Match.user_id == user.id)
+    ).all()
+    role_thresholds = {role.id: role.config.get("minimum_match", 70) for role in roles}
+    matching_job_ids = {job_id for job_id, role_id, score in match_rows if score >= role_thresholds.get(role_id, 70)}
+    job_scores = {}
+    role_job_counts = {}
+    for job_id, role_id, score in match_rows:
+        job_scores[job_id] = max(score, job_scores.get(job_id, 0))
+        role_job_counts[role_id] = role_job_counts.get(role_id, 0) + 1
+    application_role_counts = dict(
+        db.execute(
+            select(m.Application.role_id, func.count())
+            .where(m.Application.user_id == user.id)
+            .group_by(m.Application.role_id)
+        ).all()
+    )
+    top_ids = [job_id for job_id, _ in sorted(job_scores.items(), key=lambda item: item[1], reverse=True)[:5]]
+    if top_ids:
+        top_rows = db.scalars(select(m.Job).where(m.Job.user_id == user.id, m.Job.id.in_(top_ids))).all()
+        top_jobs = [{**public(job), "score": job_scores.get(job.id)} for job in top_rows]
+        top_jobs.sort(key=lambda item: item["score"] or 0, reverse=True)
+    else:
+        top_jobs = [
+            {**public(job), "score": None}
+            for job in db.scalars(
+                select(m.Job).where(m.Job.user_id == user.id).order_by(m.Job.created_at.desc()).limit(5)
+            ).all()
+        ]
+    profile = db.scalar(select(m.Profile).where(m.Profile.user_id == user.id))
+    resumes = db.scalars(select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.archived.is_(False)).order_by(m.Resume.created_at.desc())).all()
+    sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).where(m.Application.user_id == user.id).order_by(m.InterviewSession.scheduled_for, m.InterviewSession.created_at.desc()).limit(20)).all()
+    applications = db.scalars(select(m.Application).where(m.Application.user_id == user.id).order_by(m.Application.updated_at.desc()).limit(20)).all()
+    return {
+        "jobs_total": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.user_id == user.id)),
+        "jobs_today": db.scalar(
+            select(func.count()).select_from(m.Job).where(m.Job.user_id == user.id, m.Job.created_at >= today)
+        ),
+        "matching_jobs": len(matching_job_ids),
+        "applications_sent": applied,
+        "shortlisted": application_statuses.get("SHORTLISTED", 0),
+        "emails_sent": db.scalar(
+            select(func.count())
+            .select_from(m.EmailMessage)
+            .where(m.EmailMessage.user_id == user.id, m.EmailMessage.status == "SENT")
+        ),
+        "interviews": interviews,
+        "offers": application_statuses.get("OFFER", 0),
+        "pending_actions": sum(application_statuses.get(status, 0) for status in action_statuses),
+        "failures": db.scalar(
+            select(func.count()).select_from(m.Task).where(m.Task.user_id == user.id, m.Task.status == "DEAD")
+        ),
+        "response_rate": round(100 * interviews / applied, 1) if applied else 0,
+        "active_roles": sum(r.enabled for r in roles),
+        "activity": activity,
+        "by_source": [{"name": row[0], "count": row[1]} for row in by_source],
+        "by_role": [
+            {
+                "name": r.name,
+                "jobs": role_job_counts.get(r.id, 0),
+                "applications": application_role_counts.get(r.id, 0),
+            }
+            for r in roles
+        ],
+        "top_jobs": top_jobs,
+        "recent_runs": [
+            public(row)
+            for row in db.scalars(
+                select(m.Run).where(m.Run.user_id == user.id).order_by(m.Run.created_at.desc()).limit(5)
+            ).all()
+        ],
+        "profile_status": {"complete": bool(profile and profile.data.get("full_name") and profile.data.get("email"))},
+        "resume_status": {"count": len(resumes), "default": next((public(row) for row in resumes if row.is_default), None)},
+        "application_timeline": [{"id": row.id, "job_id": row.job_id, "status": row.status, "updated_at": row.updated_at} for row in applications],
+        "upcoming_interviews": [public(row) for row in sessions if row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}],
+        "completed_rounds": [public(row) for row in sessions if row.status in {"COMPLETED", "AWAITING_REVIEW"}],
+        "offers_hiring": [{"id": row.id, "job_id": row.job_id, "status": row.status} for row in applications if row.status in {"OFFER", "HIRED"}],
+        "notifications_unread": db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.user_id == user.id, m.Notification.read.is_(False))),
+    }
+
+
+@router.get("/agency/dashboard")
+def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
+    if user.is_admin or user.account_type != "agency":
+        raise HTTPException(403, "Agency access required")
+    from backend.security import agency_membership
+
+    agency_id = agency_membership(db, user).agency_id
+    jobs = db.scalars(select(m.Job).where(m.Job.agency_id == agency_id)).all()
+    applications = db.scalars(select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
+    sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
+    return {
+        "jobs": {status: sum(row.lifecycle_status == status for row in jobs) for status in {"DRAFT", "PUBLISHED", "PAUSED", "CLOSED"}},
+        "applicants": len(applications),
+        "applications_awaiting_review": sum(row.status in {"SUBMITTED", "INFO_REQUESTED"} for row in applications),
+        "shortlisted": sum(row.status == "SHORTLISTED" for row in applications),
+        "interviews_upcoming": sum(row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"} for row in sessions),
+        "interviews_completed": sum(row.status == "COMPLETED" for row in sessions),
+        "reports_awaiting_review": sum(row.status == "AWAITING_REVIEW" for row in sessions),
+        "stages": {status: sum(row.status == status for row in applications) for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "REJECTED", "HIRED"}},
+        "offers": sum(row.status == "OFFER" for row in applications),
+        "hired": sum(row.status == "HIRED" for row in applications),
+    }
+
+
+@router.get("/admin/dashboard")
+def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
+    application_statuses = {row[0]: row[1] for row in db.execute(select(m.Application.status, func.count()).group_by(m.Application.status)).all()}
+    offer_statuses = {row[0]: row[1] for row in db.execute(select(m.Offer.status, func.count()).group_by(m.Offer.status)).all()}
+    recruitment_stages = {
+        row[0]: row[1]
+        for row in db.execute(
+            select(m.RecruitmentStage.key, func.count(m.Application.id))
+            .join(m.Application, m.Application.stage_id == m.RecruitmentStage.id, isouter=True)
+            .where(m.RecruitmentStage.active.is_(True))
+            .group_by(m.RecruitmentStage.key)
+        ).all()
+    }
+    return {
+        "users": db.scalar(select(func.count()).select_from(m.User)),
+        "agencies": db.scalar(select(func.count()).select_from(m.Agency)),
+        "verification_requests": db.scalar(select(func.count()).select_from(m.Agency).where(m.Agency.status.in_(["PENDING", "REACTIVATION_PENDING"]))),
+        "jobs": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.posting_type == "AGENCY")),
+        "jobs_pending_moderation": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.lifecycle_status == "PENDING_REVIEW")),
+        "applications": db.scalar(select(func.count()).select_from(m.Application)),
+        "application_statuses": application_statuses,
+        "recruitment_stages": recruitment_stages,
+        "offers": offer_statuses,
+        "hired": application_statuses.get("HIRED", 0),
+        "interviews": db.scalar(select(func.count()).select_from(m.InterviewSession)),
+        "reports_awaiting_review": db.scalar(select(func.count()).select_from(m.InterviewSession).where(m.InterviewSession.status == "AWAITING_REVIEW")),
+        "tasks": {row[0]: row[1] for row in db.execute(select(m.Task.status, func.count()).group_by(m.Task.status)).all()},
+        "failed_workflows": db.scalar(select(func.count()).select_from(m.Task).where(m.Task.status.in_(["FAILED", "DEAD"]))),
+        "notification_failures": db.scalar(select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")),
+        "security_events": db.scalar(select(func.count()).select_from(m.Audit).where(m.Audit.action.like("%security%"))),
+        "audit_events": db.scalar(select(func.count()).select_from(m.Audit)),
+    }
+
+
+@router.get("/admin/workflows")
+def admin_workflows(user=Depends(admin_user), db=Depends(get_db)):
+    return [public(row) for row in db.scalars(select(m.WorkflowDefinition).where(m.WorkflowDefinition.scope_type == "PLATFORM").order_by(m.WorkflowDefinition.name, m.WorkflowDefinition.version.desc())).all()]
+
+
+@router.post("/admin/workflows", status_code=201)
+def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
+    validate_definition(data.trigger, data.definition, data.policy)
+    version = (db.scalar(select(func.max(m.WorkflowDefinition.version)).where(m.WorkflowDefinition.scope_type == "PLATFORM", m.WorkflowDefinition.scope_id.is_(None), m.WorkflowDefinition.name == data.name)) or 0) + 1
+    row = m.WorkflowDefinition(scope_type="PLATFORM", name=data.name, version=version, trigger=data.trigger, definition=data.definition, policy=data.policy)
+    db.add(row)
+    audit(db, user.id, "workflow.created", data.name, version=version)
+    db.commit()
+    return public(row)
+
+
+@router.post("/admin/workflows/{workflow_id}/decision")
+def decide_admin_workflow(workflow_id: str, data: s.WorkflowDecisionInput, user=Depends(admin_user), db=Depends(get_db)):
+    row = db.get(m.WorkflowDefinition, workflow_id)
+    if not row or row.scope_type != "PLATFORM":
+        raise HTTPException(404, "Workflow not found")
+    if data.status == "ACTIVATE":
+        validate_definition(row.trigger, row.definition, row.policy)
+        row.status = "ACTIVE"
+    elif data.status == "PAUSE":
+        row.status = "PAUSED"
+    else:
+        row.status = "RETIRED"
+    audit(db, user.id, "workflow." + data.status.lower(), row.id, version=row.version)
+    db.commit()
+    return public(row)
+
+
+@router.get("/admin/workflow-executions")
+def admin_workflow_executions(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(admin_user), db=Depends(get_db)):
+    statement = select(m.WorkflowExecution).order_by(m.WorkflowExecution.created_at.desc())
+    total = db.scalar(select(func.count()).select_from(statement.subquery()))
+    rows = db.scalars(statement.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [public(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/daily-summary")
+def get_daily_summary(user=Depends(current_user), db=Depends(get_db)):
+    from backend.summary import daily_summary
+
+    return daily_summary(db, user.id)
+
+
+@router.get("/health")
+def health():
+    """Cheap process liveness probe; dependency checks belong to /ready."""
+    return {"status": "ok", "api": "UP"}
+
+
+@router.get("/ready")
+def ready(db=Depends(get_db)):
+    """Bounded readiness probe with a deliberately small, non-sensitive response."""
+    checks = {"database": "UP", "storage": "UP"}
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        checks["database"] = "UNAVAILABLE"
+
+    storage = settings().storage_path
+    if not storage.is_dir():
+        checks["storage"] = "UNAVAILABLE"
+
+    if settings().app_env == "production":
+        try:
+            client = redis.Redis.from_url(settings().redis_url, socket_connect_timeout=1, socket_timeout=1)
+            client.ping()
+            client.close()
+            checks["broker"] = "UP"
+        except Exception:
+            checks["broker"] = "UNAVAILABLE"
+    else:
+        checks["broker"] = "NOT_REQUIRED"
+
+    ready_state = all(value in {"UP", "NOT_REQUIRED"} for value in checks.values())
+    payload = {"status": "ready" if ready_state else "not_ready", "checks": checks}
+    return JSONResponse(payload, status_code=200 if ready_state else 503)
+
+
+@router.get("/system-health")
+def system_health(user=Depends(current_user), db=Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    try:
+        client = redis.Redis.from_url(settings().redis_url, socket_connect_timeout=1, socket_timeout=1)
+        client.ping()
+        redis_status = "UP"
+        client.close()
+    except Exception:
+        redis_status = "UNAVAILABLE"
+    heartbeats = {row.service: row.seen_at for row in db.scalars(select(m.Heartbeat)).all()}
+    cutoff = m.utcnow() - timedelta(seconds=90)
+    counts = db.execute(
+        select(m.Task.status, func.count()).where(m.Task.user_id == user.id).group_by(m.Task.status)
+    ).all()
+    return {
+        "api": "UP",
+        "database": "UP",
+        "database_engine": db.bind.dialect.name,
+        "redis": redis_status,
+        "worker": "UP" if heartbeats.get("worker", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",
+        "scheduler": "UP" if heartbeats.get("scheduler", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",
+        "heartbeats": heartbeats,
+        "tasks": {row[0]: row[1] for row in counts},
+        "email": "CONFIGURED" if settings().smtp_host else "NOT_CONFIGURED",
+    }
+
+
+@router.get("/admin")
+def admin(user=Depends(admin_user), db=Depends(get_db)):
+    return {
+        "users": [public(row) for row in db.scalars(select(m.User)).all()],
+        "tasks": [
+            public(row) for row in db.scalars(select(m.Task).order_by(m.Task.created_at.desc()).limit(100)).all()
+        ],
+        "audit": [
+            public(row) for row in db.scalars(select(m.Audit).order_by(m.Audit.created_at.desc()).limit(200)).all()
+        ],
+        "runs": [public(row) for row in db.scalars(select(m.Run).order_by(m.Run.created_at.desc()).limit(100)).all()],
+    }
+
+
+@router.get("/settings")
+def get_settings(user=Depends(current_user), db=Depends(get_db)):
+    return {
+        row.key: row.value
+        for row in db.scalars(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id)).all()
+    }
+
+
+class Preferences(s.Input):
+    theme: str = s.Field(default="light", pattern="^(light|dark)$")
+    daily_summary: bool = True
+    high_match_notifications: bool = True
+    email_notifications: bool = False
+
+
+@router.put("/settings")
+def save_settings(data: Preferences, user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "preferences")
+    )
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="preferences")
+        db.add(row)
+    row.value = data.model_dump()
+    if not data.email_notifications:
+        row.value.pop("email_notifications", None)
+    db.commit()
+    return {"preferences": row.value}
+
+
+@router.get("/account/export")
+def export_account(user=Depends(current_user), db=Depends(get_db)):
+    data = {"user": public(user)}
+    for mapper in Base.registry.mappers:
+        model = mapper.class_
+        if hasattr(model, "user_id") and model not in {m.Session, m.Connection, m.OAuthGrant}:
+            data[model.__tablename__] = [
+                public(row) for row in db.scalars(select(model).where(model.user_id == user.id)).all()
+            ]
+    audit(db, user.id, "account.exported", user.id)
+    db.commit()
+    return data
+
+
+class DeleteAccount(s.Input):
+    password: str
+    confirmation: str = s.Field(pattern="^DELETE MY ACCOUNT$")
+
+
+@router.delete("/account")
+def delete_account(data: DeleteAccount, response: Response, user=Depends(current_user), db=Depends(get_db)):
+    if not password_hasher.verify(data.password, user.password_hash):
+        raise HTTPException(403, "Password is incorrect")
+    files = [row.storage_key for row in db.scalars(select(m.Resume).where(m.Resume.user_id == user.id)).all()]
+    db.delete(user)
+    db.commit()
+    for key in files:
+        (settings().storage_path / key).unlink(missing_ok=True)
+    response.delete_cookie("jobagent_session", path="/api")
+    return {"ok": True}

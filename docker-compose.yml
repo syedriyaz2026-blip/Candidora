@@ -1,0 +1,85 @@
+name: job-agent
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.backend
+  env_file: .env
+  environment:
+    DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_PATH: /app/.runtime/uploads
+  volumes:
+    - ./.runtime/uploads:/app/.runtime/uploads
+  restart: unless-stopped
+  networks: [internal]
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Run bootstrap first}
+      MYSQL_USER: ${MYSQL_USER:?Run bootstrap first}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run bootstrap first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run bootstrap first}
+    ports: ["127.0.0.1:13367:3306"]
+    volumes: ["./.runtime/mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    networks: [internal]
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes
+    volumes: ["./.runtime/redis:/data"]
+    ports: ["127.0.0.1:16387:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+    networks: [internal]
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
+    restart: "no"
+    depends_on:
+      mysql: {condition: service_healthy}
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:8177:8177"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8177/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  worker:
+    <<: *backend
+    command: celery -A workers.celery_app:app worker --loglevel=INFO --concurrency=2
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+  scheduler:
+    <<: *backend
+    command: python -m scheduler.service
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    ports: ["127.0.0.1:5177:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    networks: [internal]
+
+networks:
+  internal:

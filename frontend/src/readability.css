@@ -1,0 +1,337 @@
+/* Keep supporting copy legible at ordinary desktop and mobile zoom levels. */
+:root {
+  --muted: #738173;
+}
+.field > label {
+  font-size: 12px;
+  color: #526b50;
+  font-weight: 550;
+}
+.contact-suggestions {
+  padding: 0 23px 20px;
+}
+.nav-item {
+  font-size: 12px;
+}
+.nav-label {
+  font-size: 9px;
+}
+.page-header p {
+  font-size: 12px;
+}
+.button {
+  font-size: 12px;
+}
+.panel-heading h2 {
+  font-size: 15px;
+}
+.panel-heading p {
+  font-size: 11px;
+}
+.stat-top {
+  font-size: 11px;
+}
+.stat-foot {
+  font-size: 10px;
+  color: #73816b;
+}
+.hero-card p {
+  font-size: 12px;
+  color: #bdd1bb;
+}
+.hero-tag {
+  font-size: 9px;
+}
+.hero-link,
+.hero-button {
+  font-size: 11px;
+}
+.text-link,
+.panel-bottom-link {
+  font-size: 11px;
+  color: #55784d;
+}
+.top-job-main strong,
+.dashboard-role a {
+  font-size: 12px;
+  color: #50664a;
+}
+.top-job-main > span,
+.dashboard-role small {
+  font-size: 10px;
+  color: #748369;
+}
+.journey-row > div:nth-child(2),
+.chart-legend {
+  font-size: 11px;
+  color: #637b55;
+}
+.chart-footer {
+  font-size: 10px;
+  color: #738364;
+}
+.chart-footer > span:last-child {
+  font-size: 9px;
+}
+.review-callout strong {
+  font-size: 11px;
+  color: #807541;
+}
+.review-callout p,
+.review-callout a {
+  font-size: 10px;
+  color: #8c8151;
+}
+th {
+  font-size: 11px;
+  color: #647758;
+}
+td {
+  font-size: 12px;
+  color: #64745b;
+}
+td small {
+  font-size: 10px;
+  color: #738368;
+}
+.badge,
+.score,
+.top-job .score,
+.chip {
+  font-size: 11px;
+}
+.badge.green {
+  color: #3b7046;
+}
+.badge.amber {
+  color: #8a662c;
+}
+.field-note,
+.field > small {
+  font-size: 11px;
+  color: #738367;
+}
+.role-facts,
+.role-meta,
+.role-links {
+  font-size: 11px;
+  color: #718365;
+}
+.capability-list > div,
+.capability-list strong {
+  font-size: 11px;
+}
+.role-card-actions .button {
+  font-size: 11px;
+}
+.source-card > p,
+.resume-card > p,
+.schedule-card > p {
+  font-size: 11px;
+}
+.privacy-card p,
+.source-banner p,
+.provider-row p {
+  font-size: 11px;
+  color: #687d55;
+}
+.privacy-card h3,
+.source-banner h3,
+.provider-row strong {
+  color: #536e43;
+}
+.demo-banner {
+  color: #8a732c;
+  font-size: 11px;
+}
+.data-list,
+.description-text {
+  font-size: 12px;
+}
+.data-list dt,
+.data-list dd,
+.description-text,
+.prepared-answer p {
+  color: #617754;
+}
+.match-detail .split > a,
+.component-bars > div > div:first-child {
+  font-size: 11px;
+  color: #677f56;
+}
+.run-summary,
+.table-link,
+.pipeline strong,
+.settings-links > a {
+  font-size: 11px;
+  color: #667f52;
+}
+.notification-list h3,
+.email-subject strong,
+.resource-main h3 {
+  font-size: 13px;
+  color: #577247;
+}
+.notification-list p,
+.email-subject p,
+.resource-main p {
+  font-size: 12px;
+  color: #738668;
+}
+.email-subject span,
+.checkbox-line {
+  font-size: 11px;
+  color: #71845f;
+}
+.empty h3 {
+  color: #637e50;
+}
+.empty p {
+  color: #7d8e6f;
+  font-size: 12px;
+}
+.login-form-inner h2 {
+  color: #3b5b32;
+}
+.login-form-inner > p,
+.login-form .field > label {
+  color: #6e805e;
+  font-size: 12px;
+}
+.login-form .button {
+  font-size: 12px;
+}
+.login-trust {
+  font-size: 10px;
+  color: #728562;
+}
+.auth-switch,
+.auth-switch button {
+  font-size: 12px !important;
+}
+.health-grid p {
+  color: #7a8d66;
+}
+[data-theme="dark"] .field > label,
+[data-theme="dark"] td,
+[data-theme="dark"] th,
+[data-theme="dark"] .top-job-main strong,
+[data-theme="dark"] .dashboard-role a,
+[data-theme="dark"] .table-link,
+[data-theme="dark"] .description-text,
+[data-theme="dark"] .data-list dd {
+  color: #c3d2b5;
+}
+[data-theme="dark"] .panel-heading p,
+[data-theme="dark"] .field-note,
+[data-theme="dark"] .field > small,
+[data-theme="dark"] .role-facts,
+[data-theme="dark"] .stat-foot {
+  color: #a2b68e;
+}
+.weight-sliders .field > label {
+  text-transform: capitalize;
+}
+[data-theme="dark"] {
+  --muted: #b1c0ab;
+}
+[data-theme="dark"] :is(.button.secondary, .button.ghost, td a, td strong) {
+  color: #c3d2b5;
+}
+[data-theme="dark"]
+  :is(
+    .nav-item,
+    .breadcrumb strong,
+    .stat-top,
+    .top-job-main > span,
+    .dashboard-role small,
+    .journey-row > div:nth-child(2),
+    .chart-legend,
+    .chart-footer,
+    .role-meta,
+    .role-links,
+    .privacy-card p,
+    .source-banner p,
+    .provider-row p,
+    .data-list dt,
+    .prepared-answer p,
+    .match-detail .split > a,
+    .component-bars > div > div:first-child,
+    .run-summary,
+    .pipeline strong,
+    .settings-links > a,
+    .notification-list p,
+    .email-subject p,
+    .resource-main p,
+    .email-subject span,
+    .checkbox-line,
+    .empty p,
+    .login-form-inner > p,
+    .login-trust,
+    .health-grid p,
+    .sidebar-tip p
+  ) {
+  color: var(--muted);
+}
+[data-theme="dark"]
+  :is(
+    .nav-item.active,
+    .text-link,
+    .panel-bottom-link,
+    .sidebar-tip a,
+    .privacy-card h3,
+    .source-banner h3,
+    .provider-row strong,
+    .notification-list h3,
+    .email-subject strong,
+    .resource-main h3,
+    .empty h3,
+    .login-form-inner h2
+  ) {
+  color: #c3dfb5;
+}
+[data-theme="dark"] :is(.badge, .badge.green, .score, .chip) {
+  color: #c0ddb2;
+}
+[data-theme="dark"]
+  :is(
+    .badge.amber,
+    .demo-banner,
+    .warning-note,
+    .review-callout strong,
+    .review-callout p,
+    .review-callout a
+  ) {
+  color: #e3ce91;
+}
+[data-theme="dark"] :is(.badge.red, .error-box) {
+  color: #ffbfac;
+}
+@media (max-width: 720px) {
+  .hero-card p {
+    font-size: 11px;
+  }
+  .hero-link,
+  .hero-button {
+    font-size: 10px;
+  }
+  .page-header p,
+  .stat-top {
+    font-size: 11px;
+  }
+  .stat-foot {
+    font-size: 9px;
+  }
+  .chart-footer > span:last-child {
+    display: none;
+  }
+  .panel-heading h2 {
+    font-size: 13px;
+  }
+  .panel-heading p {
+    font-size: 10px;
+  }
+  .pipeline strong {
+    font-size: 9px;
+  }
+}

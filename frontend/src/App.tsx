@@ -1,0 +1,673 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import {
+  Activity,
+  ArrowUpRight,
+  ArrowRight,
+  Bell,
+  BookOpen,
+  BriefcaseBusiness,
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
+  Command,
+  FileText,
+  Globe2,
+  LayoutDashboard,
+  Link2,
+  LogOut,
+  Mail,
+  Menu,
+  Moon,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Target,
+  UserRound,
+  UsersRound,
+  Workflow,
+  X,
+  Zap,
+} from "lucide-react";
+import { api, send, setCsrf } from "./api";
+import type { User } from "./api";
+import { AppContext, Button, Field } from "./ui";
+const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
+const RoleEditor = lazy(() => import("./pages/Roles").then((m) => ({ default: m.RoleEditor })));
+const Roles = lazy(() => import("./pages/Roles").then((m) => ({ default: m.Roles })));
+const ApplicationDetail = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.ApplicationDetail })));
+const Applications = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.Applications })));
+const JobDetail = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.JobDetail })));
+const Jobs = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.Jobs })));
+const Profile = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Profile })));
+const Resumes = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Resumes })));
+const Sources = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Sources })));
+const Connections = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Connections })));
+const Contacts = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.Contacts })));
+const EmailTemplates = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.EmailTemplates })));
+const AnswerBank = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.AnswerBank })));
+const Emails = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.Emails })));
+const Admin = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Admin })));
+const Automation = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Automation })));
+const Companies = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Companies })));
+const Health = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Health })));
+const Notifications = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Notifications })));
+const Scheduler = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Scheduler })));
+const Settings = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Settings })));
+const AgencyDashboard = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyDashboard })));
+
+const navigation = [
+  {
+    section: "WORKSPACE",
+    items: [
+      ["/dashboard", "Overview", LayoutDashboard],
+      ["/jobs", "Discover jobs", Search],
+      ["/roles", "Job roles", Target],
+      ["/applications", "Applications", BriefcaseBusiness],
+      ["/automation", "Automation", Workflow],
+    ],
+  },
+  {
+    section: "YOUR TOOLKIT",
+    items: [
+      ["/resumes", "Resumes", FileText],
+      ["/sources", "Job sources", Globe2],
+      ["/contacts", "Contacts", UsersRound],
+      ["/emails", "Email outreach", Mail],
+      ["/scheduler", "Schedules", CalendarClock],
+    ],
+  },
+  {
+    section: "MANAGE",
+    items: [
+      ["/profile", "My profile", UserRound],
+      ["/connections", "Connections", Link2],
+      ["/settings", "Settings", Settings2],
+    ],
+  },
+] as const;
+
+function Login({ onLogin }: { onLogin: (data: any) => void }) {
+  const [register, setRegister] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState({ email: "", password: "", name: "", account_type: "candidate" });
+  return (
+    <main className="login-screen">
+      <section className="login-story">
+        <div className="brand">
+          <span className="brand-symbol">
+            <Zap size={23} fill="currentColor" />
+          </span>
+          candidora<span className="brand-dot">.</span>
+        </div>
+        <div>
+          <span className="eyebrow">YOUR NEXT CHAPTER STARTS HERE</span>
+          <h1>
+            A little more focus.
+            <br />A lot more possibility.
+          </h1>
+          <p>
+            Bring your job search together. Find the right opportunities,
+            personalize every application, and keep your next move in sight.
+          </p>
+          <div className="login-pills">
+            <span>
+              <Target size={16} /> Find your fit
+            </span>
+            <span>
+              <Workflow size={16} /> Build your routine
+            </span>
+            <span>
+              <CheckCircle2 size={16} /> Track every step
+            </span>
+          </div>
+        </div>
+        <div className="login-footer">
+          Thoughtful automation. You’re always in control.
+        </div>
+      </section>
+      <section className="login-form">
+        <div className="login-form-inner">
+          <div className="small-icon">
+            <BriefcaseBusiness size={25} />
+          </div>
+          <h2>{register ? "Make room for what’s next." : "Welcome back."}</h2>
+          <p className="muted">
+            {register
+              ? "Create your personal job-search workspace."
+              : "Your next opportunity is waiting. Let’s get to it."}
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError("");
+              try {
+                onLogin(
+                  await send(
+                    "/auth/" + (register ? "register" : "login"),
+                    register
+                      ? form
+                      : { email: form.email, password: form.password },
+                  ),
+                );
+              } catch (err) {
+                setError((err as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {register && (
+              <>
+                <Field label="Full name">
+                  <input
+                    autoComplete="name"
+                    required
+                    minLength={2}
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </Field>
+                <Field label="I am joining as">
+                  <select
+                    value={form.account_type}
+                    onChange={(e) => setForm({ ...form, account_type: e.target.value })}
+                  >
+                    <option value="candidate">Candidate — find and apply for jobs</option>
+                    <option value="agency">Agency — publish jobs and manage applicants</option>
+                  </select>
+                </Field>
+              </>
+            )}
+            <Field label="Email address">
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                placeholder="you@example.com"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </Field>
+            <Field
+              label="Password"
+              hint={register ? "At least 10 characters." : undefined}
+            >
+              <input
+                type="password"
+                autoComplete={register ? "new-password" : "current-password"}
+                required
+                minLength={10}
+                maxLength={128}
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+            </Field>
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <Button type="submit" busy={busy} className="full-width">
+              {register ? "Create workspace" : "Sign in"}
+              <ArrowUpRight size={17} />
+            </Button>
+          </form>
+          <p className="auth-switch">
+            {register ? "Already have an account?" : "New here?"}{" "}
+            <button
+              onClick={() => {
+                setRegister(!register);
+                setError("");
+              }}
+            >
+              {register ? "Sign in" : "Create an account"}
+            </button>
+          </p>
+          <div className="login-trust">
+            <ShieldCheck size={16} /> Your credentials and resumes are
+            encrypted.
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CommandPalette({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const items = [
+    { label: "Overview", hint: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
+    { label: "Discover jobs", hint: "Search opportunities", path: "/jobs", icon: Search },
+    { label: "Applications", hint: "Review your pipeline", path: "/applications", icon: BriefcaseBusiness },
+    { label: "Job roles", hint: "Tune your searches", path: "/roles", icon: Target },
+    { label: "Automation", hint: "Run history and schedules", path: "/automation", icon: Workflow },
+    { label: "Notifications", hint: "See what needs attention", path: "/notifications", icon: Bell },
+    { label: "Profile", hint: "Keep your story current", path: "/profile", icon: UserRound },
+  ];
+  const filtered = items.filter((item) =>
+    `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
+  );
+  useEffect(() => setActiveIndex(0), [query]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex((index) => (filtered.length ? (index + 1) % filtered.length : 0));
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex((index) => (filtered.length ? (index - 1 + filtered.length) % filtered.length : 0));
+      }
+      if (event.key === "Enter" && filtered[activeIndex]) {
+        event.preventDefault();
+        navigate(filtered[activeIndex].path);
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+  useEffect(() => {
+    document.body.classList.add("modal-open");
+    return () => document.body.classList.remove("modal-open");
+  }, []);
+  return (
+    <div className="command-backdrop" role="presentation" onMouseDown={onClose}>
+      <section
+        className="command-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="command-search">
+          <Command size={18} />
+          <input
+            autoFocus
+            aria-label="Search commands"
+            placeholder="Jump to a page or action…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <kbd>ESC</kbd>
+        </div>
+        <div className="command-list">
+          {filtered.length ? (
+            filtered.map(({ label, hint, path, icon: Icon }, index) => (
+              <button
+                className={`command-item ${location.pathname === path ? "current" : ""} ${activeIndex === index ? "active" : ""}`}
+                key={path}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => {
+                  navigate(path);
+                  onClose();
+                }}
+              >
+                <span className="command-icon"><Icon size={17} /></span>
+                <span><strong>{label}</strong><small>{hint}</small></span>
+                <ArrowRight size={15} className="muted" />
+              </button>
+            ))
+          ) : (
+            <div className="command-empty">No matching destination. Try “jobs”, “roles”, or “applications”.</div>
+          )}
+        </div>
+        <div className="command-footer"><span><kbd>↑↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>ESC</kbd> Close</span></div>
+      </section>
+    </div>
+  );
+}
+
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"candidate" | "agency" | "super_admin">; children: ReactNode }) {
+  const role = user.is_admin ? "super_admin" : (user.account_type || "candidate");
+  return allowed.includes(role as "candidate" | "agency" | "super_admin") ? <>{children}</> : <Navigate to={role === "agency" ? "/agency" : role === "super_admin" ? "/admin" : "/dashboard"} replace />;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [mobile, setMobile] = useState(false);
+  const [dark, setDark] = useState(
+    localStorage.getItem("jobagent-theme") === "dark",
+  );
+  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(
+    null,
+  );
+  const [search, setSearch] = useState("");
+  const [commandOpen, setCommandOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const login = (data: { user: User; csrf: string }) => {
+    setCsrf(data.csrf);
+    setUser(data.user);
+  };
+  const refreshUser = () => {
+    api("/auth/me")
+      .then(login)
+      .catch(() => setUser(null))
+      .finally(() => setLoading(false));
+  };
+  useEffect(refreshUser, []);
+  useEffect(() => {
+    const onExpired = () => {
+      setCsrf("");
+      setUser(null);
+      navigate("/", { replace: true });
+    };
+    window.addEventListener("jobagent:session-expired", onExpired);
+    return () => window.removeEventListener("jobagent:session-expired", onExpired);
+  }, [navigate]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("jobagent-theme", dark ? "dark" : "light");
+  }, [dark]);
+  useEffect(() => {
+    setMobile(false);
+  }, [location.pathname]);
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(null), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  if (loading)
+    return (
+      <div className="app-loading">
+        <span className="brand-symbol">
+          <Zap size={24} />
+        </span>
+        <p>Opening your workspace…</p>
+      </div>
+    );
+  if (!user)
+    return (
+      <Login
+        onLogin={(data) => {
+          login(data);
+          navigate("/dashboard");
+        }}
+      />
+    );
+  const role = user.is_admin ? "super_admin" : (user.account_type || "candidate");
+  const visibleNavigation = role === "agency"
+    ? [{ section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/settings", "Settings", Settings2]] as const }]
+    : role === "super_admin"
+      ? [{ section: "PLATFORM", items: [["/admin", "Super Admin", ShieldCheck], ["/system-health", "System health", Activity]] as const }]
+      : navigation;
+  const allNav = visibleNavigation.flatMap((group) => [...group.items]);
+  const title =
+    allNav.find(([path]) => location.pathname.startsWith(path))?.[1] ||
+    "Workspace";
+  return (
+    <AppContext.Provider
+      value={{
+        user,
+        toast: (text, error = false) => setToast({ text, error }),
+        refreshUser,
+      }}
+    >
+      <div className="app-shell">
+        <a className="skip-link" href="#main-content">
+          Skip to main content
+        </a>
+        {mobile && (
+          <button
+            aria-label="Close menu"
+            className="sidebar-scrim"
+            onClick={() => setMobile(false)}
+          />
+        )}
+        <aside className={`sidebar ${mobile ? "open" : ""}`}>
+          <NavLink to="/dashboard" className="brand">
+            <span className="brand-symbol">
+              <Zap size={21} fill="currentColor" />
+            </span>
+            candidora<span className="brand-dot">.</span>
+          </NavLink>
+          <div className="workspace-picker">
+            <span className="workspace-avatar">{user.name.charAt(0)}</span>
+            <div>
+              <strong>Personal workspace</strong>
+              <small>Your career, organized</small>
+            </div>
+            <ChevronDown size={14} />
+          </div>
+          <nav aria-label="Main navigation">
+            {visibleNavigation.map((group) => (
+              <div className="nav-group" key={group.section}>
+                <div className="nav-label">{group.section}</div>
+                {group.items.map(([path, name, Icon]) => (
+                  <NavLink
+                    to={path}
+                    key={path}
+                    onClick={() => setMobile(false)}
+                    className={({ isActive }) =>
+                      "nav-item" + (isActive ? " active" : "")
+                    }
+                  >
+                    <Icon size={18} strokeWidth={1.7} />
+                    <span>{name}</span>
+                    {path === "/automation" && (
+                      <span className="nav-new">AUTO</span>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            <div className="sidebar-tip">
+              <Sparkles size={18} />
+              <strong>A search that works for you.</strong>
+              <p>
+                Set your roles. Find your rhythm.
+                <br />
+                Make your next move count.
+              </p>
+              <NavLink to="/roles">
+                Fine-tune your roles <ArrowUpRight size={14} />
+              </NavLink>
+            </div>
+            {user.is_admin && (
+              <NavLink to="/system-health" className="help-link">
+                <Activity size={16} /> System health <ArrowUpRight size={14} />
+              </NavLink>
+            )}
+          </div>
+        </aside>
+        <div className="main-shell">
+          <header className="topbar">
+            <div className="breadcrumb">
+              <button
+                aria-label="Open menu"
+                className="icon-button mobile-only"
+                onClick={() => setMobile(true)}
+              >
+                <Menu size={20} />
+              </button>
+              <span>Workspace</span>
+              <span>/</span>
+              <strong>{title}</strong>
+            </div>
+            <div className="topbar-actions">
+              <form
+                className="global-search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  navigate("/jobs?q=" + encodeURIComponent(search));
+                }}
+              >
+                <Search size={16} />
+                <input
+                  aria-label="Search workspace jobs"
+                  placeholder="Search opportunities…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <kbd>Ctrl K</kbd>
+              </form>
+              <button
+                aria-label={
+                  dark ? "Switch to light mode" : "Switch to dark mode"
+                }
+                className="icon-button"
+                onClick={() => setDark(!dark)}
+              >
+                {dark ? <Sun size={19} /> : <Moon size={19} />}
+              </button>
+              <NavLink
+                to="/notifications"
+                className="icon-button"
+                aria-label="Notifications"
+              >
+                <Bell size={19} />
+              </NavLink>
+              <div className="topbar-divider" />
+              <NavLink to="/profile" className="user-avatar" title={user.name}>
+                {user.name
+                  .split(" ")
+                  .map((v) => v[0])
+                  .slice(0, 2)
+                  .join("")}
+              </NavLink>
+              <button
+                className="icon-button"
+                title="Sign out"
+                aria-label="Sign out"
+                onClick={async () => {
+                  try {
+                    await send("/auth/logout");
+                    setUser(null);
+                    setCsrf("");
+                  } catch (err) {
+                    setToast({ text: (err as Error).message, error: true });
+                  }
+                }}
+              >
+                <LogOut size={17} />
+              </button>
+            </div>
+          </header>
+          <main id="main-content" className="page-content" tabIndex={-1}>
+            <Suspense
+              fallback={
+                <div className="app-loading" role="status">
+                  <span className="brand-symbol">
+                    <Zap size={24} />
+                  </span>
+                  <p>Loading workspace…</p>
+                </div>
+              }
+            >
+              <Routes>
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route
+                path="/login"
+                element={<Navigate to="/dashboard" replace />}
+              />
+              <Route path="/dashboard" element={<RoleGate user={user} allowed={["candidate"]}><Dashboard /></RoleGate>} />
+              <Route path="/roles" element={<RoleGate user={user} allowed={["candidate"]}><Roles /></RoleGate>} />
+              <Route path="/roles/new" element={<RoleGate user={user} allowed={["candidate"]}><RoleEditor /></RoleGate>} />
+              <Route path="/roles/:id" element={<RoleGate user={user} allowed={["candidate"]}><RoleEditor /></RoleGate>} />
+              <Route path="/jobs" element={<RoleGate user={user} allowed={["candidate"]}><Jobs /></RoleGate>} />
+              <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["candidate"]}><JobDetail /></RoleGate>} />
+              <Route path="/applications" element={<RoleGate user={user} allowed={["candidate"]}><Applications /></RoleGate>} />
+              <Route path="/applications/:id" element={<RoleGate user={user} allowed={["candidate", "agency", "super_admin"]}><ApplicationDetail /></RoleGate>} />
+              <Route path="/profile" element={<RoleGate user={user} allowed={["candidate"]}><Profile /></RoleGate>} />
+              <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate"]}><Resumes /></RoleGate>} />
+              <Route path="/sources" element={<RoleGate user={user} allowed={["candidate"]}><Sources /></RoleGate>} />
+              <Route path="/connections" element={<RoleGate user={user} allowed={["candidate"]}><Connections /></RoleGate>} />
+              <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate"]}><Contacts /></RoleGate>} />
+              <Route path="/emails" element={<RoleGate user={user} allowed={["candidate"]}><Emails /></RoleGate>} />
+              <Route path="/email-templates" element={<RoleGate user={user} allowed={["candidate"]}><EmailTemplates /></RoleGate>} />
+              <Route path="/answer-bank" element={<RoleGate user={user} allowed={["candidate"]}><AnswerBank /></RoleGate>} />
+              <Route path="/scheduler" element={<RoleGate user={user} allowed={["candidate"]}><Scheduler /></RoleGate>} />
+              <Route path="/automation" element={<RoleGate user={user} allowed={["candidate"]}><Automation /></RoleGate>} />
+              <Route path="/companies" element={<RoleGate user={user} allowed={["candidate"]}><Companies /></RoleGate>} />
+              <Route path="/notifications" element={<RoleGate user={user} allowed={["candidate", "agency", "super_admin"]}><Notifications /></RoleGate>} />
+              <Route path="/agency" element={<RoleGate user={user} allowed={["agency"]}><AgencyDashboard /></RoleGate>} />
+              <Route
+                path="/settings"
+                element={<Settings dark={dark} setDark={setDark} />}
+              />
+              <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin"]}><Admin /></RoleGate>} />
+              <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin"]}><Health /></RoleGate>} />
+              <Route
+                path="*"
+                element={
+                  <div className="empty">
+                    <CircleHelp size={30} />
+                    <h2>Page not found</h2>
+                    <NavLink to="/dashboard">Return to overview</NavLink>
+                  </div>
+                }
+              />
+              </Routes>
+            </Suspense>
+            <footer className="page-footer">
+              <span>Built around your next chapter.</span>
+              <div>
+                <NavLink to="/answer-bank">
+                  <BookOpen size={13} /> Answer bank
+                </NavLink>
+                <NavLink to="/companies">
+                  <Building2 size={13} /> Companies
+                </NavLink>
+                {user.is_admin && (
+                  <NavLink to="/admin">
+                    <ShieldCheck size={13} /> Admin
+                  </NavLink>
+                )}
+              </div>
+            </footer>
+          </main>
+        </div>
+      </div>
+      {toast && (
+        <div
+          className={`toast ${toast.error ? "error" : ""}`}
+          role={toast.error ? "alert" : "status"}
+        >
+          <CheckCircle2 size={19} />
+          <span>{toast.text}</span>
+          <button
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {commandOpen && <CommandPalette onClose={() => setCommandOpen(false)} />}
+    </AppContext.Provider>
+  );
+}

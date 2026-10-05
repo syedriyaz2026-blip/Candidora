@@ -1,0 +1,175 @@
+import { useEffect, useState } from "react";
+import { Plus, UsersRound } from "lucide-react";
+import { send } from "../api";
+import type { Row } from "../api";
+import { Badge, Button, Empty, Field, LoadState, PageHeader, Panel, useAction, useQuery } from "../ui";
+
+export function AgencyDashboard() {
+  const profile = useQuery<Row>("/agency/profile");
+  const jobs = useQuery<{ items: Row[]; total: number }>("/agency/jobs");
+  const applications = useQuery<Row[]>("/agency/applications");
+  const dashboard = useQuery<Row>("/agency/dashboard");
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [workflowDraft, setWorkflowDraft] = useState<Array<{ key: string; name: string; stage_type: string }>>([]);
+  useEffect(() => {
+    if (!selectedJobId && jobs.data?.items?.[0]?.id) setSelectedJobId(jobs.data.items[0].id);
+  }, [jobs.data, selectedJobId]);
+  const pipeline = useQuery<any>(selectedJobId ? `/agency/jobs/${selectedJobId}/pipeline` : "");
+  useEffect(() => {
+    if (pipeline.data?.workflow) {
+      setWorkflowDraft(pipeline.data.workflow.map((stage: Row) => ({ key: stage.key, name: stage.name, stage_type: stage.stage_type })));
+    }
+  }, [pipeline.data]);
+  const { act, busy } = useAction();
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ title: "", company: "", location: "", description: "", url: "", skills: "" });
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
+  const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
+  const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
+    await send(`/agency/applications/${application.id}/decision`, { status, reason });
+    applications.reload();
+  }, `Application ${status.toLowerCase().replaceAll("_", " ")}`);
+
+  return (
+    <div className="page-stack">
+      <PageHeader
+        eyebrow="AGENCY WORKSPACE"
+        title={profile.data?.name || "Agency workspace"}
+        description="Publish verified opportunities and manage candidates within your authorized agency." 
+      >
+        {profile.data && <Badge>{profile.data.verification_status || profile.data.status}</Badge>}
+        <Button onClick={() => setCreating(!creating)}>
+          <Plus size={16} /> Create job
+        </Button>
+      </PageHeader>
+
+      {profile.data?.verification_status !== "VERIFIED" && (
+        <Panel title="Verification required" subtitle="A Super Admin must verify this agency before jobs can be submitted.">
+          <p className="muted">Your agency is currently {String(profile.data?.verification_status || "PENDING").toLowerCase()}. You may save drafts, but submission and publication require approval.</p>
+        </Panel>
+      )}
+
+      {creating && (
+        <Panel title="Create a job posting" subtitle="New postings enter Super Admin review before candidates can discover them.">
+          <form className="form-grid" onSubmit={(event) => { event.preventDefault(); act(async () => {
+            await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean) });
+            setForm({ title: "", company: "", location: "", description: "", url: "", skills: "" });
+            setCreating(false); jobs.reload();
+          }, "Job submitted for review"); }}>
+            <Field label="Job title"><input required minLength={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
+            <Field label="Company"><input required minLength={2} value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} /></Field>
+            <Field label="Location"><input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
+            <Field label="Job URL"><input required type="url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></Field>
+            <Field label="Skills" hint="Comma-separated"><input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} /></Field>
+            <Field label="Description"><textarea required minLength={20} rows={6} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+            <Button type="submit" busy={busy}>Submit for review</Button>
+          </form>
+        </Panel>
+      )}
+
+      <div className="stats-grid">
+        <Panel title="Published jobs"><strong className="stat-value">{dashboard.data?.jobs?.PUBLISHED ?? "—"}</strong><p className="muted">Drafts: {dashboard.data?.jobs?.DRAFT ?? "—"} · Closed: {dashboard.data?.jobs?.CLOSED ?? "—"}</p></Panel>
+        <Panel title="Review queue"><strong className="stat-value">{dashboard.data?.applications_awaiting_review ?? "—"}</strong><p className="muted">Applications awaiting review</p></Panel>
+        <Panel title="Interviews"><strong className="stat-value">{dashboard.data?.reports_awaiting_review ?? "—"}</strong><p className="muted">Reports awaiting review · Upcoming: {dashboard.data?.interviews_upcoming ?? "—"}</p></Panel>
+        <Panel title="Recruiters"><UsersRound size={22} /><p className="muted">Membership management is backend-authorized.</p></Panel>
+      </div>
+
+      <Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">
+        <LoadState loading={jobs.loading} error={jobs.error} retry={jobs.reload}>
+          {jobs.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Title</th><th>Company</th><th>Status</th></tr></thead><tbody>{jobs.data.items.map((job) => <tr key={job.id}><td>{job.title}</td><td>{job.company}</td><td><Badge>{job.lifecycle_status || job.approval_status}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No postings yet" text="Create your first verified job posting to begin recruiting." />}
+        </LoadState>
+      </Panel>
+
+      <Panel title="Applicant review" subtitle="AI matching is advisory only; review the candidate evidence before making a decision.">
+        <LoadState loading={applications.loading} error={applications.error} retry={applications.reload}>
+          {applications.data?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Match</th><th>Interview</th><th>Missing requirements</th><th>Decision</th></tr></thead><tbody>{applications.data.map((application) => {
+            const explanation = application.match?.explanation || {};
+            return <tr key={application.id}>
+              <td>{application.candidate?.name || application.candidate?.email || "Candidate"}</td>
+              <td>{application.job?.title || "—"}</td>
+              <td>{application.match ? `${application.match.score}%` : "Not processed"}</td>
+              <td>{application.interview ? `${application.interview.status} ${application.interview.report?.objective_summary || ""}` : "Not started"}</td>
+              <td>{explanation.mandatory_missing?.join(", ") || "None recorded"}</td>
+              <td>{application.interview?.status === "AWAITING_REVIEW" ? (() => {
+                const draft = reviewDrafts[application.interview.id] || { score: "", feedback: "" };
+                const updateDraft = (next: Partial<typeof draft>) => setReviewDrafts((current) => ({ ...current, [application.interview.id]: { ...draft, ...next } }));
+                return <div className="review-controls">
+                  <input aria-label={`Score for ${application.candidate?.name || "candidate"}`} type="number" min="0" max="100" placeholder="Score /100" value={draft.score} onChange={(event) => updateDraft({ score: event.target.value })} />
+                  <textarea aria-label={`Feedback for ${application.candidate?.name || "candidate"}`} rows={2} placeholder="Evidence-based feedback" value={draft.feedback} onChange={(event) => updateDraft({ feedback: event.target.value })} />
+                  <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "PASS", reason: draft.feedback || "Approved after recruiter review", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score) }); applications.reload(); }, "Interview advanced")}>Advance</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "RETRY", reason: draft.feedback || "Additional evidence required", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score) }); applications.reload(); }, "Retry requested")}>Retry</Button></div>
+                </div>;
+              })() : application.status === "INTERVIEW_APPROVED" && !application.offer ? (() => {
+                const draft = offerDrafts[application.id] || { title: application.job?.title || "Offer", salary: "", terms: "" };
+                const updateOffer = (next: Partial<typeof draft>) => setOfferDrafts((current) => ({ ...current, [application.id]: { ...draft, ...next } }));
+                return <div className="review-controls">
+                  <input aria-label={`Offer title for ${application.candidate?.name || "candidate"}`} placeholder="Offer title" value={draft.title} onChange={(event) => updateOffer({ title: event.target.value })} />
+                  <input aria-label={`Offer salary for ${application.candidate?.name || "candidate"}`} type="number" min="0" placeholder="Annual salary" value={draft.salary} onChange={(event) => updateOffer({ salary: event.target.value })} />
+                  <textarea aria-label={`Offer terms for ${application.candidate?.name || "candidate"}`} rows={2} placeholder="Offer terms" value={draft.terms} onChange={(event) => updateOffer({ terms: event.target.value })} />
+                  <Button onClick={() => act(async () => { await send(`/agency/applications/${application.id}/offer`, { title: draft.title, salary: draft.salary === "" ? null : Number(draft.salary), currency: "INR", terms: draft.terms }); applications.reload(); }, "Offer issued")}>Issue offer</Button>
+                </div>;
+              })() : application.offer ? <Badge>{application.offer.status}</Badge> : "—"}
+                {!["REJECTED", "WITHDRAWN", "HIRED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED"].includes(application.status) && <div className="inline-actions application-decisions">
+                  {application.status !== "SHORTLISTED" && <Button variant="secondary" busy={busy} onClick={() => decideApplication(application, "SHORTLISTED", "Shortlisted after recruiter review.")}>Shortlist</Button>}
+                  {application.status !== "ON_HOLD" && <Button variant="secondary" busy={busy} onClick={() => decideApplication(application, "ON_HOLD", "Held for additional recruiter review.")}>Hold</Button>}
+                  {application.status !== "INTERVIEW_APPROVED" && <Button busy={busy} onClick={() => decideApplication(application, "INTERVIEW_APPROVED", "Approved for configured interview workflow.")}>Advance</Button>}
+                  <Button variant="ghost" busy={busy} onClick={() => decideApplication(application, "REJECTED", "Not selected after recruiter review.")}>Reject</Button>
+                </div>}
+              </td>
+            </tr>;
+          })}</tbody></table></div> : <Empty title="No applicants yet" text="Published jobs and candidate applications will appear here." />}
+        </LoadState>
+      </Panel>
+
+      <Panel title="Recruitment pipeline" subtitle="Move candidates between configured stages; final hiring decisions remain human-controlled.">
+        <div className="form-grid compact-grid">
+          <Field label="Job"><select aria-label="Pipeline job" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)}><option value="">Select a job</option>{jobs.data?.items?.map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}</select></Field>
+        </div>
+        <LoadState loading={pipeline.loading} error={pipeline.error} retry={pipeline.reload}>
+          {pipeline.data?.workflow?.length ? <div className="pipeline--board" aria-label="Recruitment pipeline">
+            {pipeline.data.workflow.map((stage: Row) => {
+              const candidates = pipeline.data.workflow_stages?.[stage.key] || [];
+              return <div key={stage.id} className="pipeline-stage">
+                <div className="pipeline-stage-copy"><strong>{stage.name}</strong><small>{candidates.length} candidate{candidates.length === 1 ? "" : "s"}</small></div>
+                {candidates.map((application: Row) => <div className="pipeline-card" key={application.id}>
+                  <strong>{application.candidate?.name || application.candidate?.email || "Candidate"}</strong>
+                  <small>{application.match ? `${application.match.score}% match` : "No match score"} · {application.status}</small>
+                  <select aria-label={`Move ${application.candidate?.name || "candidate"}`} value={application.stage?.id || ""} onChange={(event) => act(async () => {
+                    await send(`/agency/applications/${application.id}/stage`, { stage_id: event.target.value, note: `Moved to ${pipeline.data.workflow.find((item: Row) => item.id === event.target.value)?.name || "next stage"}` });
+                    pipeline.reload();
+                    applications.reload();
+                  }, "Candidate stage updated")}>
+                    {pipeline.data.workflow.map((option: Row) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                  </select>
+                </div>)}
+              </div>;
+            })}
+          </div> : <Empty title="No recruitment workflow configured" text="Configure stages for a job to start managing its candidate pipeline." />}
+        </LoadState>
+      </Panel>
+
+      <Panel title="Configure recruitment workflow" subtitle="Define any number of stages for the selected job. Existing candidates are assigned to the first active stage when saved.">
+        <div className="form-grid compact-grid">
+          <Field label="Job"><select aria-label="Workflow job" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)}><option value="">Select a job</option>{jobs.data?.items?.map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}</select></Field>
+        </div>
+        <div className="workflow-editor">
+          {workflowDraft.map((stage, index) => <div className="workflow-editor-row" key={`${stage.key}-${index}`}>
+            <span className="workflow-position">{index + 1}</span>
+            <input aria-label={`Stage ${index + 1} key`} placeholder="stage-key" value={stage.key} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item))} />
+            <input aria-label={`Stage ${index + 1} name`} placeholder="Stage name" value={stage.name} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} />
+            <select aria-label={`Stage ${index + 1} type`} value={stage.stage_type} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, stage_type: event.target.value } : item))}>
+              {(["SCREENING", "ASSESSMENT", "INTERVIEW", "OFFER", "DECISION", "CUSTOM"] as const).map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
+            <Button variant="secondary" aria-label={`Remove stage ${index + 1}`} onClick={() => setWorkflowDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Remove</Button>
+          </div>)}
+          <div className="inline-actions">
+            <Button variant="secondary" onClick={() => setWorkflowDraft((current) => [...current, { key: `stage-${current.length + 1}`, name: `Stage ${current.length + 1}`, stage_type: "CUSTOM" }])}>Add stage</Button>
+            <Button busy={busy} disabled={!selectedJobId || workflowDraft.length === 0} onClick={() => act(async () => {
+              await send(`/agency/jobs/${selectedJobId}/recruitment-workflow`, { stages: workflowDraft.map((stage, index) => ({ ...stage, position: index + 1, config: {} })) });
+              pipeline.reload();
+            }, "Recruitment workflow saved")}>Save workflow</Button>
+          </div>
+        </div>
+      </Panel>
+    </div>
+  );
+}

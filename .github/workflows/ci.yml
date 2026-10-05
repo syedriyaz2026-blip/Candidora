@@ -1,0 +1,101 @@
+name: Quality and integration
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: jobagent_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: mysql+pymysql://root:ci-only-root@127.0.0.1:3306/jobagent_test
+      TEST_DATABASE_URL: mysql+pymysql://root:ci-only-root@127.0.0.1:3306/jobagent_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FRONTEND_ORIGIN: http://localhost:5177
+      APP_ENV: testing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - uses: astral-sh/setup-uv@v6
+        with: {enable-cache: true}
+      - name: Install locked dependencies
+        run: |
+          uv sync --frozen --extra dev
+          cd frontend && npm ci --no-audit --no-fund
+      - name: Generate ephemeral secrets
+        run: uv run python -m backend.bootstrap
+      - name: Lint
+        run: |
+          uv run ruff check backend workers scheduler tests scripts
+          uv run ruff format --check backend workers scheduler tests scripts
+      - name: API, worker, security and MySQL tests
+        run: uv run pytest --junitxml=.runtime/ci-results.xml
+      - name: Migration upgrade, downgrade, and drift
+        run: |
+          uv run python -m alembic stamp base --purge
+          uv run python -c "from backend.db import Base, engine; from backend import models; Base.metadata.drop_all(engine)"
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: Frontend typecheck, unit tests and build
+        working-directory: frontend
+        run: |
+          npm run build
+          npm test
+      - name: Dependency security checks
+        run: |
+          uv run pip-audit -r requirements.lock --disable-pip
+          cd frontend && npm audit --omit=dev --audit-level=high
+      - name: Seed browser test workspace
+        run: uv run python -m backend.seed
+      - name: Browser and queue services
+        run: |
+          uv run uvicorn backend.main:app --host 127.0.0.1 --port 8177 --no-access-log > .runtime/api.log 2>&1 &
+          uv run celery -A workers.celery_app:app worker --loglevel=INFO --concurrency=1 > .runtime/worker.log 2>&1 &
+          uv run python -m scheduler.service > .runtime/scheduler.log 2>&1 &
+          cd frontend && npm run dev > ../.runtime/frontend.log 2>&1 &
+      - name: End-to-end browser tests
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+      - name: Build deployment images
+        run: |
+          docker build -f docker/Dockerfile.backend -t jobagent-api:ci .
+          docker build -f docker/Dockerfile.frontend -t jobagent-ui:ci .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            .runtime/ci-results.xml
+            .runtime/screenshots
+            frontend/playwright-report
+
+  deployment-handoff:
+    if: github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Verified build ready for an operator-selected deployment target. Follow docs/Deployment.md."
