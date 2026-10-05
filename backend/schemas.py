@@ -31,6 +31,11 @@ class ProductEventInput(Input):
     properties: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
 
 
+class PrivacyPreferences(Input):
+    analytics_opt_out: bool = False
+    retention_days: int = Field(default=365, ge=30, le=3650)
+
+
 class Register(Login):
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal["candidate", "agency"] = "candidate"

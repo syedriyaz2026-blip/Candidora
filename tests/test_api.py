@@ -77,6 +77,10 @@ def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
     assert accepted.status_code == 202
     rejected = client.post("/api/events", json={"event": "raw.resume.content", "properties": {}})
     assert rejected.status_code == 422
+    saved = client.put("/api/privacy", json={"analytics_opt_out": True, "retention_days": 730})
+    assert saved.status_code == 200
+    opted_out = client.post("/api/events", json={"event": "job.saved", "properties": {"job_id": "job-2"}})
+    assert opted_out.status_code == 202 and opted_out.json()["accepted"] is False
 
 
 def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):

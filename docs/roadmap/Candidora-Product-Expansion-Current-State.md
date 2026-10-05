@@ -14,11 +14,11 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Notification preferences | Settings API, daily summary, match-alert, quiet-hours, and worker-backed email delivery | Partial; provider credentials and delivery monitoring remain |
 | Account export/deletion | API and settings UI exist | Partial; backup/provider propagation policy remains |
 | Agency membership | Agency owner/member lifecycle, expiring token invitations, acceptance, and tenant isolation | Partial; broader org administration and provider email delivery remain |
-| Analytics | Candidate/agency dashboards plus allowlisted privacy-filtered product events and admin aggregates | Partial; broader funnel/source attribution and retention reporting remain |
-| Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, verification, disable flow, and Settings UI | Implemented; recovery codes and account recovery remain |
+| Analytics | Candidate/agency dashboards plus allowlisted privacy-filtered product events, opt-out enforcement, and admin aggregates | Partial; broader funnel/source attribution and retention reporting remain |
+| Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery remains |
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
 | Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |
 | Object storage | Encrypted local adapter boundary used by resume upload/download/delete | Partial; production object storage and signed URLs missing |
 | Backup/restore automation | Operational documentation exists | Unverified |
 
-The next implementation work should target missing foundations with the highest dependency fan-out: explicit consent/retention records, two-factor authentication, object storage abstraction, product event instrumentation, and alert controls/email delivery. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.
+The next implementation work should target missing foundations with the highest dependency fan-out: account recovery, explicit consent/retention enforcement, production object storage, provider calendar synchronization, and broader analytics reporting. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.

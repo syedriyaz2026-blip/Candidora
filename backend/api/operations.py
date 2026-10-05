@@ -26,10 +26,31 @@ ALLOWED_PRODUCT_EVENTS = {
 def record_product_event(data: s.ProductEventInput, user=Depends(current_user), db=Depends(get_db)):
     if data.event not in ALLOWED_PRODUCT_EVENTS:
         raise HTTPException(422, "This product event is not tracked")
+    privacy = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy"))
+    if privacy and privacy.value.get("analytics_opt_out"):
+        return {"accepted": False, "reason": "analytics_opt_out"}
     safe_properties = {key: value for key, value in data.properties.items() if key.lower() not in {"email", "name", "resume", "password", "token"}}
     audit(db, user.id, "product." + data.event, user.id, properties=safe_properties)
     db.commit()
     return {"accepted": True}
+
+
+@router.get("/privacy")
+def get_privacy_preferences(user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy"))
+    return {"privacy": row.value if row else {"analytics_opt_out": False, "retention_days": 365}}
+
+
+@router.put("/privacy")
+def save_privacy_preferences(data: s.PrivacyPreferences, user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy"))
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="privacy")
+        db.add(row)
+    row.value = data.model_dump()
+    audit(db, user.id, "privacy.preferences.updated", user.id, analytics_opt_out=data.analytics_opt_out, retention_days=data.retention_days)
+    db.commit()
+    return {"privacy": row.value}
 
 
 @router.get("/admin/analytics/events")
