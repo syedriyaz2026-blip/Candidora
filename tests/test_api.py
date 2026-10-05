@@ -160,6 +160,13 @@ def test_reject_invalid_resume(client, user):
     assert client.post("/api/resumes", files={"file": ("evil.pdf", b"not a pdf", "application/pdf")}).status_code == 422
 
 
+def test_resume_upload_security_scanner_quarantines_known_signature(client, user, db):
+    response = client.post("/api/resumes", files={"file": ("resume.txt", b"safe prefix X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", "text/plain")})
+    assert response.status_code == 422
+    attempt = db.scalar(select(m.ResumeParseAttempt).order_by(m.ResumeParseAttempt.created_at.desc()))
+    assert attempt.status == "QUARANTINED"
+
+
 def test_matching_configuration_validation(client, user):
     weights = client.get("/api/matching").json()
     weights["weights"]["skills"] = 20

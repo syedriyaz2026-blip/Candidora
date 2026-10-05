@@ -15,6 +15,7 @@ from backend.db import get_db
 from backend.resume_parser import PARSER_VERSION, parse_resume
 from backend.security import audit, candidate_user, owned, public
 from backend.services import enqueue_run, rematch_candidate
+from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api", tags=["Workspace configuration"])
 
@@ -64,6 +65,11 @@ def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db
         attempt.status, attempt.error = "FAILED", "File exceeds the configured upload limit"
         db.commit()
         raise HTTPException(413, "Resume is larger than the configured upload limit")
+    scan_error = scan_upload(content, filename)
+    if scan_error:
+        attempt.status, attempt.error = "QUARANTINED", scan_error
+        db.commit()
+        raise HTTPException(422, "This upload was rejected by the security scanner")
     try:
         parsed = parse_resume(content, Path(filename).suffix.lower())
     except Exception as exc:
