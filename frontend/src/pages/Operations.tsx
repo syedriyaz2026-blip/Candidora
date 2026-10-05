@@ -689,6 +689,7 @@ export function Settings({
   const { refreshUser } = useApp();
   const [weights, setWeights] = useState<Record<string, number>>({});
   const [deleting, setDeleting] = useState(false);
+  const [deactivating, setDeactivating] = useState(false);
   const [password, setPassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -912,6 +913,7 @@ export function Settings({
               >
                 <Trash2 size={15} /> Delete account
               </Button>
+              <Button variant="ghost" onClick={() => setDeactivating(true)}>Deactivate account</Button>
             </div>
           </Panel>
           <Panel title="Two-step sign-in" subtitle="Protect your account with an authenticator app.">
@@ -1005,6 +1007,7 @@ export function Settings({
           </form>
         </Modal>
       )}
+      {deactivating && <Modal title="Deactivate your account" onClose={() => setDeactivating(false)}><form className="stack" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/auth/deactivate", { password, confirmation: "DEACTIVATE ACCOUNT" }, "POST"); setDeactivating(false); refreshUser(); }, "Account deactivated"); }}><p className="warning-note">Your account will be disabled and all sessions will be signed out. An administrator can reactivate it later.</p><Field label="Your password"><input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></Field><Button type="submit" variant="danger" busy={busy}>Deactivate account</Button></form></Modal>}
     </>
   );
 }

@@ -26,6 +26,11 @@ class PasswordChange(Input):
     new_password: str = Field(min_length=10, max_length=128)
 
 
+class AccountDeactivate(Input):
+    password: str = Field(min_length=10, max_length=128)
+    confirmation: str = Field(pattern=r"^DEACTIVATE ACCOUNT$")
+
+
 class PasswordRecoveryRequest(Input):
     email: EmailStr
 

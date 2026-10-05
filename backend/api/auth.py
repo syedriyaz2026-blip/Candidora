@@ -297,6 +297,18 @@ def change_password(data: s.PasswordChange, request: Request, user=Depends(curre
     return {"ok": True, "sessions_revoked": True}
 
 
+@router.post("/deactivate")
+def deactivate_account(data: s.AccountDeactivate, response: Response, user=Depends(current_user), db=Depends(get_db)):
+    if not password_hasher.verify(data.password, user.password_hash):
+        raise HTTPException(403, "Password is incorrect")
+    user.active = False
+    db.execute(update(m.Session).where(m.Session.user_id == user.id).values(revoked=True))
+    audit(db, user.id, "auth.account.deactivated", user.id)
+    db.commit()
+    response.delete_cookie("jobagent_session", path="/api")
+    return {"ok": True, "deactivated": True}
+
+
 @router.get("/sessions")
 def sessions(user=Depends(current_user), db=Depends(get_db)):
     return [

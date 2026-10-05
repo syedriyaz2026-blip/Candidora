@@ -13,7 +13,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Saved searches | Persisted candidate views plus scheduler-backed daily/weekly in-app alerts | Implemented; provider email delivery remains dependent on configured SMTP |
 | Saved jobs/watchlist | Tenant-scoped save/remove API, authorized saved-only filter, detail action, and Jobs quick view | Implemented |
 | Notification preferences | Settings API, daily summary, match-alert, quiet-hours, worker-backed email delivery, retries, failure records, and admin aggregate queue health | Partial; provider credentials and external alert routing remain |
-| Account export/deletion | API and settings UI exist | Partial; product-event retention enforcement is scheduled, while backup/provider propagation policy remains |
+| Account export/deletion | API and settings UI, password-confirmed reversible deactivation, permanent deletion, and product-event retention enforcement | Partial; backup/provider propagation policy remains |
 | Agency membership | Agency owner/member lifecycle, expiring token invitations, acceptance, and tenant isolation | Partial; broader org administration and provider email delivery remain |
 | Analytics | Candidate/agency dashboards, allowlisted privacy-filtered product events, opt-out enforcement, admin aggregates, time-bounded recruitment funnel, distinct source attribution, and aggregate returning-user reporting | Implemented locally; production analytics governance and deeper cohort reporting remain |
 | Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery and email verification are implemented, provider delivery remains |

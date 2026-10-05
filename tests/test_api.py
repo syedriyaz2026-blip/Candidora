@@ -83,6 +83,15 @@ def test_password_change_revokes_other_sessions(client, user):
     assert login.status_code == 200
 
 
+def test_account_deactivation_requires_confirmation_and_revokes_access(client, user, db):
+    rejected = client.post("/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DELETE ACCOUNT"})
+    assert rejected.status_code == 422
+    response = client.post("/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DEACTIVATE ACCOUNT"})
+    assert response.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+    assert db.get(m.User, user["id"]).active is False
+
+
 def test_role_skills_gap_is_tenant_scoped(client, role):
     response = client.get(f"/api/roles/{role['id']}/skills-gap")
     assert response.status_code == 200
