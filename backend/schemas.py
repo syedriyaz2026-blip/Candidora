@@ -469,6 +469,11 @@ class AgencyMemberInput(Input):
     role: Literal["RECRUITER", "MANAGER"] = "RECRUITER"
 
 
+class AgencyInvitationInput(Input):
+    email: EmailStr
+    role: Literal["RECRUITER", "MANAGER"] = "RECRUITER"
+
+
 class AgencyJobStatusInput(Input):
     action: Literal["SUBMIT", "PAUSE", "CLOSE", "REOPEN", "ARCHIVE"]
     note: str = Field(default="", max_length=2000)

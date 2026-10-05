@@ -1,7 +1,8 @@
 """Agency organizations, moderated job publishing, and public job listings."""
 
 import hashlib
-from datetime import timezone
+import secrets
+from datetime import timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,7 +13,15 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.interviews import add_event, advance_after_review, build_report
 from backend.matching import analyze_job_description
-from backend.security import agency_membership, agency_user, audit, public, super_admin_user, verified_agency_user
+from backend.security import (
+    agency_membership,
+    agency_user,
+    audit,
+    current_user,
+    public,
+    super_admin_user,
+    verified_agency_user,
+)
 from backend.services import notify, record_application_decision, rematch_candidate
 from backend.workflow_engine import validate_definition
 
@@ -134,6 +143,51 @@ def add_agency_member(data: s.AgencyMemberInput, user=Depends(agency_user), db=D
     audit(db, user.id, "agency.member.added", member_user.id, agency_id=agency.id, role=data.role)
     db.commit()
     return {"user": public(member_user), "role": data.role, "agency_id": agency.id}
+
+
+@router.post("/agency/invitations", status_code=201)
+def invite_agency_member(data: s.AgencyInvitationInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        raise HTTPException(403, "Only agency managers can invite recruiters")
+    token = secrets.token_urlsafe(32)
+    invitations = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == agency.owner_user_id, m.SystemSetting.key == "agency_invitations"))
+    if not invitations:
+        invitations = m.SystemSetting(user_id=agency.owner_user_id, key="agency_invitations")
+        db.add(invitations)
+    now = m.utcnow()
+    existing = invitations.value.get("items", [])
+    existing = [item for item in existing if item.get("expires_at", "") > now.isoformat() and not item.get("accepted")]
+    existing.append({"token_hash": hashlib.sha256(token.encode()).hexdigest(), "email": str(data.email).lower(), "role": data.role, "agency_id": agency.id, "expires_at": (now + timedelta(days=7)).isoformat()})
+    invitations.value = {"items": existing[-50:]}
+    target = db.scalar(select(m.User).where(m.User.email == str(data.email).lower()))
+    if target:
+        notify(db, target.id, "Agency invitation", f"You have been invited to join {agency.name} as a {data.role.lower()}.", "/agency", "agency")
+    audit(db, user.id, "agency.invitation.created", agency.id, invitee=str(data.email).lower(), role=data.role)
+    db.commit()
+    return {"token": token, "expires_at": existing[-1]["expires_at"], "email": str(data.email).lower(), "role": data.role}
+
+
+@router.post("/agency/invitations/{token}/accept")
+def accept_agency_invitation(token: str, user=Depends(current_user), db=Depends(get_db)):
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    rows = db.scalars(select(m.SystemSetting).where(m.SystemSetting.key == "agency_invitations")).all()
+    for setting in rows:
+        items = setting.value.get("items", [])
+        invite = next((item for item in items if item.get("token_hash") == digest and item.get("expires_at", "") > m.utcnow().isoformat() and not item.get("accepted")), None)
+        if not invite:
+            continue
+        if invite["email"] != user.email.lower():
+            raise HTTPException(403, "This invitation belongs to a different email address")
+        if db.scalar(select(m.AgencyMember).where(m.AgencyMember.agency_id == invite["agency_id"], m.AgencyMember.user_id == user.id)):
+            raise HTTPException(409, "You are already a member of this agency")
+        db.add(m.AgencyMember(agency_id=invite["agency_id"], user_id=user.id, role=invite["role"], active=True))
+        invite["accepted"] = True
+        setting.value = {"items": items}
+        audit(db, user.id, "agency.invitation.accepted", invite["agency_id"])
+        db.commit()
+        return {"accepted": True, "agency_id": invite["agency_id"], "role": invite["role"]}
+    raise HTTPException(404, "Invitation is invalid or expired")
 
 
 @router.get("/agency/jobs")
