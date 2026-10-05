@@ -129,6 +129,18 @@ def test_consent_ledger_is_append_only_and_owner_scoped(client, user, db):
     assert db.query(m.ConsentRecord).count() == 2
 
 
+def test_consent_history_is_tenant_isolated(client, user):
+    created = client.post(
+        "/api/privacy/consents",
+        json={"purpose": "candidate_matching", "version": "2026-01", "source": "onboarding"},
+    )
+    consent_id = created.json()["id"]
+    with TestClient(app) as other:
+        register(other, "consent-isolation@example.com")
+        assert other.get("/api/privacy/consents").json()["items"] == []
+        assert all(row["id"] != consent_id for row in other.get("/api/account/export").json().get("consent_records", []))
+
+
 def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db):
     assert client.get("/api/admin/analytics/retention").status_code == 403
     account = db.get(m.User, user["id"])
