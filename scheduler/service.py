@@ -58,7 +58,32 @@ def tick(db):
     heartbeat(db, "scheduler")
     publish_daily_summaries(db)
     publish_saved_search_alerts(db)
+    publish_interview_reminders(db)
     return runs
+
+
+def publish_interview_reminders(db, now=None):
+    now = now or m.utcnow()
+    horizon = now + timedelta(hours=24)
+    sessions = db.scalars(
+        select(m.InterviewSession).where(
+            m.InterviewSession.status == "SCHEDULED",
+            m.InterviewSession.scheduled_for > now,
+            m.InterviewSession.scheduled_for <= horizon,
+        ).limit(500)
+    ).all()
+    for session in sessions:
+        round_row = db.get(m.InterviewRound, session.round_id)
+        title = round_row.name if round_row else "Interview"
+        minutes = max(1, int((session.scheduled_for - now).total_seconds() // 60))
+        notify(
+            db,
+            session.user_id,
+            "Interview coming up",
+            f"{title} starts in about {minutes} minutes. Review your readiness and instructions.",
+            f"/applications/{session.application_id}",
+            "interview",
+        )
 
 
 def publish_saved_search_alerts(db, now=None):
