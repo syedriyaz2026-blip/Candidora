@@ -20,6 +20,6 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
 | Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |
 | Object storage | Encrypted local adapter plus configurable S3-compatible backend, ownership-checked six-minute download links, and backend-aware readiness checks | Partial; production credentials, bucket policy, and deployment verification remain |
-| Backup/restore automation | Operational documentation plus a non-destructive encrypted-storage checksum manifest generator | Unverified; approved backup destination and isolated restore drill remain |
+| Backup/restore automation | Operational documentation plus non-destructive encrypted-storage manifest generation and verification tools | Unverified; approved backup destination and isolated restore drill remain |
 
 The next implementation work should target missing foundations with the highest dependency fan-out: account recovery, explicit consent/retention enforcement, production object storage, provider calendar synchronization, and broader analytics reporting. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.
