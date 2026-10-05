@@ -15,7 +15,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Notification preferences | Settings API, daily summary, match-alert, quiet-hours, worker-backed email delivery, retries, failure records, and admin aggregate queue health | Partial; provider credentials and external alert routing remain |
 | Account export/deletion | API and settings UI exist | Partial; product-event retention enforcement is scheduled, while backup/provider propagation policy remains |
 | Agency membership | Agency owner/member lifecycle, expiring token invitations, acceptance, and tenant isolation | Partial; broader org administration and provider email delivery remain |
-| Analytics | Candidate/agency dashboards plus allowlisted privacy-filtered product events, opt-out enforcement, and admin aggregates | Partial; broader funnel/source attribution and retention reporting remain |
+| Analytics | Candidate/agency dashboards, allowlisted privacy-filtered product events, opt-out enforcement, admin aggregates, and a time-bounded recruitment funnel | Partial; source attribution and deeper retention reporting remain |
 | Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery is implemented, verified email and provider delivery remain |
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
 | Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |

@@ -77,6 +77,25 @@ def notification_delivery_summary(user=Depends(admin_user), db=Depends(get_db)):
     }
 
 
+@router.get("/admin/analytics/funnel")
+def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)):
+    cutoff = m.utcnow() - timedelta(days=days)
+    rows = db.execute(
+        select(m.Application.status, func.count()).where(m.Application.created_at >= cutoff).group_by(m.Application.status)
+    ).all()
+    counts = {status: count for status, count in rows}
+    submitted = counts.get("SUBMITTED", 0)
+    return {
+        "days": days,
+        "counts": counts,
+        "conversion": {
+            "shortlisted_from_submitted": round(counts.get("SHORTLISTED", 0) / submitted * 100, 1) if submitted else 0,
+            "interview_from_submitted": round(counts.get("INTERVIEW_APPROVED", 0) / submitted * 100, 1) if submitted else 0,
+            "hired_from_submitted": round(counts.get("HIRED", 0) / submitted * 100, 1) if submitted else 0,
+        },
+    }
+
+
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]
