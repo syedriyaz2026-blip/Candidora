@@ -461,6 +461,18 @@ class Audit(Owned, Base):
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class ConsentRecord(Owned, Base):
+    """Append-only purpose/version consent events owned by the account holder."""
+
+    __tablename__ = "consent_records"
+    __table_args__ = (Index("ix_consent_records_user_purpose_created", "user_id", "purpose", "created_at"),)
+    purpose: Mapped[str] = mapped_column(String(80))
+    version: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(40), default="settings")
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class SystemSetting(Owned, Base):
     __tablename__ = "system_settings"
     __table_args__ = (UniqueConstraint("user_id", "key"),)

@@ -53,6 +53,62 @@ def save_privacy_preferences(data: s.PrivacyPreferences, user=Depends(current_us
     return {"privacy": row.value}
 
 
+def _consent_payload(row: m.ConsentRecord) -> dict:
+    return {
+        "id": row.id,
+        "purpose": row.purpose,
+        "version": row.version,
+        "action": row.action,
+        "source": row.source,
+        "evidence": row.evidence,
+        "created_at": row.created_at,
+    }
+
+
+@router.get("/privacy/consents")
+def list_consents(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.ConsentRecord)
+        .where(m.ConsentRecord.user_id == user.id)
+        .order_by(m.ConsentRecord.created_at.desc())
+    ).all()
+    return {"items": [_consent_payload(row) for row in rows]}
+
+
+@router.post("/privacy/consents", status_code=201)
+def record_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(get_db)):
+    row = m.ConsentRecord(
+        user_id=user.id,
+        purpose=data.purpose,
+        version=data.version,
+        action="GRANTED",
+        source=data.source,
+        evidence={"ip_recorded": False},
+    )
+    db.add(row)
+    audit(db, user.id, "privacy.consent.granted", row.id, purpose=data.purpose, version=data.version, source=data.source)
+    db.commit()
+    db.refresh(row)
+    return _consent_payload(row)
+
+
+@router.post("/privacy/consents/revoke", status_code=201)
+def revoke_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(get_db)):
+    row = m.ConsentRecord(
+        user_id=user.id,
+        purpose=data.purpose,
+        version=data.version,
+        action="REVOKED",
+        source=data.source,
+        evidence={"ip_recorded": False},
+    )
+    db.add(row)
+    audit(db, user.id, "privacy.consent.revoked", row.id, purpose=data.purpose, version=data.version, source=data.source)
+    db.commit()
+    db.refresh(row)
+    return _consent_payload(row)
+
+
 @router.get("/admin/analytics/events")
 def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)

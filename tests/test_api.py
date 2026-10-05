@@ -109,6 +109,26 @@ def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
     assert opted_out.status_code == 202 and opted_out.json()["accepted"] is False
 
 
+def test_consent_ledger_is_append_only_and_owner_scoped(client, user, db):
+    granted = client.post(
+        "/api/privacy/consents",
+        json={"purpose": "candidate_matching", "version": "2026-01", "source": "onboarding"},
+    )
+    assert granted.status_code == 201
+    revoked = client.post(
+        "/api/privacy/consents/revoke",
+        json={"purpose": "candidate_matching", "version": "2026-01", "source": "settings"},
+    )
+    assert revoked.status_code == 201
+    rows = client.get("/api/privacy/consents")
+    assert rows.status_code == 200
+    assert [(row["action"], row["purpose"]) for row in rows.json()["items"][:2]] == [
+        ("REVOKED", "candidate_matching"),
+        ("GRANTED", "candidate_matching"),
+    ]
+    assert db.query(m.ConsentRecord).count() == 2
+
+
 def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db):
     assert client.get("/api/admin/analytics/retention").status_code == 403
     account = db.get(m.User, user["id"])

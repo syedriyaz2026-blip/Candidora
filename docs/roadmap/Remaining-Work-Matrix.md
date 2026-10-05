@@ -113,7 +113,7 @@ Observed results: Alembic head `i12345678901`; backend tests completed with the 
 | Personal-data inventory/access | PARTIAL | Models, ownership helpers, export and agency paths | Complete protected-resource matrix and revoked-job checks |
 | Account export | PASS locally / PARTIAL policy | Authenticated owner export and filtered serializer | Define schema, size, audit, and artifact policy |
 | Account/file deletion | PARTIAL | Password confirmation, DB cascades, file unlink | Add approved retryable cleanup/reconciliation design |
-| Retention/anonymization/consent history | MISSING policy | No authorized durations or versioned consent ledger | Obtain owner/legal requirements before automation |
+| Retention/anonymization/consent history | PARTIAL implementation / policy | Append-only purpose/version consent ledger is implemented; authorized durations and automated downstream policy are absent | Obtain owner/legal requirements before automation |
 
 ## Prompt 169 — data integrity reconciliation
 

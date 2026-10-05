@@ -59,6 +59,12 @@ class PrivacyPreferences(Input):
     retention_days: int = Field(default=365, ge=30, le=3650)
 
 
+class ConsentInput(Input):
+    purpose: str = Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9_.-]*$")
+    version: str = Field(min_length=1, max_length=40)
+    source: str = Field(default="settings", min_length=1, max_length=40)
+
+
 class Register(Login):
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal["candidate", "agency"] = "candidate"
