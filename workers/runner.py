@@ -183,8 +183,16 @@ def execute_task(task_id):
                 user = db.get(m.User, task.user_id)
                 if not notification or not delivery or delivery.status != "PENDING" or not user:
                     raise ValueError("Notification delivery record is unavailable")
-                deliver_notification(user.email, notification.title, notification.body)
-                delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
+                preferences = db.scalar(
+                    select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "preferences")
+                )
+                if notification.category != "account" and not (preferences and preferences.value.get("email_notifications")):
+                    delivery.status = "SUPPRESSED"
+                    delivery.attempts += 1
+                    delivery.error = "Email notifications were disabled before delivery"
+                else:
+                    deliver_notification(user.email, notification.title, notification.body)
+                    delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
             elif task.kind == "workflow":
                 from backend.workflow_engine import execute_workflow
 

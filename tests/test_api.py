@@ -214,6 +214,25 @@ def test_account_security_notification_queues_without_general_email_opt_in(clien
     assert task is not None
 
 
+def test_queued_notification_is_suppressed_after_email_opt_out(client, user, db, monkeypatch):
+    from backend.config import settings
+    from backend.services import notify
+    from workers.runner import execute_task
+
+    monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings(), "smtp_from", "notifications@example.test")
+    client.put("/api/settings", json={"theme": "light", "email_notifications": True})
+    notification = notify(db, user["id"], "Queued", "A queued notification", "/dashboard", "info")
+    db.commit()
+    task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
+    delivery = db.scalar(select(m.NotificationDelivery).where(m.NotificationDelivery.notification_id == notification.id, m.NotificationDelivery.channel == "EMAIL"))
+    client.put("/api/settings", json={"theme": "light", "email_notifications": False})
+    execute_task(task.id)
+    db.expire_all()
+    assert db.get(m.Task, task.id).status == "COMPLETED"
+    assert db.get(m.NotificationDelivery, delivery.id).status == "SUPPRESSED"
+
+
 def test_secret_not_echoed_by_validation(client):
     secret = "private!"
     response = client.post("/api/auth/register", json={"email": "invalid", "password": secret, "name": "Riya"})
