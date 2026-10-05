@@ -21,6 +21,20 @@ python scripts/create-storage-manifest.py D:\approved-storage D:\backup\storage-
 python scripts/verify-storage-manifest.py D:\isolated-restore D:\backup\storage-manifest.json
 ```
 
+Database backup artifacts can be created and verified without modifying the source
+database. SQLite uses the online backup API; MySQL uses a single-transaction
+`mysqldump` and never writes credentials to the manifest:
+
+```powershell
+python scripts/create-database-backup.py $env:DATABASE_URL D:\backup\candidora.sql
+python scripts/verify-database-backup.py D:\backup\candidora.sql D:\backup\candidora.sql.manifest.json
+```
+
+The creator refuses to overwrite an existing artifact and the verifier fails on
+missing, truncated, or changed files. A successful checksum is integrity evidence
+only; operators must still restore the artifact into an isolated database and run
+the migration and smoke-test procedures before treating it as recoverable.
+
 The verifier reports missing, changed, and unexpected objects without decrypting or modifying storage. An `ok` result is evidence for file integrity only; it is not a restore or recoverability certification.
 
 ## Required recovery procedure
