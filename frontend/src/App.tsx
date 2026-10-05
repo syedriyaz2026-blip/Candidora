@@ -102,6 +102,7 @@ const navigation = [
 
 function Login({ onLogin }: { onLogin: (data: any) => void }) {
   const [register, setRegister] = useState(false);
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mfaChallenge, setMfaChallenge] = useState("");
@@ -147,9 +148,11 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
           <div className="small-icon">
             <BriefcaseBusiness size={25} />
           </div>
-          <h2>{register ? "Make room for what’s next." : "Welcome back."}</h2>
+          <h2>{recovery ? "Get back in." : register ? "Make room for what’s next." : "Welcome back."}</h2>
           <p className="muted">
-            {register
+            {recovery
+              ? "We’ll send a short-lived password recovery link if the account exists."
+              : register
               ? "Create your personal job-search workspace."
               : "Your next opportunity is waiting. Let’s get to it."}
           </p>
@@ -159,10 +162,16 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               setBusy(true);
               setError("");
               try {
-                const result = await send(
-                  mfaChallenge ? "/auth/mfa/verify" : "/auth/" + (register ? "register" : "login"),
-                  mfaChallenge ? { challenge: mfaChallenge, code: mfaCode } : register ? form : { email: form.email, password: form.password },
-                );
+                const result = recovery
+                  ? await send("/auth/password/recovery", { email: form.email })
+                  : await send(
+                      mfaChallenge ? "/auth/mfa/verify" : "/auth/" + (register ? "register" : "login"),
+                      mfaChallenge ? { challenge: mfaChallenge, code: mfaCode } : register ? form : { email: form.email, password: form.password },
+                    );
+                if (recovery) {
+                  setError(result.message || "Check your email for recovery instructions.");
+                  return;
+                }
                 if (result.mfa_required) {
                   setMfaChallenge(result.challenge);
                   return;
@@ -175,7 +184,7 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               }
             }}
           >
-            {register && (
+            {register && !recovery && (
               <>
                 <Field label="Full name">
                   <input
@@ -207,8 +216,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Field>
-            {!register && mfaChallenge && <Field label="Authenticator code" hint="Enter the 6-digit code from your authenticator app."><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></Field>}
-            <Field
+            {!register && !recovery && mfaChallenge && <Field label="Authenticator code" hint="Enter the 6-digit code from your authenticator app."><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></Field>}
+            {!recovery && <Field
               label="Password"
               hint={register ? "At least 10 characters." : undefined}
             >
@@ -221,22 +230,24 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
               />
-            </Field>
+            </Field>}
             {error && (
               <p className="form-error" role="alert">
                 {error}
               </p>
             )}
             <Button type="submit" busy={busy} className="full-width">
-              {register ? "Create workspace" : "Sign in"}
+              {recovery ? "Email recovery link" : register ? "Create workspace" : "Sign in"}
               <ArrowUpRight size={17} />
             </Button>
           </form>
+          {!recovery && !register && <button className="text-button" onClick={() => { setRecovery(true); setError(""); }}>Forgot password?</button>}
           <p className="auth-switch">
-            {register ? "Already have an account?" : "New here?"}{" "}
+            {recovery ? "Remembered your password?" : register ? "Already have an account?" : "New here?"}{" "}
             <button
               onClick={() => {
-                setRegister(!register);
+                setRecovery(false);
+                setRegister(recovery ? false : !register);
                 setError("");
               }}
             >

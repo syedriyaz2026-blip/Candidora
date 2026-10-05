@@ -16,7 +16,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Account export/deletion | API and settings UI exist | Partial; backup/provider propagation policy remains |
 | Agency membership | Agency owner/member lifecycle, expiring token invitations, acceptance, and tenant isolation | Partial; broader org administration and provider email delivery remain |
 | Analytics | Candidate/agency dashboards plus allowlisted privacy-filtered product events, opt-out enforcement, and admin aggregates | Partial; broader funnel/source attribution and retention reporting remain |
-| Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery remains |
+| Two-factor authentication | Authenticator setup, encrypted secret, signed login challenge, recovery codes, verification, disable flow, and Settings UI | Partial; account recovery is implemented, verified email and provider delivery remain |
 | Resume malware quarantine | Pre-parse deterministic signature/executable gate with QUARANTINED parse attempts | Partial; production antivirus sandbox and asynchronous provider scan remain |
 | Calendar synchronization | Interview scheduling exists; provider sync absent | Missing |
 | Object storage | Encrypted local adapter boundary used by resume upload/download/delete | Partial; production object storage and signed URLs missing |

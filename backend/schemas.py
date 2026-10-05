@@ -26,6 +26,15 @@ class PasswordChange(Input):
     new_password: str = Field(min_length=10, max_length=128)
 
 
+class PasswordRecoveryRequest(Input):
+    email: EmailStr
+
+
+class PasswordRecoveryReset(Input):
+    token: str = Field(min_length=20, max_length=2000)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
 class MfaCode(Input):
     code: str = Field(min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
     challenge: str | None = None

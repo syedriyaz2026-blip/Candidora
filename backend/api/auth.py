@@ -1,4 +1,6 @@
 import time
+import hashlib
+import secrets
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -21,8 +23,13 @@ from backend.security import (
     password_hasher,
     public,
 )
+from backend.services import notify
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+def recovery_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
@@ -117,6 +124,45 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     )
     db.commit()
     return {"user": public(user), "csrf": session.csrf}
+
+
+@router.post("/password/recovery")
+def request_password_recovery(data: s.PasswordRecoveryRequest, db=Depends(get_db)):
+    """Create a single-use, short-lived recovery request without disclosing account existence."""
+    user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower(), m.User.active.is_(True)))
+    if user:
+        token = jwt.encode({"sub": user.id, "purpose": "password_recovery", "exp": int(time.time()) + 900, "nonce": secrets.token_urlsafe(16)}, settings().jwt_secret, algorithm="HS256")
+        row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "password_recovery"))
+        if not row:
+            row = m.SystemSetting(user_id=user.id, key="password_recovery")
+            db.add(row)
+        row.value = {"digest": recovery_digest(token), "expires_at": m.utcnow().timestamp() + 900}
+        notify(db, user.id, "Reset your Candidora password", "Use the password recovery link before it expires.", "/reset-password?token=" + token, "account")
+        audit(db, user.id, "auth.password.recovery.requested", user.id)
+    db.commit()
+    return {"ok": True, "message": "If that account exists, a recovery message will be sent."}
+
+
+@router.post("/password/recovery/reset")
+def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends(get_db)):
+    try:
+        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"])
+        user_id = payload.get("sub")
+        if payload.get("purpose") != "password_recovery":
+            raise ValueError
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(400, "Recovery link is invalid or expired") from None
+    user = db.get(m.User, user_id)
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user_id, m.SystemSetting.key == "password_recovery")) if user else None
+    if not user or not user.active or not row or row.value.get("digest") != recovery_digest(data.token) or float(row.value.get("expires_at", 0)) < time.time():
+        raise HTTPException(400, "Recovery link is invalid or expired")
+    user.password_hash = password_hasher.hash(data.new_password)
+    row.value = {"used_at": time.time()}
+    db.execute(update(m.Session).where(m.Session.user_id == user.id).values(revoked=True))
+    audit(db, user.id, "auth.password.recovery.completed", user.id)
+    db.commit()
+    response.delete_cookie("jobagent_session", path="/api")
+    return {"ok": True}
 
 
 @router.post("/mfa/verify")
