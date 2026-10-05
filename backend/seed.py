@@ -1,5 +1,6 @@
 """Explicit, development-only illustrative dataset. No external submissions or emails."""
 
+import secrets
 from datetime import timedelta
 from uuid import uuid4
 
@@ -12,7 +13,6 @@ from backend.schemas import DEFAULT_WEIGHTS, JobInput, ProfileInput, RoleConfig,
 from backend.security import encrypt, password_hasher
 from backend.services import create_application, event, import_job, match_job, prepare_application
 from scheduler.service import next_occurrence
-
 
 DEMO_CANDIDATE_EMAIL = "demo@example.com"
 DEMO_CANDIDATE_PASSWORD = "Candidora-Candidate-2026!"
