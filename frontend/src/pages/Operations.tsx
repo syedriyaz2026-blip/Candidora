@@ -676,6 +676,7 @@ export function Settings({
   const matching = useQuery("/matching");
   const preferences = useQuery("/settings");
   const mfaStatus = useQuery<{ enabled: boolean }>("/auth/mfa");
+  const privacy = useQuery<{ privacy: { analytics_opt_out: boolean; retention_days: number } }>("/privacy");
   const [dailySummary, setDailySummary] = useState(true);
   const [highMatchNotifications, setHighMatchNotifications] = useState(true);
   const [emailNotifications, setEmailNotifications] = useState(false);
@@ -689,6 +690,8 @@ export function Settings({
   const [deleting, setDeleting] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [analyticsOptOut, setAnalyticsOptOut] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(365);
   const [mfaSecret, setMfaSecret] = useState("");
   const [mfaBackupCodes, setMfaBackupCodes] = useState<string[]>([]);
   const [mfaCode, setMfaCode] = useState("");
@@ -704,7 +707,11 @@ export function Settings({
       setQuietHoursStart(preferences.data.preferences?.quiet_hours_start ?? "");
       setQuietHoursEnd(preferences.data.preferences?.quiet_hours_end ?? "");
     }
-  }, [preferences.data]);
+    if (privacy.data?.privacy) {
+      setAnalyticsOptOut(privacy.data.privacy.analytics_opt_out);
+      setRetentionDays(privacy.data.privacy.retention_days);
+    }
+  }, [preferences.data, privacy.data]);
   const savePreferences = (next: Partial<{ theme: "light" | "dark"; daily_summary: boolean; high_match_notifications: boolean; email_notifications: boolean; quiet_hours_start: string | null; quiet_hours_end: string | null }>) =>
     act(async () => {
       await send(
@@ -884,6 +891,11 @@ export function Settings({
             <Button variant="secondary" busy={busy} onClick={exportData}>
               <ArrowDownToLine size={16} /> Export my data
             </Button>
+            <div className="setting-row">
+              <div><strong>Product analytics</strong><p>Allow anonymous product usage events to improve the workspace.</p></div>
+              <Toggle checked={!analyticsOptOut} label="Product analytics" onChange={(value) => { setAnalyticsOptOut(!value); act(async () => { await send("/privacy", { analytics_opt_out: !value, retention_days: retentionDays }, "PUT"); privacy.reload(); }, "Privacy preference saved"); }} />
+            </div>
+            <div className="setting-row"><div><strong>Retention intent</strong><p>Choose how long account data should be retained before a retention job processes it.</p></div><div className="inline-actions"><input aria-label="Retention days" type="number" min={30} max={3650} value={retentionDays} onChange={(event) => setRetentionDays(Number(event.target.value))} /><Button variant="secondary" onClick={() => act(async () => { await send("/privacy", { analytics_opt_out: analyticsOptOut, retention_days: retentionDays }, "PUT"); privacy.reload(); }, "Retention preference saved")}>Save</Button></div></div>
             <div className="danger-zone">
               <strong>Delete your account</strong>
               <p>
