@@ -4,13 +4,14 @@ import argparse
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 
 from backend import models as m
 from backend.db import SessionLocal
-from backend.services import enqueue_run
+from backend.services import enqueue_run, notify
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,70 @@ def tick(db):
     db.commit()
     heartbeat(db, "scheduler")
     publish_daily_summaries(db)
+    publish_saved_search_alerts(db)
     return runs
+
+
+def publish_saved_search_alerts(db, now=None):
+    """Publish bounded in-app alerts for persisted candidate search views.
+
+    Search definitions live in the existing tenant settings store for now. The
+    server owns last-run state so a browser cannot manufacture repeated alerts.
+    """
+    now = now or m.utcnow()
+    settings_rows = db.scalars(select(m.SystemSetting).where(m.SystemSetting.key == "saved_searches")).all()
+    changed = False
+    for setting in settings_rows:
+        items = setting.value.get("items", []) if isinstance(setting.value, dict) else []
+        for item in items[:10]:
+            if not item.get("alert_enabled"):
+                continue
+            last = item.get("last_alert_at")
+            if last:
+                try:
+                    last_at = datetime.fromisoformat(last)
+                    if last_at.tzinfo:
+                        last_at = last_at.replace(tzinfo=None)
+                    interval = timedelta(days=7 if item.get("frequency") == "weekly" else 1)
+                    if now - last_at < interval:
+                        continue
+                except ValueError:
+                    pass
+            params = parse_qs(item.get("query", ""), keep_blank_values=False)
+            q = params.get("q", [""])[0][:200]
+            work_mode = params.get("work_mode", [""])[0][:40]
+            statement = select(func.count()).select_from(m.Job).where(
+                m.Job.ignored.is_(False),
+                or_(m.Job.user_id == setting.user_id, (
+                    (m.Job.posting_type == "AGENCY")
+                    & (m.Job.lifecycle_status == "PUBLISHED")
+                    & (m.Job.approval_status == "APPROVED")
+                )),
+            )
+            if q:
+                text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+                statement = statement.where(
+                    m.Job.title.ilike(text, escape="\\")
+                    | m.Job.company.ilike(text, escape="\\")
+                    | m.Job.location.ilike(text, escape="\\")
+                )
+            if work_mode:
+                statement = statement.where(m.Job.details["work_mode"].as_string() == work_mode)
+            count = db.scalar(statement) or 0
+            item["last_alert_at"] = now.isoformat()
+            item["last_match_count"] = count
+            changed = True
+            if count:
+                notify(
+                    db,
+                    setting.user_id,
+                    f"{item.get('name', 'Saved search')} has matching jobs",
+                    f"{count} matching job{'s' if count != 1 else ''} found.",
+                    "/jobs?" + item.get("query", ""),
+                    "saved_search",
+                )
+    if changed:
+        db.commit()
 
 
 def recover_leases(db):

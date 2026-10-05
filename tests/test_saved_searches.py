@@ -15,3 +15,10 @@ def test_saved_searches_are_tenant_scoped_and_persisted(client, user):
         assert response.status_code == 201
         other.headers["X-CSRF-Token"] = response.json()["csrf"]
         assert other.get("/api/saved-searches").json()["items"] == []
+
+
+def test_saved_search_alert_preferences_are_persisted(client, user):
+    payload = [{"name": "Daily remote roles", "query": "work_mode=Remote", "alert_enabled": True, "frequency": "daily"}]
+    response = client.put("/api/saved-searches", json=payload)
+    assert response.status_code == 200
+    assert response.json()["items"] == payload

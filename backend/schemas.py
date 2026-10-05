@@ -12,6 +12,8 @@ class Input(BaseModel):
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)
+    alert_enabled: bool = False
+    frequency: Literal["daily", "weekly"] = "daily"
 
 
 class Login(Input):

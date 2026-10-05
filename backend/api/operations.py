@@ -480,7 +480,9 @@ def saved_searches(user=Depends(current_user), db=Depends(get_db)):
 def save_saved_searches(data: list[s.SavedSearchInput], user=Depends(current_user), db=Depends(get_db)):
     if len(data) > 10:
         raise HTTPException(422, "You can save up to 10 searches")
-    items = [item.model_dump() for item in data]
+    # Keep older saved-search records compact; alert fields are only stored
+    # when the caller explicitly configures them.
+    items = [item.model_dump(exclude_unset=True) for item in data]
     row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches"))
     if not row:
         row = m.SystemSetting(user_id=user.id, key="saved_searches")
