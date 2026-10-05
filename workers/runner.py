@@ -186,10 +186,10 @@ def execute_task(task_id):
                 preferences = db.scalar(
                     select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "preferences")
                 )
-                if notification.category != "account" and not (preferences and preferences.value.get("email_notifications")):
+                if not user.active or (notification.category != "account" and not (preferences and preferences.value.get("email_notifications"))):
                     delivery.status = "SUPPRESSED"
                     delivery.attempts += 1
-                    delivery.error = "Email notifications were disabled before delivery"
+                    delivery.error = "Account is inactive or email notifications were disabled before delivery"
                 else:
                     deliver_notification(user.email, notification.title, notification.body)
                     delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
