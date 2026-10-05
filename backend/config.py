@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     frontend_origin: str = "http://localhost:5177"
     cookie_secure: bool = False
     storage_path: Path = ROOT / ".runtime/uploads"
+    storage_backend: str = "local"
+    s3_bucket: str = ""
+    s3_region: str = ""
+    s3_endpoint: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
     allow_registration: bool = True
     max_upload_mb: int = 8
     session_hours: int = 12
@@ -48,6 +54,8 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires secure cookies and MySQL")
             if not self.frontend_origin.startswith("https://"):
                 raise ValueError("Production requires an HTTPS origin")
+            if self.storage_backend != "s3" or not self.s3_bucket or not self.s3_region:
+                raise ValueError("Production requires configured S3-compatible object storage")
         if not self.storage_path.is_absolute():
             self.storage_path = ROOT / self.storage_path
         return self
