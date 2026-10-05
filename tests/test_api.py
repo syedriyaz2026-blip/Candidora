@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -95,6 +97,18 @@ def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
     assert saved.status_code == 200
     opted_out = client.post("/api/events", json={"event": "job.saved", "properties": {"job_id": "job-2"}})
     assert opted_out.status_code == 202 and opted_out.json()["accepted"] is False
+
+
+def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db):
+    assert client.get("/api/admin/analytics/retention").status_code == 403
+    account = db.get(m.User, user["id"])
+    account.is_admin = True
+    db.add(m.Audit(user_id=account.id, action="product.dashboard.viewed", target_id=account.id, detail={}, created_at=m.utcnow() - timedelta(days=1)))
+    db.add(m.Audit(user_id=account.id, action="product.jobs.search", target_id=account.id, detail={}, created_at=m.utcnow()))
+    db.commit()
+    result = client.get("/api/admin/analytics/retention").json()
+    assert result["active_users"] == 1 and result["returning_users"] == 1
+    assert "user_id" not in result and "properties" not in result
 
 
 def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):
