@@ -137,6 +137,10 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     review = client.post(f"/api/agency/interviews/{session_id}/review", json={"decision": "PASS", "reason": "Screen completed successfully", "feedback": "Strong communication and relevant experience.", "score": 82})
     assert review.status_code == 200 and review.json()["next_session"] is not None
     assert review.json()["report"]["responses"]["motivation"] == "Backend systems"
+    detail = client.get(f"/api/agency/interviews/{session_id}")
+    assert detail.status_code == 200
+    start_event = next(event for event in detail.json()["events"] if event["event"] == "STARTED")
+    assert start_event["detail"]["consent"] is False and "readiness" in start_event["detail"]
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
