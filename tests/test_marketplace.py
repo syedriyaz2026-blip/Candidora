@@ -155,6 +155,16 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    scheduled = client.post(f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/schedule", json={"scheduled_for": "2026-10-06T10:00:00+05:30"})
+    assert scheduled.status_code == 200
+    client.post("/api/auth/logout")
+    agency_login = client.post("/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"})
+    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    calendar = client.get(f"/api/agency/interviews/{sessions[1]['id']}/calendar.ics")
+    assert calendar.status_code == 200 and "BEGIN:VCALENDAR" in calendar.text
+    client.post("/api/auth/logout")
+    candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
+    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
     assert client.post(f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/start").status_code == 200
     completed_final = client.post(f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/complete", json={"idempotency_key": "technical-attempt-1", "evidence": {"completed": True, "artifact_id": "technical-submission-1"}, "result": {"score": 91}})
     assert completed_final.status_code == 200 and completed_final.json()["status"] == "AWAITING_REVIEW"
