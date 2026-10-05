@@ -9,6 +9,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Agency pipeline | Configurable stages, grouped pipeline API, stage movement, decisions, offers | Existing and usable |
 | Interview workflow | Candidate sessions, consent/readiness, completion evidence, agency review, calendar export, and scheduler reminders | Partial; provider calendar synchronization remains |
 | Matching explanations | Versioned deterministic score with matched/missing/uncertain evidence | Existing and usable |
+| Skills-gap guidance | Tenant-scoped role endpoint and per-role coverage display | Implemented |
 | Saved searches | Persisted candidate views plus scheduler-backed daily/weekly in-app alerts | Implemented; provider email delivery remains dependent on configured SMTP |
 | Saved jobs/watchlist | Tenant-scoped save/remove API, authorized saved-only filter, detail action, and Jobs quick view | Implemented |
 | Notification preferences | Settings API, daily summary, match-alert, quiet-hours, worker-backed email delivery, retries, and failure records | Partial; provider credentials and delivery monitoring remain |
