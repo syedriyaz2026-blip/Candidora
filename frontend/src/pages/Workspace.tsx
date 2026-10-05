@@ -410,13 +410,18 @@ export function Resumes() {
                 <Button variant="secondary" onClick={() => setReview(resume)}>
                   <Pencil size={14} /> Review
                 </Button>
-                <a
+                <button
                   className="icon-button"
-                  href={"/api/resumes/" + resume.id + "/download"}
                   aria-label={"Download " + resume.name}
+                  onClick={() =>
+                    act(async () => {
+                      const link = await send<{ url: string }>("/resumes/" + resume.id + "/download-link", {}, "POST");
+                      window.open(link.url, "_blank", "noopener,noreferrer");
+                    })
+                  }
                 >
                   <ArrowDownToLine size={16} />
-                </a>
+                </button>
                 <button
                   className="icon-button"
                   aria-label={"Set default " + resume.name}
