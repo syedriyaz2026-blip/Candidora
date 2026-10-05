@@ -179,6 +179,10 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert synced.status_code == 200 and synced.json()["event_id"] == "provider-event-1"
     repeated = client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"})
     assert repeated.status_code == 200 and repeated.json()["already_synced"] is True
+    rescheduled = client.post(f"/api/agency/interviews/{sessions[1]['id']}/schedule", json={"scheduled_for": "2026-10-07T10:00:00+05:30"})
+    assert rescheduled.status_code == 200
+    resynced = client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"})
+    assert resynced.status_code == 200 and resynced.json().get("already_synced") is not True
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
