@@ -198,6 +198,18 @@ def get_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
     return public(owned(db, m.Role, role_id, user.id))
 
 
+@router.get("/roles/{role_id}/skills-gap")
+def role_skills_gap(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    role = owned(db, m.Role, role_id, user.id)
+    resume = db.get(m.Resume, role.resume_id) if role.resume_id else None
+    required = role.config.get("required_skills", []) or role.config.get("keywords", [])
+    resume_skills = (resume.parsed.get("skills", []) if resume else [])
+    normalized = {str(skill).strip().casefold() for skill in resume_skills}
+    matched = [skill for skill in required if str(skill).strip().casefold() in normalized]
+    missing = [skill for skill in required if str(skill).strip().casefold() not in normalized]
+    return {"role_id": role.id, "resume_id": resume.id if resume else None, "matched": matched, "missing": missing, "coverage": round(len(matched) / len(required) * 100, 1) if required else 100}
+
+
 @router.post("/roles", status_code=201)
 def create_role(data: s.RoleInput, user=Depends(candidate_user), db=Depends(get_db)):
     validate_role_links(db, user.id, data)

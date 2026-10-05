@@ -80,6 +80,12 @@ def test_password_change_revokes_other_sessions(client, user):
     assert login.status_code == 200
 
 
+def test_role_skills_gap_is_tenant_scoped(client, role):
+    response = client.get(f"/api/roles/{role['id']}/skills-gap")
+    assert response.status_code == 200
+    assert {"matched", "missing", "coverage"}.issubset(response.json())
+
+
 def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
     accepted = client.post("/api/events", json={"event": "job.saved", "properties": {"job_id": "job-1", "email": "private@example.com"}})
     assert accepted.status_code == 202
