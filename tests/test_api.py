@@ -353,9 +353,14 @@ def test_connections_mask_secrets(client, user, db):
 
 
 def test_export_omits_secrets(client, user):
+    assert client.post(
+        "/api/privacy/consents",
+        json={"purpose": "product_analytics", "version": "2026-01", "source": "settings"},
+    ).status_code == 201
     response = client.get("/api/account/export")
     assert response.status_code == 200
     assert "password_hash" not in response.text and "encrypted_secret" not in response.text
+    assert response.json()["consent_records"][0]["purpose"] == "product_analytics"
 
 
 def test_run_is_durable_and_idempotent(client, role, db):
