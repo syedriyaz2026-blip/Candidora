@@ -278,6 +278,7 @@ export function Jobs() {
     ].slice(-5);
     act(async () => {
       await send("/saved-searches", next, "PUT");
+      await send("/events", { event: "saved_search.created", properties: { has_alert: Boolean(alertEnabled) } }, "POST");
       savedSearches.reload();
     }, "Search saved to your workspace");
   };
@@ -589,7 +590,7 @@ export function JobDetail() {
   const toggleSaved = () => {
     if (!id) return;
     const items = isSaved ? savedJobs.data!.items.filter((item) => item !== id) : [...(savedJobs.data?.items || []), id];
-    act(async () => { await send("/saved-jobs", items, "PUT"); savedJobs.reload(); }, isSaved ? "Removed from your watchlist" : "Saved to your watchlist");
+    act(async () => { await send("/saved-jobs", items, "PUT"); await send("/events", { event: isSaved ? "job.unsaved" : "job.saved", properties: { job_id: id } }, "POST"); savedJobs.reload(); }, isSaved ? "Removed from your watchlist" : "Saved to your watchlist");
   };
   return (
     <>
