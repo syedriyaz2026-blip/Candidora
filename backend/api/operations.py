@@ -543,6 +543,8 @@ class Preferences(s.Input):
     daily_summary: bool = True
     high_match_notifications: bool = True
     email_notifications: bool = False
+    quiet_hours_start: str | None = s.Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    quiet_hours_end: str | None = s.Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 @router.put("/settings")

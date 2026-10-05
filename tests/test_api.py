@@ -46,6 +46,14 @@ def test_login_history_is_scoped_and_does_not_expose_tokens(client, user):
     assert entry["session_id"]
     assert "csrf" not in entry
     assert "password" not in entry
+
+
+def test_notification_quiet_hours_preferences_validate_and_persist(client, user):
+    response = client.put("/api/settings", json={"theme": "light", "quiet_hours_start": "22:00", "quiet_hours_end": "07:00"})
+    assert response.status_code == 200
+    assert response.json()["preferences"]["quiet_hours_start"] == "22:00"
+    invalid = client.put("/api/settings", json={"theme": "light", "quiet_hours_start": "25:00", "quiet_hours_end": "07:00"})
+    assert invalid.status_code == 422
     assert client.get("/api/admin").status_code == 403
 
 

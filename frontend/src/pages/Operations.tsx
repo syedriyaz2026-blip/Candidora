@@ -678,6 +678,8 @@ export function Settings({
   const [dailySummary, setDailySummary] = useState(true);
   const [highMatchNotifications, setHighMatchNotifications] = useState(true);
   const [emailNotifications, setEmailNotifications] = useState(false);
+  const [quietHoursStart, setQuietHoursStart] = useState("");
+  const [quietHoursEnd, setQuietHoursEnd] = useState("");
     const sessions = useQuery<Row[]>("/auth/sessions");
     const loginHistory = useQuery<Row[]>("/auth/login-history");
   const { act, busy } = useAction();
@@ -695,13 +697,15 @@ export function Settings({
     if (preferences.data) {
       setHighMatchNotifications(preferences.data.preferences?.high_match_notifications ?? true);
       setEmailNotifications(preferences.data.preferences?.email_notifications ?? false);
+      setQuietHoursStart(preferences.data.preferences?.quiet_hours_start ?? "");
+      setQuietHoursEnd(preferences.data.preferences?.quiet_hours_end ?? "");
     }
   }, [preferences.data]);
-  const savePreferences = (next: Partial<{ theme: "light" | "dark"; daily_summary: boolean; high_match_notifications: boolean; email_notifications: boolean }>) =>
+  const savePreferences = (next: Partial<{ theme: "light" | "dark"; daily_summary: boolean; high_match_notifications: boolean; email_notifications: boolean; quiet_hours_start: string | null; quiet_hours_end: string | null }>) =>
     act(async () => {
       await send(
         "/settings",
-        { theme: dark ? "dark" : "light", daily_summary: dailySummary, high_match_notifications: highMatchNotifications, email_notifications: emailNotifications, ...next },
+        { theme: dark ? "dark" : "light", daily_summary: dailySummary, high_match_notifications: highMatchNotifications, email_notifications: emailNotifications, quiet_hours_start: quietHoursStart || null, quiet_hours_end: quietHoursEnd || null, ...next },
         "PUT",
       );
       preferences.reload();
@@ -856,6 +860,10 @@ export function Settings({
             <div className="setting-row">
               <div><strong>Email notifications</strong><p>Send eligible notifications to your account email when email delivery is configured.</p></div>
               <Toggle checked={emailNotifications} label="Email notifications" onChange={(value) => { setEmailNotifications(value); savePreferences({ email_notifications: value }); }} />
+            </div>
+            <div className="setting-row">
+              <div><strong>Quiet hours</strong><p>Pause email delivery during this UTC window. In-app notifications remain available.</p></div>
+              <div className="inline-actions"><input aria-label="Quiet hours start" type="time" value={quietHoursStart} onChange={(event) => setQuietHoursStart(event.target.value)} /><span>to</span><input aria-label="Quiet hours end" type="time" value={quietHoursEnd} onChange={(event) => setQuietHoursEnd(event.target.value)} /><Button variant="secondary" onClick={() => savePreferences({ quiet_hours_start: quietHoursStart || null, quiet_hours_end: quietHoursEnd || null })}>Save</Button></div>
             </div>
             <Link className="text-link" to="/notifications">
               Open notification center <ArrowRight size={14} />

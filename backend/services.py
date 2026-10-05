@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from difflib import SequenceMatcher
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -40,7 +40,15 @@ def notify(db, user_id, title, body, href="/dashboard", category="info"):
     db.add(notification)
     db.flush()
     db.add(m.NotificationDelivery(notification_id=notification.id, channel="IN_APP", status="DELIVERED", attempts=1))
-    if values.get("email_notifications") and settings().smtp_host:
+    quiet_start = values.get("quiet_hours_start")
+    quiet_end = values.get("quiet_hours_end")
+    in_quiet_hours = False
+    if quiet_start and quiet_end:
+        current = datetime.utcnow().time()
+        start = time.fromisoformat(quiet_start)
+        end = time.fromisoformat(quiet_end)
+        in_quiet_hours = start <= current < end if start < end else current >= start or current < end
+    if values.get("email_notifications") and settings().smtp_host and not in_quiet_hours:
         db.add(m.NotificationDelivery(notification_id=notification.id, channel="EMAIL", status="PENDING"))
     return notification
 
