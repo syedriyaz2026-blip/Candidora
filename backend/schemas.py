@@ -9,6 +9,11 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class SavedSearchInput(Input):
+    name: str = Field(min_length=1, max_length=80)
+    query: str = Field(default="", max_length=1000)
+
+
 class Login(Input):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)

@@ -470,6 +470,26 @@ def get_settings(user=Depends(current_user), db=Depends(get_db)):
     }
 
 
+@router.get("/saved-searches")
+def saved_searches(user=Depends(current_user), db=Depends(get_db)):
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches"))
+    return {"items": row.value.get("items", []) if row else []}
+
+
+@router.put("/saved-searches")
+def save_saved_searches(data: list[s.SavedSearchInput], user=Depends(current_user), db=Depends(get_db)):
+    if len(data) > 10:
+        raise HTTPException(422, "You can save up to 10 searches")
+    items = [item.model_dump() for item in data]
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches"))
+    if not row:
+        row = m.SystemSetting(user_id=user.id, key="saved_searches")
+        db.add(row)
+    row.value = {"items": items}
+    db.commit()
+    return {"items": items}
+
+
 class Preferences(s.Input):
     theme: str = s.Field(default="light", pattern="^(light|dark)$")
     daily_summary: bool = True

@@ -241,9 +241,9 @@ export function Jobs() {
   const query = useQuery("/jobs?" + params.toString());
   const roles = useQuery<Row[]>("/roles");
   const sources = useQuery<Row[]>("/sources");
+  const savedSearches = useQuery<{ items: { name: string; query: string }[] }>("/saved-searches");
   const { act } = useAction();
   const [searchText, setSearchText] = useState(params.get("q") || "");
-  const [savedViews, setSavedViews] = useState<{ name: string; query: string }[]>([]);
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -252,13 +252,6 @@ export function Jobs() {
     setParams(next);
   };
   const queryText = params.get("q") || "";
-  useEffect(() => {
-    try {
-      setSavedViews(JSON.parse(localStorage.getItem("jobagent-saved-views") || "[]"));
-    } catch {
-      setSavedViews([]);
-    }
-  }, []);
   useEffect(() => setSearchText(queryText), [queryText]);
   useEffect(() => {
     if (searchText === queryText) return;
@@ -269,12 +262,15 @@ export function Jobs() {
   const saveView = () => {
     const name = window.prompt("Name this saved view", "My job search");
     if (!name?.trim()) return;
+    const current = savedSearches.data?.items || [];
     const next = [
-      ...savedViews.filter((view) => view.name.toLowerCase() !== name.trim().toLowerCase()),
+      ...current.filter((view) => view.name.toLowerCase() !== name.trim().toLowerCase()),
       { name: name.trim(), query: params.toString() },
     ].slice(-5);
-    setSavedViews(next);
-    localStorage.setItem("jobagent-saved-views", JSON.stringify(next));
+    act(async () => {
+      await send("/saved-searches", next, "PUT");
+      savedSearches.reload();
+    }, "Search saved to your workspace");
   };
   const quickViews = [
     { label: "Top matches", query: "min_score=85" },
@@ -358,7 +354,7 @@ export function Jobs() {
               {view.label}
             </button>
           ))}
-          {savedViews.map((view) => (
+          {savedSearches.data?.items.map((view) => (
             <button
               className="filter-chip saved"
               key={`${view.name}-${view.query}`}
