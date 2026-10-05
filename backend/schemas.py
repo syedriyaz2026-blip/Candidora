@@ -26,6 +26,11 @@ class MfaCode(Input):
     challenge: str | None = None
 
 
+class ProductEventInput(Input):
+    event: str = Field(pattern=r"^[a-z][a-z0-9_.-]{2,60}$")
+    properties: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
+
+
 class Register(Login):
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal["candidate", "agency"] = "candidate"

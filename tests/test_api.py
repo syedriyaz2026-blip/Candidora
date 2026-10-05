@@ -70,6 +70,13 @@ def test_mfa_setup_enable_and_login_challenge(client, user):
     verified = client.post("/api/auth/mfa/verify", json={"challenge": login.json()["challenge"], "code": backup})
     assert verified.status_code == 200, verified.text
     assert verified.json()["user"]["id"] == user["id"]
+
+
+def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
+    accepted = client.post("/api/events", json={"event": "job.saved", "properties": {"job_id": "job-1", "email": "private@example.com"}})
+    assert accepted.status_code == 202
+    rejected = client.post("/api/events", json={"event": "raw.resume.content", "properties": {}})
+    assert rejected.status_code == 422
     assert client.get("/api/admin").status_code == 403
 
 

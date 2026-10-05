@@ -15,6 +15,30 @@ from scheduler.service import next_occurrence
 
 router = APIRouter(prefix="/api", tags=["Automation and reporting"])
 
+ALLOWED_PRODUCT_EVENTS = {
+    "dashboard.viewed", "jobs.search", "job.saved", "job.unsaved", "application.started", "application.submitted",
+    "interview.scheduled", "interview.calendar_exported", "saved_search.created", "notification.opened",
+}
+
+
+@router.post("/events", status_code=202)
+def record_product_event(data: s.ProductEventInput, user=Depends(current_user), db=Depends(get_db)):
+    if data.event not in ALLOWED_PRODUCT_EVENTS:
+        raise HTTPException(422, "This product event is not tracked")
+    safe_properties = {key: value for key, value in data.properties.items() if key.lower() not in {"email", "name", "resume", "password", "token"}}
+    audit(db, user.id, "product." + data.event, user.id, properties=safe_properties)
+    db.commit()
+    return {"accepted": True}
+
+
+@router.get("/admin/analytics/events")
+def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
+    cutoff = m.utcnow() - timedelta(days=days)
+    rows = db.execute(
+        select(m.Audit.action, func.count()).where(m.Audit.action.like("product.%"), m.Audit.created_at >= cutoff).group_by(m.Audit.action).order_by(func.count().desc())
+    ).all()
+    return {"days": days, "events": [{"event": action.removeprefix("product."), "count": count} for action, count in rows]}
+
 
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
