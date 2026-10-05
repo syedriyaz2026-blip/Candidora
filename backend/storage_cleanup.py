@@ -31,6 +31,8 @@ def process(db, cleanup_id: str) -> bool:
         return False
     try:
         storage.remove(row.storage_key)
+        if storage.exists(row.storage_key):
+            raise OSError("storage object remains after deletion")
         db.execute(
             update(m.StorageCleanup)
             .where(m.StorageCleanup.id == cleanup_id, m.StorageCleanup.status == "RUNNING")
