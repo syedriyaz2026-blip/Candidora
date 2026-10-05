@@ -434,13 +434,16 @@ class Task(Owned, Base):
 
 class Notification(Owned, Base):
     __tablename__ = "notifications"
-    __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        Index("uq_notifications_user_dedupe", "user_id", "dedupe_key", unique=True),
+    )
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(40), default="info")
     href: Mapped[str] = mapped_column(String(200), default="/dashboard")
     read: Mapped[bool] = mapped_column(Boolean, default=False)
-    dedupe_key: Mapped[str] = mapped_column(String(160), default="", index=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(160), default=None, nullable=True, index=True)
 
 
 class NotificationDelivery(Record, Base):

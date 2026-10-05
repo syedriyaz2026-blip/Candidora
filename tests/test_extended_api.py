@@ -356,6 +356,27 @@ def test_notification_deduplication_and_pagination(api, user, db):
     assert page.status_code == 200 and page.json()["total"] >= 1 and len(page.json()["items"]) == 1
 
 
+def test_notification_dedupe_constraint_preserves_null_legacy_rows(db, user):
+    from sqlalchemy.exc import IntegrityError
+
+    first = m.Notification(user_id=user["id"], title="First", body="One", dedupe_key="stable-key")
+    second = m.Notification(user_id=user["id"], title="Second", body="Two", dedupe_key="stable-key")
+    db.add(first)
+    db.commit()
+    db.add(second)
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    db.add_all(
+        [
+            m.Notification(user_id=user["id"], title="Legacy one", body="One", dedupe_key=None),
+            m.Notification(user_id=user["id"], title="Legacy two", body="Two", dedupe_key=None),
+        ]
+    )
+    db.commit()
+    assert db.query(m.Notification).filter(m.Notification.dedupe_key.is_(None)).count() == 2
+
+
 def test_account_delete_requires_password_and_cascades_only_own_data(api, user, db):
     resume = upload(api)
     stored_file = settings().storage_path / db.get(m.Resume, resume["id"]).storage_key

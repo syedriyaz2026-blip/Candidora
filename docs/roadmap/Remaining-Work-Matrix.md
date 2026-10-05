@@ -86,7 +86,7 @@ Observed results: Alembic head `i12345678901`; backend tests completed with the 
 | In-app event consistency | PASS locally | Business handlers, `notify()`, API notification tests | Verify under MySQL concurrency |
 | Email state and ambiguity | PARTIAL | `backend/emailer.py`, `workers/runner.py`, and tests cover consent re-check, opt-out suppression, and ambiguous-send action-required state | Run approved provider sandbox and bounce/suppression tests |
 | Duplicate notification creation | PARTIAL | Deterministic dedupe lookup; no unique `(user_id, dedupe_key)` constraint | Run read-only duplicate diagnostic, then decide migration |
-| Worker/retry reliability | PARTIAL | `workers/runner.py`, bounded task attempts | Verify broker, multi-worker crash recovery, and queue monitoring |
+| Worker/retry reliability | PARTIAL | `workers/runner.py`, bounded task attempts, opt-out/inactive-account suppression | Verify broker, multi-worker crash recovery, and queue monitoring |
 
 ## Prompt 158 — audit trails and security events
 
