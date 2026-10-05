@@ -96,6 +96,20 @@ def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends
     }
 
 
+@router.get("/admin/analytics/sources")
+def recruitment_source_attribution(days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)):
+    cutoff = m.utcnow() - timedelta(days=days)
+    rows = db.execute(
+        select(m.Source.adapter, func.count(func.distinct(m.Application.id)))
+        .join(m.JobSource, m.JobSource.source_id == m.Source.id)
+        .join(m.Application, m.Application.job_id == m.JobSource.job_id)
+        .where(m.Application.created_at >= cutoff)
+        .group_by(m.Source.adapter)
+        .order_by(func.count(func.distinct(m.Application.id)).desc())
+    ).all()
+    return {"days": days, "sources": [{"source": source, "applications": count} for source, count in rows]}
+
+
 @router.get("/scheduler")
 def schedules(user=Depends(current_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Schedule).where(m.Schedule.user_id == user.id)).all()]

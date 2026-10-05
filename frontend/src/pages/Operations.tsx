@@ -1016,6 +1016,7 @@ export function Admin() {
   const productEvents = useQuery<{ events: Row[] }>("/admin/analytics/events");
   const delivery = useQuery<{ statuses: Record<string, number>; oldest_pending_at: string | null; failed: number }>("/admin/analytics/notification-delivery");
   const funnel = useQuery<{ counts: Record<string, number>; conversion: Record<string, number> }>("/admin/analytics/funnel");
+  const sources = useQuery<{ sources: Array<{ source: string; applications: number }> }>("/admin/analytics/sources");
   const { act, busy } = useAction();
   const [tab, setTab] = useState("audit");
   if (!user.is_admin)
@@ -1067,6 +1068,9 @@ export function Admin() {
       <Panel title="Recruitment funnel" subtitle="Current application outcomes for the last 90 days, aggregated across the platform.">
         <div className="stats-grid compact-grid"><div><strong className="stat-value">{funnel.data?.counts?.SUBMITTED ?? 0}</strong><p className="muted">Submitted</p></div><div><strong className="stat-value">{funnel.data?.counts?.INTERVIEW_APPROVED ?? 0}</strong><p className="muted">Interviews</p></div><div><strong className="stat-value">{funnel.data?.counts?.HIRED ?? 0}</strong><p className="muted">Hired</p></div></div>
         <p className="field-note">Hired from submitted: {funnel.data?.conversion?.hired_from_submitted ?? 0}% · Shortlisted: {funnel.data?.conversion?.shortlisted_from_submitted ?? 0}%</p>
+      </Panel>
+      <Panel title="Application sources" subtitle="Distinct applications attributed to configured job-source adapters.">
+        {sources.data?.sources?.length ? <div className="table-wrap"><table><thead><tr><th>Source</th><th>Applications</th></tr></thead><tbody>{sources.data.sources.slice(0, 8).map((item) => <tr key={item.source}><td>{item.source}</td><td>{item.applications}</td></tr>)}</tbody></table></div> : <Empty title="No source attribution yet" text="Applications will be attributed when imported jobs have source mappings." />}
       </Panel>
       <Panel>
         <LoadState
