@@ -29,6 +29,7 @@ export function AgencyDashboard() {
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("RECRUITER");
+  const [invitationLink, setInvitationLink] = useState("");
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
     await send(`/agency/applications/${application.id}/decision`, { status, reason });
     applications.reload();
@@ -83,8 +84,9 @@ export function AgencyDashboard() {
         <div className="form-grid compact-grid">
           <Field label="Invite by email"><input type="email" placeholder="recruiter@example.com" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} /></Field>
           <Field label="Role"><select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}><option value="RECRUITER">Recruiter</option><option value="MANAGER">Manager</option></select></Field>
-          <Button disabled={!inviteEmail} busy={busy} onClick={() => act(async () => { await send("/agency/invitations", { email: inviteEmail, role: inviteRole }, "POST"); setInviteEmail(""); members.reload(); }, "Invitation created")}>Send invitation</Button>
+          <Button disabled={!inviteEmail} busy={busy} onClick={() => act(async () => { const result = await send("/agency/invitations", { email: inviteEmail, role: inviteRole }, "POST"); setInvitationLink(`${window.location.origin}/agency/invitations/${result.token}`); setInviteEmail(""); members.reload(); }, "Invitation created")}>Send invitation</Button>
         </div>
+        {invitationLink && <div className="info-strip compact"><strong>Invitation link</strong><input aria-label="Invitation link" readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><Button variant="secondary" onClick={() => navigator.clipboard?.writeText(invitationLink)}>Copy link</Button></div>}
         {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
       </Panel>
 
