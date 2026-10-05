@@ -175,6 +175,16 @@ def execute_task(task_id):
                     quota(db, task.user_id, "emails", settings().email_daily_limit)
                     db.commit()
                     deliver(db, email)
+            elif task.kind == "notification_email":
+                from backend.notification_email import deliver as deliver_notification
+
+                notification = db.get(m.Notification, task.target_id)
+                delivery = db.scalar(select(m.NotificationDelivery).where(m.NotificationDelivery.notification_id == task.target_id, m.NotificationDelivery.channel == "EMAIL"))
+                user = db.get(m.User, task.user_id)
+                if not notification or not delivery or delivery.status != "PENDING" or not user:
+                    raise ValueError("Notification delivery record is unavailable")
+                deliver_notification(user.email, notification.title, notification.body)
+                delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
             elif task.kind == "workflow":
                 from backend.workflow_engine import execute_workflow
 
