@@ -573,6 +573,7 @@ def system_health(user=Depends(current_user), db=Depends(get_db)):
         "database": "UP",
         "database_engine": db.bind.dialect.name,
         "storage_backend": settings().storage_backend,
+        "antivirus": "CONFIGURED" if settings().antivirus_command.strip() else "DETERMINISTIC_ONLY",
         "redis": redis_status,
         "worker": "UP" if heartbeats.get("worker", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",
         "scheduler": "UP" if heartbeats.get("scheduler", cutoff) > cutoff else "NO_RECENT_HEARTBEAT",

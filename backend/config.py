@@ -57,6 +57,8 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires an HTTPS origin")
             if self.storage_backend != "s3" or not self.s3_bucket or not self.s3_region:
                 raise ValueError("Production requires configured S3-compatible object storage")
+            if not self.antivirus_command.strip():
+                raise ValueError("Production requires a configured antivirus scanner command")
         if not self.storage_path.is_absolute():
             self.storage_path = ROOT / self.storage_path
         return self
