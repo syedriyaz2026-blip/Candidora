@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from backend import models as m
 from backend.db import SessionLocal
@@ -59,7 +59,29 @@ def tick(db):
     publish_daily_summaries(db)
     publish_saved_search_alerts(db)
     publish_interview_reminders(db)
+    enforce_product_event_retention(db)
     return runs
+
+
+def enforce_product_event_retention(db, now=None):
+    """Delete only privacy-safe analytics events after each user's chosen period."""
+    now = now or m.utcnow()
+    settings = db.scalars(select(m.SystemSetting).where(m.SystemSetting.key == "privacy")).all()
+    removed = 0
+    for preference in settings:
+        days = int((preference.value or {}).get("retention_days", 365))
+        cutoff = now - timedelta(days=max(30, min(days, 3650)))
+        result = db.execute(
+            delete(m.Audit).where(
+                m.Audit.user_id == preference.user_id,
+                m.Audit.action.like("product.%"),
+                m.Audit.created_at < cutoff,
+            )
+        )
+        removed += result.rowcount or 0
+    if removed:
+        db.commit()
+    return removed
 
 
 def publish_interview_reminders(db, now=None):
