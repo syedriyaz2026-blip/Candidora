@@ -339,8 +339,12 @@ def schedule_interview(application_id: str, session_id: str, data: s.InterviewSc
     session, _, _ = candidate_session(db, application_id, user.id, session_id)
     if session.status not in {"AUTHORIZED", "SCHEDULED"}:
         raise HTTPException(409, "This interview cannot be scheduled")
+    had_calendar_sync = bool((session.evidence or {}).get("calendar_sync"))
     session.scheduled_for = data.scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
     session.status = "SCHEDULED"
+    if had_calendar_sync:
+        session.evidence = {key: value for key, value in session.evidence.items() if key != "calendar_sync"}
+        add_event(db, session, "CALENDAR_SYNC_INVALIDATED", user.id, {"reason": "interview_rescheduled"})
     add_event(db, session, "SCHEDULED", user.id, {"scheduled_for": data.scheduled_for.isoformat()})
     db.commit()
     return public(session)
