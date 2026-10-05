@@ -586,6 +586,13 @@ export function Dashboard() {
             </div>
           </Panel>
         </div>
+        <Panel title="Application pulse" subtitle="Your most recent application updates." action={<SectionLink to="/applications">Open applications</SectionLink>}>
+          {data?.application_timeline?.length ? <div className="timeline">
+            {data.application_timeline.slice(0, 5).map((item: Row) => <Link to={`/applications/${item.id}`} className="timeline-item" key={item.id}>
+              <span className="timeline-dot" /><div><strong>{item.job_title}</strong><small>{item.company} · {String(item.status).replaceAll("_", " ")}</small></div><time>{date(item.updated_at, true)}</time>
+            </Link>)}
+          </div> : <Empty title="No applications yet" text="Shortlist a job to start tracking your application journey." />}
+        </Panel>
         <Panel
           title="Behind the scenes"
           subtitle="Your latest automation runs, all in one place."

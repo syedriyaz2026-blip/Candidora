@@ -271,7 +271,17 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
         ],
         "profile_status": {"complete": bool(profile and profile.data.get("full_name") and profile.data.get("email"))},
         "resume_status": {"count": len(resumes), "default": next((public(row) for row in resumes if row.is_default), None)},
-        "application_timeline": [{"id": row.id, "job_id": row.job_id, "status": row.status, "updated_at": row.updated_at} for row in applications],
+        "application_timeline": [
+            {
+                "id": row.id,
+                "job_id": row.job_id,
+                "job_title": (db.get(m.Job, row.job_id).title if db.get(m.Job, row.job_id) else "Job"),
+                "company": (db.get(m.Job, row.job_id).company if db.get(m.Job, row.job_id) else ""),
+                "status": row.status,
+                "updated_at": row.updated_at,
+            }
+            for row in applications
+        ],
         "upcoming_interviews": [public(row) for row in sessions if row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}],
         "completed_rounds": [public(row) for row in sessions if row.status in {"COMPLETED", "AWAITING_REVIEW"}],
         "offers_hiring": [{"id": row.id, "job_id": row.job_id, "status": row.status} for row in applications if row.status in {"OFFER", "HIRED"}],
