@@ -241,7 +241,9 @@ export function Jobs() {
   const query = useQuery("/jobs?" + params.toString());
   const roles = useQuery<Row[]>("/roles");
   const sources = useQuery<Row[]>("/sources");
-  const savedSearches = useQuery<{ items: { name: string; query: string }[] }>("/saved-searches");
+  const savedSearches = useQuery<{
+    items: { name: string; query: string; alert_enabled?: boolean; frequency?: "daily" | "weekly" }[];
+  }>("/saved-searches");
   const { act } = useAction();
   const [searchText, setSearchText] = useState(params.get("q") || "");
   const set = (key: string, value: string) => {
@@ -262,10 +264,17 @@ export function Jobs() {
   const saveView = () => {
     const name = window.prompt("Name this saved view", "My job search");
     if (!name?.trim()) return;
+    const alertEnabled = window.confirm(
+      "Would you like Candidora to notify you when this search has matching jobs?",
+    );
+    const frequency = alertEnabled
+      ? window.prompt("Alert frequency: enter daily or weekly", "daily")?.toLowerCase()
+      : undefined;
+    if (alertEnabled && frequency !== "daily" && frequency !== "weekly") return;
     const current = savedSearches.data?.items || [];
     const next = [
       ...current.filter((view) => view.name.toLowerCase() !== name.trim().toLowerCase()),
-      { name: name.trim(), query: params.toString() },
+      { name: name.trim(), query: params.toString(), ...(alertEnabled ? { alert_enabled: true, frequency } : {}) },
     ].slice(-5);
     act(async () => {
       await send("/saved-searches", next, "PUT");
