@@ -99,6 +99,33 @@ export function Dashboard() {
     },
   ];
   const focusComplete = focusItems.filter((item) => focusDone[item.id]).length;
+  const setupSteps = [
+    {
+      label: "Complete your profile",
+      detail: "Help Candidora understand your direction.",
+      done: Boolean(data?.profile_status?.complete),
+      href: "/profile",
+    },
+    {
+      label: "Add a resume",
+      detail: "Give each role evidence to work with.",
+      done: Boolean(data?.resume_status?.count),
+      href: "/resumes",
+    },
+    {
+      label: "Create a role",
+      detail: "Set the kind of opportunity you want.",
+      done: Boolean(roles.data?.length),
+      href: "/roles/new",
+    },
+    {
+      label: "Review your first matches",
+      detail: "See the opportunities that fit your direction.",
+      done: Boolean(data?.jobs_total),
+      href: "/jobs",
+    },
+  ];
+  const setupComplete = setupSteps.filter((step) => step.done).length;
   const toggleFocus = (id: string) => {
     const next = { ...focusDone, [id]: !focusDone[id] };
     setFocusDone(next);
@@ -153,6 +180,30 @@ export function Dashboard() {
           Demo workspace · All seeded companies, activity, and outcomes are
           illustrative. No seeded application or email was submitted.
         </div>
+      )}
+      {setupComplete < setupSteps.length && (
+        <section className="setup-card" aria-labelledby="setup-title">
+          <div className="setup-card-heading">
+            <div>
+              <div className="eyebrow">A CLEARER FIRST SESSION</div>
+              <h2 id="setup-title">Get your workspace ready</h2>
+              <p>Four small steps make your matches more useful.</p>
+            </div>
+            <strong className="setup-progress">{setupComplete}/{setupSteps.length}</strong>
+          </div>
+          <div className="setup-steps">
+            {setupSteps.map((step, index) => (
+              <Link className={`setup-step ${step.done ? "done" : ""}`} to={step.href} key={step.label}>
+                <span className="setup-step-number">{step.done ? <Check size={15} /> : index + 1}</span>
+                <span>
+                  <strong>{step.label}</strong>
+                  <small>{step.done ? "Complete" : step.detail}</small>
+                </span>
+                {!step.done && <ChevronRight size={16} />}
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
       <div className="stats-grid">
         <Panel title="Profile & resume"><strong className="stat-value">{data?.profile_status?.complete ? "Ready" : "Needs attention"}</strong><p className="muted">{data?.resume_status?.count ?? 0} active resume(s)</p></Panel>
