@@ -99,6 +99,7 @@ export function Roles() {
                       : "Manual approval"}
                 </span>
               </div>
+              <RoleSkillsGap roleId={role.id} />
               <div className="chips">
                 {(role.config.required_skills || [])
                   .slice(0, 5)
@@ -215,6 +216,12 @@ export function Roles() {
       )}
     </>
   );
+}
+
+function RoleSkillsGap({ roleId }: { roleId: string }) {
+  const gap = useQuery<{ coverage: number; missing: string[] }>(`/roles/${roleId}/skills-gap`);
+  if (!gap.data) return null;
+  return <p className="field-note">Skill coverage: <strong>{gap.data.coverage}%</strong>{gap.data.missing.length ? ` · Missing: ${gap.data.missing.slice(0, 3).join(", ")}` : " · No configured gaps"}</p>;
 }
 
 const defaults = {
