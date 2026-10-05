@@ -34,7 +34,4 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_consent_records_user_purpose_created", table_name="consent_records")
-    op.drop_index("ix_consent_records_created_at", table_name="consent_records")
-    op.drop_index("ix_consent_records_user_id", table_name="consent_records")
     op.drop_table("consent_records")
