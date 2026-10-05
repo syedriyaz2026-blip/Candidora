@@ -7,7 +7,7 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Candidate onboarding | Dashboard setup checklist added in `frontend/src/pages/Dashboard.tsx` | Implemented locally |
 | Application timeline | `ApplicationEvent`, detailed application API, and timeline UI in `Jobs.tsx` | Existing and usable |
 | Agency pipeline | Configurable stages, grouped pipeline API, stage movement, decisions, offers | Existing and usable |
-| Interview workflow | Candidate and agency sessions, consent/readiness history, completion evidence, agency review, candidate/agency calendar export, and scheduler reminders | Partial; provider calendar synchronization remains |
+| Interview workflow | Candidate and agency sessions, consent/readiness history, completion evidence, agency review, candidate/agency calendar export, provider sync, and scheduler reminders | Partial; live provider authorization remains unverified |
 | Matching explanations | Versioned deterministic score with matched/missing/uncertain evidence | Existing and usable |
 | Skills-gap guidance | Tenant-scoped role endpoint and per-role coverage display | Implemented |
 | Saved searches | Persisted candidate views plus scheduler-backed daily/weekly in-app alerts | Implemented; provider email delivery remains dependent on configured SMTP |
@@ -22,4 +22,4 @@ This audit prevents reimplementing capabilities already present in the repositor
 | Object storage | Encrypted local adapter plus configurable S3-compatible backend, ownership-checked six-minute download links, and backend-aware readiness checks | Partial; production credentials, bucket policy, and deployment verification remain |
 | Backup/restore automation | Operational documentation plus non-destructive encrypted-storage manifest generation and verification tools | Unverified; approved backup destination and isolated restore drill remain |
 
-The next implementation work should target the remaining foundations with the highest dependency fan-out: explicit consent history and retention policy enforcement beyond analytics events, provider calendar synchronization, production antivirus scanning, backup/restore drills, and operational monitoring. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.
+The next implementation work should target the remaining foundations with the highest dependency fan-out: explicit general-purpose consent history and retention policy enforcement beyond analytics events, production antivirus scanning, backup/restore drills, and operational monitoring. Existing timelines, pipelines, matching, notifications, and interviews should receive regression and operational hardening rather than duplicate screens.
