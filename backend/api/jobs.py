@@ -170,6 +170,24 @@ def contact_suggestions(job_id: str, user=Depends(candidate_user), db=Depends(ge
     return business_contacts(owned(db, m.Job, job_id, user.id))
 
 
+@router.get("/jobs/{job_id}/similar")
+def similar_jobs(job_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.user_id == user.id))
+    if not job:
+        job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED"))
+    if not job:
+        raise HTTPException(404, "Record not found")
+    terms = [term for term in job.title.split() if len(term) > 3][:4]
+    statement = select(m.Job).where(m.Job.id != job.id, m.Job.ignored.is_(False), (m.Job.user_id == user.id) | ((m.Job.posting_type == "AGENCY") & (m.Job.lifecycle_status == "PUBLISHED") & (m.Job.approval_status == "APPROVED")))
+    if job.details.get("work_mode"):
+        statement = statement.where(m.Job.details["work_mode"].as_string() == job.details["work_mode"])
+    if terms:
+        text_term = "%" + terms[0].replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(m.Job.title.ilike(text_term, escape="\\") | m.Job.company.ilike(text_term, escape="\\"))
+    rows = db.scalars(statement.order_by(m.Job.created_at.desc(), m.Job.id.desc()).limit(6)).all()
+    return [job_view(db, row) if row.user_id == user.id else public_agency_job_view(db, row, user.id) for row in rows]
+
+
 @router.post("/jobs/{job_id}/ignore")
 def ignore_job(job_id: str, user=Depends(candidate_user), db=Depends(get_db)):
     job = owned(db, m.Job, job_id, user.id)

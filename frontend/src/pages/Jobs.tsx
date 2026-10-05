@@ -580,6 +580,7 @@ function ContactSuggestions({ jobId }: { jobId: string }) {
 export function JobDetail() {
   const { id } = useParams();
   const query = useQuery<Row>("/jobs/" + id);
+  const similar = useQuery<Row[]>(id ? "/jobs/" + id + "/similar" : "");
   const savedJobs = useQuery<{ items: string[] }>("/saved-jobs");
   const [shortlist, setShortlist] = useState(false);
   const { act } = useAction();
@@ -744,6 +745,7 @@ export function JobDetail() {
                 </Panel>
               </div>
             </div>
+            {similar.data?.length ? <Panel title="Similar opportunities" subtitle="Other roles with a related focus and work mode."><div className="top-jobs">{similar.data.map((item) => <Link to={`/jobs/${item.id}`} className="top-job" key={item.id}><div className="top-job-main"><strong>{item.title}</strong><span>{item.company} · {item.location || "Location not listed"}</span></div><ChevronRight size={17} className="muted" /></Link>)}</div></Panel> : null}
             {shortlist && (
               <Shortlist
                 job={job}
