@@ -76,7 +76,7 @@ Observed results: Alembic head `i12345678901`; backend tests completed with the 
 | Upload bounds and traversal defense | PASS locally | `backend/api/resources.py`, `backend/main.py`, targeted tests | Add production content-signature policy if required |
 | Resume parser safety | PARTIAL | `backend/resume_parser.py`, targeted tests | Add isolated parser execution and dependency/resource hardening |
 | Tenant authorization | PASS locally | `owned(...)`, cross-user download/delete tests | Complete production role/resource matrix |
-| Malware/OCR/quarantine | MISSING | No scanner, quarantine, or OCR implementation | Define and implement a fail-closed scanning workflow |
+| Malware/OCR/quarantine | PARTIAL | Deterministic signature/executable gates plus optional bounded fail-closed antivirus command and quarantine status are implemented | Deploy and verify a production scanner; add isolated parser/OCR resource controls if those capabilities are enabled |
 | Storage consistency/retention | PARTIAL | Compensating upload unlink; delete unlink after commit | Add reconciliation, retention, purge verification, and recovery tests |
 
 ## Prompt 157 — notification reliability
@@ -84,7 +84,7 @@ Observed results: Alembic head `i12345678901`; backend tests completed with the 
 | Area | Status | Evidence | Remaining work |
 |---|---|---|---|
 | In-app event consistency | PASS locally | Business handlers, `notify()`, API notification tests | Verify under MySQL concurrency |
-| Email state and ambiguity | PARTIAL | `backend/emailer.py`, `tests/test_email.py` | Run approved provider sandbox and bounce/suppression tests |
+| Email state and ambiguity | PARTIAL | `backend/emailer.py`, `workers/runner.py`, and tests cover consent re-check, opt-out suppression, and ambiguous-send action-required state | Run approved provider sandbox and bounce/suppression tests |
 | Duplicate notification creation | PARTIAL | Deterministic dedupe lookup; no unique `(user_id, dedupe_key)` constraint | Run read-only duplicate diagnostic, then decide migration |
 | Worker/retry reliability | PARTIAL | `workers/runner.py`, bounded task attempts | Verify broker, multi-worker crash recovery, and queue monitoring |
 
