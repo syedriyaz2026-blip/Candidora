@@ -1062,7 +1062,7 @@ export function ApplicationDetail() {
                             }
                           }, "Interview session started")}>Start session</Button>
                           {interviewError && <p className="warning-note">{interviewError}</p>}
-                          {session.status === "SCHEDULED" && <a className="button secondary" href={`/api/applications/${id}/interviews/${session.id}/calendar.ics`}>Add to calendar</a>}
+                          {session.status === "SCHEDULED" && <div className="inline-actions"><a className="button secondary" href={`/api/applications/${id}/interviews/${session.id}/calendar.ics`}>Download calendar</a><Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); interviews.reload(); }, "Google Calendar event created")}>Sync Google Calendar</Button><Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); interviews.reload(); }, "Outlook Calendar event created")}>Sync Outlook</Button></div>}
                         </div>
                       ) : session.status === "IN_PROGRESS" ? (
                         <div className="inline-actions">
