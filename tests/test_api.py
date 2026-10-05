@@ -167,6 +167,24 @@ def test_resume_upload_encrypted_corrected_and_download(client, user, db):
     assert not (settings().storage_path / resume.storage_key).exists()
 
 
+def test_signed_resume_download_link_is_short_lived_and_authorized(client, user):
+    content = b"Riya Shah\n4 years of experience in Python\nSkills\nPython SQL"
+    uploaded = client.post("/api/resumes", files={"file": ("resume.txt", content, "text/plain")})
+    assert uploaded.status_code == 201
+    resume_id = uploaded.json()["id"]
+    issued = client.post(f"/api/resumes/{resume_id}/download-link")
+    assert issued.status_code == 200 and issued.json()["expires_in"] == 600
+    token = issued.json()["url"].rsplit("/", 1)[-1]
+    assert client.get("/api/resumes/download/" + token).content == content
+    with TestClient(app) as other:
+        register(other, "signed-link-boundary@example.com")
+        assert other.post(f"/api/resumes/{resume_id}/download-link").status_code == 404
+    import jwt
+    from backend.config import settings
+    expired = jwt.encode({"purpose": "resume_download", "sub": user["id"], "resume": resume_id, "exp": 1}, settings().jwt_secret, algorithm="HS256")
+    assert client.get("/api/resumes/download/" + expired).status_code == 404
+
+
 def test_private_resume_boundaries_reject_cross_tenant_api_access(client, user):
     uploaded = client.post(
         "/api/resumes",
