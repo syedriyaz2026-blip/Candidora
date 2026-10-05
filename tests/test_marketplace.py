@@ -1,9 +1,11 @@
+from sqlalchemy import select
+
 from backend import models as m
 from backend.api.agency import current_agency
 from backend.security import agency_membership, password_hasher
 
 
-def test_agency_review_public_board_and_candidate_application(client, db):
+def test_agency_review_public_board_and_candidate_application(client, db, monkeypatch):
     agency = client.post(
         "/api/auth/register",
         json={"email": "agency@example.com", "name": "Trusted Agency", "password": "Agency-password-31415!", "account_type": "agency"},
@@ -169,6 +171,12 @@ def test_agency_review_public_board_and_candidate_application(client, db):
     calendar = client.get(f"/api/agency/interviews/{sessions[1]['id']}/calendar.ics")
     assert calendar.status_code == 200 and "BEGIN:VCALENDAR" in calendar.text
     assert client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"}).status_code == 409
+    agency_user = db.scalar(select(m.User).where(m.User.email == "agency@example.com"))
+    db.add(m.Connection(user_id=agency_user.id, provider="google_calendar", status="CONNECTED", encrypted_secret="fixture"))
+    db.commit()
+    monkeypatch.setattr("backend.calendar_sync.create_event", lambda *args, **kwargs: {"id": "provider-event-1"})
+    synced = client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"})
+    assert synced.status_code == 200 and synced.json()["event_id"] == "provider-event-1"
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
