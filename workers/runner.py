@@ -222,6 +222,15 @@ def execute_task(task_id):
                 email = db.get(m.EmailMessage, task.target_id)
                 if email and email.status not in {"SENT", "ACTION_REQUIRED"}:
                     email.status, email.error = "FAILED", reason
+            if task.kind == "notification_email" and task.status == "DEAD":
+                delivery = db.scalar(
+                    select(m.NotificationDelivery).where(
+                        m.NotificationDelivery.notification_id == task.target_id,
+                        m.NotificationDelivery.channel == "EMAIL",
+                    )
+                )
+                if delivery:
+                    delivery.status, delivery.error, delivery.attempts = "FAILED", reason, task.attempts
             if task.status == "DEAD":
                 notify(db, task.user_id, "Automation needs attention", reason, "/automation", "error")
             db.commit()
