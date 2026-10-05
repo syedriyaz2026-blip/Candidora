@@ -29,7 +29,7 @@ The application is suitable for local development and controlled staging prepara
 | High | Monitoring/alerting not configured | Health/heartbeat code exists, but no metrics/alerts/aggregation | Configure API, DB, queue, worker, scheduler, disk, backup-age, and provider alerts |
 | High | Account recovery/MFA/key rotation incomplete | Recovery, email verification, MFA, and recovery-code paths are locally implemented; provider delivery and key-rotation procedure remain unverified | Validate provider delivery and approve a key-rotation/operator procedure |
 | Medium | Live providers unavailable | SMTP and OAuth client identifiers are absent | Use fixtures or controlled non-production credentials for live verification |
-| Medium | Browser authenticated E2E fixture unavailable | Existing demo E2E expects deleted `.runtime/demo-login.txt` | Create a disposable browser fixture that does not target user data |
+| Medium | Browser authenticated E2E not run in this local audit | CI seeds a disposable demo workspace and writes `.runtime/demo-login.txt`; this local session had no browser surface for screenshot or Playwright execution | Run the existing seeded E2E job in CI/staging and retain its screenshots/report |
 | Medium | Performance targets not defined/measured | Scaling plan proposes future SLOs; no load run was authorized | Define bounded workload and reviewable targets before claiming capacity |
 
 ## Data safety
