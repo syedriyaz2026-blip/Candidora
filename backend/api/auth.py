@@ -2,7 +2,7 @@ import time
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend import mfa
@@ -190,6 +190,23 @@ def logout(request: Request, response: Response, user=Depends(current_user), db=
     db.commit()
     response.delete_cookie("jobagent_session", path="/api")
     return {"ok": True}
+
+
+@router.post("/password")
+def change_password(data: s.PasswordChange, request: Request, user=Depends(current_user), db=Depends(get_db)):
+    if not password_hasher.verify(data.current_password, user.password_hash):
+        raise HTTPException(403, "Current password is incorrect")
+    if data.current_password == data.new_password:
+        raise HTTPException(422, "New password must be different")
+    user.password_hash = password_hasher.hash(data.new_password)
+    db.execute(
+        update(m.Session)
+        .where(m.Session.user_id == user.id, m.Session.id != request.state.session.id)
+        .values(revoked=True)
+    )
+    audit(db, user.id, "auth.password.changed", user.id)
+    db.commit()
+    return {"ok": True, "sessions_revoked": True}
 
 
 @router.get("/sessions")

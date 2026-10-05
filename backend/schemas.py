@@ -21,6 +21,11 @@ class Login(Input):
     password: str = Field(min_length=10, max_length=128)
 
 
+class PasswordChange(Input):
+    current_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
 class MfaCode(Input):
     code: str = Field(min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
     challenge: str | None = None

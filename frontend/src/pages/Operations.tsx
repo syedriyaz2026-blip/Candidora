@@ -689,6 +689,8 @@ export function Settings({
   const [weights, setWeights] = useState<Record<string, number>>({});
   const [deleting, setDeleting] = useState(false);
   const [password, setPassword] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [analyticsOptOut, setAnalyticsOptOut] = useState(false);
   const [retentionDays, setRetentionDays] = useState(365);
@@ -915,6 +917,9 @@ export function Settings({
             {mfaStatus.data?.enabled ? <div className="setting-row"><div><strong>MFA is enabled</strong><p>Authenticator verification is required when you sign in.</p></div><div className="inline-actions"><input aria-label="Disable MFA code" inputMode="numeric" pattern="[0-9]{6}" placeholder="6-digit code" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} /><Button variant="secondary" onClick={() => act(async () => { await send("/auth/mfa", { code: mfaCode }, "DELETE"); setMfaCode(""); mfaStatus.reload(); }, "MFA disabled")}>Disable</Button></div></div> : <>
               {!mfaSecret ? <Button variant="secondary" onClick={() => act(async () => { const result = await send("/auth/mfa/setup"); setMfaSecret(result.secret); setMfaBackupCodes(result.backup_codes || []); }, "MFA setup started")}>Set up authenticator</Button> : <div className="form-grid compact-grid"><p className="muted">Add this secret to your authenticator app: <strong>{mfaSecret}</strong></p>{mfaBackupCodes.length > 0 && <p className="muted">Save these one-time recovery codes securely: <strong>{mfaBackupCodes.join(", ")}</strong></p>}<Field label="Authenticator code"><input inputMode="numeric" pattern="[0-9]{6}" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} /></Field><Button onClick={() => act(async () => { await send("/auth/mfa/enable", { code: mfaCode }); setMfaSecret(""); setMfaBackupCodes([]); setMfaCode(""); mfaStatus.reload(); }, "MFA enabled")}>Confirm MFA</Button></div>}
             </>}
+          </Panel>
+          <Panel title="Change password" subtitle="Changing your password revokes other active sessions.">
+            <div className="form-grid compact-grid"><Field label="Current password"><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></Field><Button disabled={!currentPassword || newPassword.length < 10} busy={busy} onClick={() => act(async () => { await send("/auth/password", { current_password: currentPassword, new_password: newPassword }); setCurrentPassword(""); setNewPassword(""); }, "Password changed")}>Change password</Button></div>
           </Panel>
           <Panel title="Active sessions">
             {sessions.data?.map((session) => (
