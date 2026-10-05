@@ -72,6 +72,7 @@ export function AgencyDashboard() {
         <Panel title="Review queue"><strong className="stat-value">{dashboard.data?.applications_awaiting_review ?? "—"}</strong><p className="muted">Applications awaiting review</p></Panel>
         <Panel title="Interviews"><strong className="stat-value">{dashboard.data?.reports_awaiting_review ?? "—"}</strong><p className="muted">Reports awaiting review · Upcoming: {dashboard.data?.interviews_upcoming ?? "—"}</p></Panel>
         <Panel title="Recruiters"><UsersRound size={22} /><p className="muted">Membership management is backend-authorized.</p></Panel>
+        <Panel title="Funnel health"><strong className="stat-value">{dashboard.data?.conversion_rates?.hired_from_submitted ?? "—"}%</strong><p className="muted">Submitted applications reaching hire · Avg. time to hire: {dashboard.data?.average_time_to_hire_days == null ? "—" : `${dashboard.data.average_time_to_hire_days} days`}</p></Panel>
       </div>
 
       <Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">

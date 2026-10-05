@@ -289,6 +289,9 @@ def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
     jobs = db.scalars(select(m.Job).where(m.Job.agency_id == agency_id)).all()
     applications = db.scalars(select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
     sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
+    funnel = {status: sum(row.status == status for row in applications) for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "OFFER", "HIRED", "REJECTED", "WITHDRAWN"}}
+    hired = [row for row in applications if row.status == "HIRED"]
+    time_to_hire = [max(0, (row.updated_at - row.created_at).total_seconds() / 86400) for row in hired if row.updated_at and row.created_at]
     return {
         "jobs": {status: sum(row.lifecycle_status == status for row in jobs) for status in {"DRAFT", "PUBLISHED", "PAUSED", "CLOSED"}},
         "applicants": len(applications),
@@ -298,6 +301,12 @@ def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
         "interviews_completed": sum(row.status == "COMPLETED" for row in sessions),
         "reports_awaiting_review": sum(row.status == "AWAITING_REVIEW" for row in sessions),
         "stages": {status: sum(row.status == status for row in applications) for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "REJECTED", "HIRED"}},
+        "funnel": funnel,
+        "conversion_rates": {
+            "shortlisted_from_submitted": round(funnel["SHORTLISTED"] / funnel["SUBMITTED"] * 100, 1) if funnel["SUBMITTED"] else 0,
+            "hired_from_submitted": round(funnel["HIRED"] / funnel["SUBMITTED"] * 100, 1) if funnel["SUBMITTED"] else 0,
+        },
+        "average_time_to_hire_days": round(sum(time_to_hire) / len(time_to_hire), 1) if time_to_hire else None,
         "offers": sum(row.status == "OFFER" for row in applications),
         "hired": sum(row.status == "HIRED" for row in applications),
     }
