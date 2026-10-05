@@ -620,6 +620,9 @@ def sync_agency_interview_calendar(session_id: str, data: s.CalendarSyncInput, u
     agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
     if session.status != "SCHEDULED" or not session.scheduled_for:
         raise HTTPException(409, "Only scheduled interviews can be synced")
+    existing_sync = (session.evidence or {}).get("calendar_sync", {})
+    if existing_sync.get("provider") == data.provider and existing_sync.get("event_id"):
+        return {"synced": True, "already_synced": True, "provider": data.provider, "event_id": existing_sync["event_id"]}
     connection = db.scalar(select(m.Connection).where(m.Connection.user_id == user.id, m.Connection.provider == data.provider, m.Connection.status == "CONNECTED"))
     if not connection:
         raise HTTPException(409, "Connect the selected calendar provider before syncing")

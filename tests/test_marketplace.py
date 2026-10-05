@@ -177,6 +177,8 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     monkeypatch.setattr("backend.calendar_sync.create_event", lambda *args, **kwargs: {"id": "provider-event-1"})
     synced = client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"})
     assert synced.status_code == 200 and synced.json()["event_id"] == "provider-event-1"
+    repeated = client.post(f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"})
+    assert repeated.status_code == 200 and repeated.json()["already_synced"] is True
     client.post("/api/auth/logout")
     candidate_login = client.post("/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"})
     client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
