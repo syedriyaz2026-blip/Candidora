@@ -6,6 +6,7 @@ from datetime import timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from backend import models as m
@@ -580,6 +581,32 @@ def get_agency_interview(session_id: str, user=Depends(agency_user), db=Depends(
         "reviews": [public(review) for review in db.scalars(select(m.InterviewReview).where(m.InterviewReview.session_id == session.id).order_by(m.InterviewReview.created_at)).all()],
         "events": [public(event) for event in db.scalars(select(m.InterviewEvent).where(m.InterviewEvent.session_id == session.id).order_by(m.InterviewEvent.created_at)).all()],
     }
+
+
+@router.get("/agency/interviews/{session_id}/calendar.ics")
+def agency_interview_calendar(session_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    round_row = db.get(m.InterviewRound, session.round_id) if session else None
+    if not session or not application or not job or not job.agency_id or not round_row:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if session.status != "SCHEDULED" or not session.scheduled_for:
+        raise HTTPException(409, "Only scheduled interviews can be added to a calendar")
+    start = session.scheduled_for.replace(tzinfo=timezone.utc)
+    duration = int(round_row.config.get("duration_minutes") or 60)
+    end = start + timedelta(minutes=max(15, min(duration, 480)))
+    stamp = m.utcnow().replace(tzinfo=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    def escape(value):
+        return str(value or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    content = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Candidora//Interview//EN", "BEGIN:VEVENT",
+        f"UID:{session.id}@candidora", f"DTSTAMP:{stamp}", f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}",
+        f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}", f"SUMMARY:{escape('Candidora interview · ' + job.title)}",
+        f"DESCRIPTION:{escape(round_row.config.get('instructions') or 'Review interview instructions.')}", "END:VEVENT", "END:VCALENDAR", "",
+    ])
+    return Response(content, media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="candidora-interview-{session.id}.ics"'})
 
 
 @router.get("/admin/agencies")
