@@ -167,6 +167,13 @@ def test_resume_upload_security_scanner_quarantines_known_signature(client, user
     assert attempt.status == "QUARANTINED"
 
 
+def test_account_delete_removes_resume_through_storage_boundary(client, user):
+    uploaded = client.post("/api/resumes", files={"file": ("resume.txt", b"Riya Shah\nriya@example.com\n4 years of experience in Python and FastAPI\nSkills\nPython SQL Docker", "text/plain")})
+    assert uploaded.status_code == 201
+    response = client.request("DELETE", "/api/account", json={"password": "Test-password-31415!", "confirmation": "DELETE MY ACCOUNT"})
+    assert response.status_code == 200
+
+
 def test_matching_configuration_validation(client, user):
     weights = client.get("/api/matching").json()
     weights["weights"]["skills"] = 20

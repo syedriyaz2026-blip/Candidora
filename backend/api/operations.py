@@ -7,6 +7,7 @@ from sqlalchemy import case, func, select, text, update
 
 from backend import models as m
 from backend import schemas as s
+from backend import storage
 from backend.config import settings
 from backend.db import Base, get_db
 from backend.security import admin_user, audit, current_user, owned, password_hasher, public
@@ -613,6 +614,6 @@ def delete_account(data: DeleteAccount, response: Response, user=Depends(current
     db.delete(user)
     db.commit()
     for key in files:
-        (settings().storage_path / key).unlink(missing_ok=True)
+        storage.remove(key)
     response.delete_cookie("jobagent_session", path="/api")
     return {"ok": True}
