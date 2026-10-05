@@ -173,6 +173,8 @@ def test_email_verification_is_single_use(client, user, db):
     assert requested.status_code == 200
     setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"))
     assert setting and setting.value.get("digest")
+    verification_notice = db.scalar(select(m.Notification).where(m.Notification.user_id == user["id"], m.Notification.category == "account"))
+    assert verification_notice and len(verification_notice.href) > 200
     import jwt
 
     from backend.config import settings

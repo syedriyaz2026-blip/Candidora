@@ -441,7 +441,7 @@ class Notification(Owned, Base):
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(40), default="info")
-    href: Mapped[str] = mapped_column(String(200), default="/dashboard")
+    href: Mapped[str] = mapped_column(String(2048), default="/dashboard")
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     dedupe_key: Mapped[str | None] = mapped_column(String(160), default=None, nullable=True, index=True)
 
