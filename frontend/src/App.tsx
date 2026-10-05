@@ -67,6 +67,7 @@ const Notifications = lazy(() => import("./pages/Operations").then((m) => ({ def
 const Scheduler = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Scheduler })));
 const Settings = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Settings })));
 const AgencyDashboard = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyDashboard })));
+const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyInvitation })));
 
 const navigation = [
   {
@@ -619,6 +620,7 @@ export default function App() {
               <Route path="/companies" element={<RoleGate user={user} allowed={["candidate"]}><Companies /></RoleGate>} />
               <Route path="/notifications" element={<RoleGate user={user} allowed={["candidate", "agency", "super_admin"]}><Notifications /></RoleGate>} />
               <Route path="/agency" element={<RoleGate user={user} allowed={["agency"]}><AgencyDashboard /></RoleGate>} />
+              <Route path="/agency/invitations/:token" element={<RoleGate user={user} allowed={["agency"]}><AgencyInvitation /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}

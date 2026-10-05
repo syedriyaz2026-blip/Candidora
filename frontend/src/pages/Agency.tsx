@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { Plus, UsersRound } from "lucide-react";
 import { send } from "../api";
 import type { Row } from "../api";
@@ -185,4 +186,11 @@ export function AgencyDashboard() {
       </Panel>
     </div>
   );
+}
+
+export function AgencyInvitation() {
+  const { token } = useParams();
+  const navigate = useNavigate();
+  const { act, busy } = useAction();
+  return <div className="page-stack"><PageHeader eyebrow="AGENCY INVITATION" title="Join an agency workspace" description="Accept this invitation to collaborate with the recruiting team." /><Panel title="Ready to join?"><Button busy={busy} onClick={() => act(async () => { await send(`/agency/invitations/${token}/accept`, undefined, "POST"); navigate("/agency"); }, "Invitation accepted")}>Accept invitation</Button></Panel></div>;
 }
