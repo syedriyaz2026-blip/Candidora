@@ -340,6 +340,8 @@ def submit_application(application_id: str, user=Depends(company_user), db=Depen
     row = owned(db, m.Application, application_id, user.id)
     if row.status not in {"SHORTLISTED", "INFO_REQUESTED"}:
         raise HTTPException(409, "This application cannot be submitted from its current state")
+    if row.match_decision == "NOT_ELIGIBLE":
+        raise HTTPException(409, "The current match is below the eligibility threshold; request manual review first")
     job = db.get(m.Job, row.job_id)
     if (
         not job
