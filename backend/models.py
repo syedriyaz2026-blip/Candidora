@@ -889,7 +889,11 @@ class Subscription(Record, Base):
     )
     subscriber_type: Mapped[str] = mapped_column(String(20), index=True)  # organization, agency, user
     subscriber_id: Mapped[str] = mapped_column(String(36), index=True)
-    plan_id: Mapped[str] = mapped_column(ForeignKey("subscription_plans.id", ondelete="SET NULL"), index=True)
+    plan_id: Mapped[str | None] = mapped_column(
+        ForeignKey("subscription_plans.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     status: Mapped[str] = mapped_column(
         String(30), default="ACTIVE", index=True
     )  # ACTIVE, PAST_DUE, CANCELLED, TRIAL, EXPIRED
