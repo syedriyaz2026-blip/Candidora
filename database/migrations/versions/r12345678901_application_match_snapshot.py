@@ -1,8 +1,7 @@
 """Persist the explainable match decision used for an application."""
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "r12345678901"
 down_revision = "q12345678901"
