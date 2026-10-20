@@ -679,9 +679,7 @@ def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
     """PII-free funnel metrics for the owning company organization."""
     if user.account_type != "company" or not user.organization_id:
         raise HTTPException(403, "Company access required")
-    jobs = db.scalars(
-        select(m.Job).where(m.Job.organization_id == user.organization_id)
-    ).all()
+    jobs = db.scalars(select(m.Job).where(m.Job.organization_id == user.organization_id)).all()
     applications = db.scalars(
         select(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
@@ -693,7 +691,10 @@ def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
     }
     submitted = funnel["SUBMITTED"]
     return {
-        "jobs": {status: sum(row.lifecycle_status == status for row in jobs) for status in {"DRAFT", "PENDING_REVIEW", "PUBLISHED", "PAUSED", "CLOSED", "EXPIRED"}},
+        "jobs": {
+            status: sum(row.lifecycle_status == status for row in jobs)
+            for status in {"DRAFT", "PENDING_REVIEW", "PUBLISHED", "PAUSED", "CLOSED", "EXPIRED"}
+        },
         "applicants": len(applications),
         "funnel": funnel,
         "conversion_rates": {

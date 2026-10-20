@@ -341,7 +341,11 @@ def create_application(db, user_id, job_id, role_id):
         application,
         "SHORTLISTED",
         "Added to the application center. No external submission made."
-        + (" Matching requires human review before submission." if application.match_decision == "MANUAL_REVIEW" else ""),
+        + (
+            " Matching requires human review before submission."
+            if application.match_decision == "MANUAL_REVIEW"
+            else ""
+        ),
     )
     from backend.workflow_engine import trigger_workflows
 
