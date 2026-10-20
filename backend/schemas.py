@@ -482,6 +482,7 @@ class AgencyJobInput(Input):
     certifications: list[str] = Field(default_factory=list, max_length=100)
     vacancies: int | None = Field(default=None, ge=1, le=100000)
     recruiter_contact: EmailStr | None = None
+    round1_mode: Literal["AI", "VIRTUAL"] = "VIRTUAL"
     submit_for_review: bool = False
     client_organization_id: str | None = None
 

@@ -117,6 +117,7 @@ def job_values(data: s.AgencyJobInput):
             "experience_max": data.experience_max,
             "mandatory_skill_proficiency": data.mandatory_skill_proficiency,
             "preferred_skill_proficiency": data.preferred_skill_proficiency,
+            "round1_mode": data.round1_mode,
         },
     }
 

@@ -11,7 +11,7 @@ from backend.api.agency import agency_job_view, clean_url, job_values
 from backend.db import get_db
 from backend.matching import analyze_job_description
 from backend.recruitment_policy import enforce_posting_limit
-from backend.security import audit, company_user
+from backend.security import audit, company_user, public
 from backend.services import rescore_job_applications
 
 router = APIRouter(prefix="/api/company", tags=["Company hiring"])
@@ -178,3 +178,78 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
         }
         for row in rows
     ]
+
+
+@router.put("/jobs/{job_id}/recruitment-workflow")
+def configure_company_recruitment_workflow(
+    job_id: str, data: s.RecruitmentWorkflowInput, user=Depends(company_user), db=Depends(get_db)
+):
+    """Configure the same auditable stage workflow for company-owned jobs."""
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    existing = db.scalars(select(m.RecruitmentStage).where(m.RecruitmentStage.job_id == job.id)).all()
+    by_key = {stage.key.casefold(): stage for stage in existing}
+    for stage in existing:
+        stage.active = False
+    active = []
+    for item in data.stages:
+        stage = by_key.get(item.key.casefold()) or m.RecruitmentStage(job_id=job.id, key=item.key)
+        stage.position, stage.key, stage.name = item.position, item.key, item.name
+        stage.stage_type, stage.config, stage.active = item.stage_type, item.config, True
+        db.add(stage)
+        active.append(stage)
+    db.flush()
+    first = min(active, key=lambda stage: stage.position)
+    for application in db.scalars(select(m.Application).where(m.Application.job_id == job.id)).all():
+        current = db.get(m.RecruitmentStage, application.stage_id) if application.stage_id else None
+        if not current or not current.active:
+            application.stage_id = first.id
+    audit(db, user.id, "company.recruitment_workflow.updated", job.id, stages=[stage.key for stage in active])
+    db.commit()
+    return {"job_id": job.id, "stages": [public(stage) for stage in sorted(active, key=lambda item: item.position)]}
+
+
+@router.put("/jobs/{job_id}/interview-workflow")
+def configure_company_interview_workflow(
+    job_id: str, data: s.InterviewWorkflowInput, user=Depends(company_user), db=Depends(get_db)
+):
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    existing = db.scalars(select(m.InterviewRound).where(m.InterviewRound.job_id == job.id)).all()
+    for row in existing:
+        row.active = False
+    for item in data.rounds:
+        row = next((candidate for candidate in existing if candidate.position == item.position), None)
+        if not row:
+            row = m.InterviewRound(job_id=job.id, position=item.position)
+            db.add(row)
+        row.name, row.interview_type, row.config, row.active = item.name, item.interview_type, item.config, True
+    audit(db, user.id, "company.interview_workflow.updated", job.id, note=f"{len(data.rounds)} rounds configured")
+    db.commit()
+    return {
+        "job_id": job.id,
+        "rounds": [
+            public(row)
+            for row in db.scalars(
+                select(m.InterviewRound)
+                .where(m.InterviewRound.job_id == job.id, m.InterviewRound.active.is_(True))
+                .order_by(m.InterviewRound.position)
+            ).all()
+        ],
+    }
