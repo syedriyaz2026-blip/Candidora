@@ -40,7 +40,25 @@ def report(db, now=None) -> dict[str, list[dict]]:
                     "retention_days": days,
                 }
             )
-    return {"accounts": accounts, "resumes": resumes}
+    interview_evidence = []
+    for report_row in db.scalars(select(m.InterviewReport)).all():
+        session = db.get(m.InterviewSession, report_row.session_id)
+        application = db.get(m.Application, session.application_id) if session else None
+        if not application or application.user_id in held_users:
+            continue
+        days = settings.get(application.user_id, 365)
+        cutoff = now - timedelta(days=days)
+        if report_row.created_at <= cutoff:
+            interview_evidence.append(
+                {
+                    "report_id": report_row.id,
+                    "session_id": report_row.session_id,
+                    "user_id": application.user_id,
+                    "eligible_after": cutoff.isoformat(),
+                    "retention_days": days,
+                }
+            )
+    return {"accounts": accounts, "resumes": resumes, "interview_evidence": interview_evidence}
 
 
 def purge_expired_resumes(db, now=None) -> list[str]:
@@ -55,3 +73,28 @@ def purge_expired_resumes(db, now=None) -> list[str]:
     for cleanup in cleanups:
         storage_cleanup.process(db, cleanup.id)
     return [row.id for row in rows]
+
+
+def purge_expired_interview_evidence(db, now=None) -> list[str]:
+    """Redact old interview evidence while retaining an auditable report shell."""
+    result = report(db, now=now)
+    redacted = []
+    for item in result["interview_evidence"]:
+        report_row = db.get(m.InterviewReport, item["report_id"])
+        session = db.get(m.InterviewSession, item["session_id"])
+        if not report_row:
+            continue
+        report_row.questions = []
+        report_row.responses = {}
+        report_row.assessment_results = {}
+        report_row.evidence = {"retention_redacted": True}
+        report_row.unanswered = []
+        report_row.technical_errors = []
+        report_row.ai_summary = ""
+        if session:
+            session.evidence = {"retention_redacted": True}
+            session.result = {}
+        redacted.append(report_row.id)
+    if redacted:
+        db.commit()
+    return redacted

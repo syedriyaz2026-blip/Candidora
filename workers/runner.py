@@ -13,7 +13,7 @@ from backend.config import settings
 from backend.db import SessionLocal
 from backend.emailer import deliver
 from backend.outreach_drafts import draft_for_match
-from backend.retention import purge_expired_resumes
+from backend.retention import purge_expired_interview_evidence, purge_expired_resumes
 from backend.schemas import JobInput
 from backend.services import (
     create_application,
@@ -41,9 +41,10 @@ def run_retention_if_due(now=None):
         return []
     with SessionLocal() as db:
         deleted = purge_expired_resumes(db, now=now)
+        redacted = purge_expired_interview_evidence(db, now=now)
     _last_retention_run = now
-    logger.info("retention sweep completed deleted_resumes=%s", len(deleted))
-    return deleted
+    logger.info("retention sweep completed deleted_resumes=%s redacted_interviews=%s", len(deleted), len(redacted))
+    return deleted + redacted
 
 
 def discovery(db, run):
