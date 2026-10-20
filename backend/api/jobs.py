@@ -600,14 +600,11 @@ def start_interview(
     )
     if requires_media and not data.consent:
         raise HTTPException(422, "Explicit interview consent is required before requesting device access")
-    # Existing workflows remain compatible; new AI rounds can opt into the
-    # mandatory disclosure gate explicitly in their round configuration.
-    if (
-        round_row.interview_type == "AI"
-        and round_row.config.get("ai_disclosure_required", False)
-        and not data.ai_disclosure_consent
-    ):
-        raise HTTPException(422, "AI screening disclosure consent is required before starting this interview")
+    if round_row.interview_type == "AI":
+        if not data.consent:
+            raise HTTPException(422, "Explicit consent is required before starting an AI screening")
+        if not data.ai_disclosure_consent:
+            raise HTTPException(422, "AI screening disclosure consent is required before starting this interview")
     if requires_media and not data.readiness.get("ready"):
         raise HTTPException(422, "Browser and device readiness must be confirmed before starting")
     session.status = "IN_PROGRESS"

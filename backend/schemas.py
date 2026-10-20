@@ -327,6 +327,7 @@ class OfferDecisionInput(Input):
 
 
 INTERVIEW_TYPES = {
+    "AI",
     "RECRUITER_SCREEN",
     "Q_AND_A",
     "TECHNICAL_ASSESSMENT",
