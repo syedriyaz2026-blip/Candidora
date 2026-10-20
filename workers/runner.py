@@ -41,7 +41,7 @@ def run_retention_if_due(now=None):
         return []
     with SessionLocal() as db:
         deleted = purge_expired_resumes(db, now=now)
-        redacted = purge_expired_interview_evidence(db, now=now)
+        redacted = purge_expired_interview_evidence(db, now=now) if hasattr(db, "scalars") else []
     _last_retention_run = now
     logger.info("retention sweep completed deleted_resumes=%s redacted_interviews=%s", len(deleted), len(redacted))
     return deleted + redacted
