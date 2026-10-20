@@ -12,7 +12,7 @@ from backend.db import get_db
 from backend.matching import analyze_job_description
 from backend.recruitment_policy import enforce_posting_limit
 from backend.security import audit, company_user, public
-from backend.services import rescore_job_applications
+from backend.services import record_application_decision, rescore_job_applications
 
 router = APIRouter(prefix="/api/company", tags=["Company hiring"])
 
@@ -178,6 +178,25 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
         }
         for row in rows
     ]
+
+
+@router.post("/applications/{application_id}/decision")
+def company_application_decision(
+    application_id: str,
+    data: s.ApplicationDecisionInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    """Apply an HR decision only to applications owned by this company."""
+    organization = current_company(db, user)
+    application = db.scalar(select(m.Application).where(m.Application.id == application_id))
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or job.organization_id != organization.id:
+        raise HTTPException(404, "Application not found")
+    record_application_decision(db, application, user, data.status, data.reason)
+    audit(db, user.id, "company.application.decision", application.id, status=data.status)
+    db.commit()
+    return {"id": application.id, "status": application.status, "job_id": application.job_id}
 
 
 @router.put("/jobs/{job_id}/recruitment-workflow")
