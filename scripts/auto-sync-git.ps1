@@ -29,7 +29,13 @@ function Test-Checks {
 
 function Sync-Repository {
   $status = Get-WorktreeSignature
-  if ([string]::IsNullOrWhiteSpace($status)) { return $false }
+  $ahead = [int]((git rev-list --count origin/main..HEAD 2>$null) | Select-Object -Last 1)
+  if ([string]::IsNullOrWhiteSpace($status) -and $ahead -le 0) { return $false }
+  if ([string]::IsNullOrWhiteSpace($status) -and $ahead -gt 0) {
+    Invoke-Git @("push", "origin", "HEAD:main")
+    Write-Host "[$(Get-Date -Format s)] Pushed pending commits to origin/main."
+    return $true
+  }
   Write-Host "[$(Get-Date -Format s)] Changes detected; waiting for checks..."
   if (-not (Test-Checks)) { Write-Warning "Checks failed; changes were not committed or pushed."; return $false }
   Invoke-Git @("add", "-A")
@@ -54,12 +60,18 @@ while ($true) {
     $lastChanged = Get-Date
   }
   if (-not [string]::IsNullOrWhiteSpace($current) -and ((Get-Date) - $lastChanged).TotalSeconds -ge $QuietSeconds) {
-    if (Sync-Repository) {
-      $lastSignature = Get-WorktreeSignature
-      $lastChanged = Get-Date
-      if ($Once) { break }
-    } else {
-      # Wait for a new edit before retrying a failed check.
+    try {
+      if (Sync-Repository) {
+        $lastSignature = Get-WorktreeSignature
+        $lastChanged = Get-Date
+        if ($Once) { break }
+      } else {
+        # Wait for a new edit before retrying a failed check.
+        $lastChanged = Get-Date
+      }
+    } catch {
+      Write-Warning "Automatic Git sync failed: $($_.Exception.Message)"
+      # Keep watching so a later authentication or remote fix is retried.
       $lastChanged = Get-Date
     }
   }
