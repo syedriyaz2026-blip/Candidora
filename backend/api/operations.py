@@ -674,6 +674,37 @@ def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
     }
 
 
+@router.get("/company/dashboard")
+def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
+    """PII-free funnel metrics for the owning company organization."""
+    if user.account_type != "company" or not user.organization_id:
+        raise HTTPException(403, "Company access required")
+    jobs = db.scalars(
+        select(m.Job).where(m.Job.organization_id == user.organization_id)
+    ).all()
+    applications = db.scalars(
+        select(m.Application)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Job.organization_id == user.organization_id)
+    ).all()
+    funnel = {
+        status: sum(row.status == status for row in applications)
+        for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "OFFER", "HIRED", "REJECTED", "WITHDRAWN"}
+    }
+    submitted = funnel["SUBMITTED"]
+    return {
+        "jobs": {status: sum(row.lifecycle_status == status for row in jobs) for status in {"DRAFT", "PENDING_REVIEW", "PUBLISHED", "PAUSED", "CLOSED", "EXPIRED"}},
+        "applicants": len(applications),
+        "funnel": funnel,
+        "conversion_rates": {
+            "shortlisted_from_submitted": round(funnel["SHORTLISTED"] / submitted * 100, 1) if submitted else 0,
+            "hired_from_submitted": round(funnel["HIRED"] / submitted * 100, 1) if submitted else 0,
+        },
+        "offers": funnel["OFFER"],
+        "hired": funnel["HIRED"],
+    }
+
+
 @router.get("/admin/dashboard")
 def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
     application_statuses = {
