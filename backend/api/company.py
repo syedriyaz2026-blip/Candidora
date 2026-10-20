@@ -12,6 +12,7 @@ from backend.db import get_db
 from backend.matching import analyze_job_description
 from backend.recruitment_policy import enforce_posting_limit
 from backend.security import audit, company_user
+from backend.services import rescore_job_applications
 
 router = APIRouter(prefix="/api/company", tags=["Company hiring"])
 
@@ -107,6 +108,39 @@ def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=De
     db.add(job)
     db.flush()
     audit(db, user.id, "company.job.created", job.id, organization_id=organization.id)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.put("/jobs/{job_id}")
+def update_company_job(job_id: str, data: s.AgencyJobInput, user=Depends(company_user), db=Depends(get_db)):
+    """Edit a company-owned job and refresh application match snapshots."""
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job.lifecycle_status in {"CLOSED", "EXPIRED", "ARCHIVED"}:
+        raise HTTPException(409, "Closed or expired jobs cannot be edited")
+    values, url = job_values(data), clean_url(data.url)
+    for key, value in values.items():
+        if key != "details":
+            setattr(job, key, value)
+    job.details = values["details"]
+    job.url = url
+    job.requirements = analyze_job_description(job)
+    job.requirements_version += 1
+    rescore_job_applications(db, job)
+    if job.lifecycle_status in {"PUBLISHED", "ACTIVE"}:
+        job.lifecycle_status = "PENDING_REVIEW"
+        job.approval_status = "PENDING_REVIEW"
+        job.published_at = None
+    audit(db, user.id, "company.job.updated", job.id, organization_id=organization.id)
     db.commit()
     return agency_job_view(db, job)
 

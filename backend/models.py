@@ -315,6 +315,10 @@ class Application(Owned, Base):
     status: Mapped[str] = mapped_column(String(40), default="SHORTLISTED", index=True)
     prepared: Mapped[dict] = mapped_column(JSON, default=dict)
     evidence: Mapped[str | None] = mapped_column(Text)
+    match_score: Mapped[float | None] = mapped_column(Float)
+    match_decision: Mapped[str | None] = mapped_column(String(40), index=True)
+    match_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    matched_job_version: Mapped[int | None] = mapped_column(Integer)
     applied_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 

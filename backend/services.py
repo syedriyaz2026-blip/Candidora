@@ -219,6 +219,35 @@ def match_job(db, user_id, job, role):
     return match
 
 
+def rescore_job_applications(db, job):
+    """Re-score open applications after a job requirement change.
+
+    The latest explainable result is copied onto the application so reviewers
+    can see exactly which job version drove the decision. Existing workflow
+    statuses are intentionally preserved; a human must decide whether a
+    changed requirement should alter a candidate's progression.
+    """
+    applications = db.scalars(
+        select(m.Application).where(
+            m.Application.job_id == job.id,
+            m.Application.status.not_in({"HIRED", "WITHDRAWN", "OFFER_ACCEPTED"}),
+        )
+    ).all()
+    changed = 0
+    for application in applications:
+        role = db.get(m.Role, application.role_id)
+        if not role:
+            continue
+        match = match_job(db, application.user_id, job, role)
+        decision = (match.explanation or {}).get("eligibility_decision")
+        application.match_score = match.score
+        application.match_decision = decision
+        application.match_snapshot = dict(match.explanation or {})
+        application.matched_job_version = job.requirements_version
+        changed += 1
+    return changed
+
+
 def rematch_candidate(db, user_id):
     """Recalculate enabled candidate roles against owned and published agency jobs."""
     roles = db.scalars(select(m.Role).where(m.Role.user_id == user_id, m.Role.enabled.is_(True))).all()
@@ -300,7 +329,11 @@ def create_application(db, user_id, job_id, role_id):
     )
     db.add(application)
     db.flush()
-    match_job(db, user_id, job, role)
+    match = match_job(db, user_id, job, role)
+    application.match_score = match.score
+    application.match_decision = (match.explanation or {}).get("eligibility_decision")
+    application.match_snapshot = dict(match.explanation or {})
+    application.matched_job_version = job.requirements_version
     event(db, application, "SHORTLISTED", "Added to the application center. No external submission made.")
     from backend.workflow_engine import trigger_workflows
 

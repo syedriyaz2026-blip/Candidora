@@ -24,7 +24,7 @@ from backend.security import (
     super_admin_user,
     verified_agency_user,
 )
-from backend.services import notify, record_application_decision, rematch_candidate
+from backend.services import notify, record_application_decision, rematch_candidate, rescore_job_applications
 from backend.workflow_engine import validate_definition
 
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
@@ -400,6 +400,7 @@ def update_agency_job(job_id: str, data: s.AgencyJobInput, user=Depends(agency_u
     job.url = clean_url(data.url)
     job.requirements = analyze_job_description(job)
     job.requirements_version += 1
+    rescore_job_applications(db, job)
     if job.lifecycle_status == "PUBLISHED":
         job.lifecycle_status, job.approval_status, job.published_at = "PENDING_REVIEW", "PENDING_REVIEW", None
     if data.submit_for_review:
