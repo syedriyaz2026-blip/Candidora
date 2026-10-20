@@ -117,9 +117,7 @@ async def connect(sid, environ, auth):
 
     # Agency room
     with SessionLocal() as db:
-        membership = (
-            db.query(m.AgencyMember).filter(m.AgencyMember.user_id == user.id, m.AgencyMember.active == True).first()
-        )
+        membership = db.query(m.AgencyMember).filter(m.AgencyMember.user_id == user.id, m.AgencyMember.active).first()
         if membership:
             await sio.enter_room(sid, f"agency:{membership.agency_id}")
 
@@ -224,7 +222,6 @@ async def admin_broadcast(sid, data):
     if sid not in admin_sockets:
         return {"status": "unauthorized"}
 
-    message = data.get("message")
     room = data.get("room", "all")
     event_type = data.get("event_type", "admin.message")
 

@@ -239,7 +239,7 @@ def similar_jobs(job_id: str, user=Depends(company_user), db=Depends(get_db)):
 
 @router.post("/jobs/{job_id}/ignore")
 def ignore_job(job_id: str, user=Depends(company_user), db=Depends(get_db)):
-    owned(db, m.Job, job_id, user.id)
+    job = owned(db, m.Job, job_id, user.id)
     job.ignored = not job.ignored
     db.commit()
     return public(job)
@@ -923,7 +923,7 @@ def get_job_approval_history(
     user=Depends(company_user),
     db=Depends(get_db),
 ):
-    job = owned(db, m.Job, job_id, user.id)
+    owned(db, m.Job, job_id, user.id)
     events = db.scalars(
         select(m.Audit)
         .where(m.Audit.target_id == job_id, m.Audit.action.like("job.%"))

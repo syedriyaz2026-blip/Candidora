@@ -567,7 +567,7 @@ class Mutation:
 
 
 @strawberry.type
-class Subscription:
+class RealtimeSubscription:
     @strawberry.subscription
     async def job_updates(self, info, job_id: Optional[str] = None) -> AsyncGenerator[RealTimeUpdate, None]:
         """Subscribe to job updates."""
@@ -741,7 +741,7 @@ class Subscription:
 schema = strawberry.Schema(
     query=Query,
     mutation=Mutation,
-    subscription=Subscription,
+    subscription=RealtimeSubscription,
 )
 
 graphql_app = GraphQLRouter(
