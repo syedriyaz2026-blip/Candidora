@@ -1,14 +1,13 @@
-from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, or_
+from sqlalchemy import func, select
 
 from backend import models as m
 from backend import schemas as s
 from backend.db import SessionLocal, get_db
+from backend.security import current_user, public, require_role
 from backend.subscription_service import SubscriptionService
-from backend.security import company_user, agency_user, current_user, public, require_role, require_permission, super_admin_user, admin_user
 
 router = APIRouter(prefix="/api/billing", tags=["Billing & Subscriptions"])
 
@@ -25,7 +24,9 @@ def list_plans(
     user=Depends(current_user),
     db=Depends(get_db),
 ):
-    query = select(m.SubscriptionPlan).where(m.SubscriptionPlan.is_active.is_(True)).order_by(m.SubscriptionPlan.sort_order)
+    query = (
+        select(m.SubscriptionPlan).where(m.SubscriptionPlan.is_active.is_(True)).order_by(m.SubscriptionPlan.sort_order)
+    )
     if entity_type:
         query = query.where(m.SubscriptionPlan.target_entity_type == entity_type)
     plans = db.scalars(query).all()
@@ -78,12 +79,19 @@ def _get_subscriber_info(user, db):
     """Get subscriber type and ID based on user's role and context."""
     # Check if user is agency member
     from backend.rbac import user_has_role
-    if user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin"):
+
+    if (
+        user_has_role(db, user.id, "agency_user")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
         agency_member = db.scalar(
-            select(m.AgencyMember).where(
+            select(m.AgencyMember)
+            .where(
                 m.AgencyMember.user_id == user.id,
                 m.AgencyMember.active.is_(True),
-            ).order_by(m.AgencyMember.created_at)
+            )
+            .order_by(m.AgencyMember.created_at)
         )
         if agency_member:
             return "agency", agency_member.agency_id
@@ -104,12 +112,13 @@ def get_subscription(
     db=Depends(get_db),
 ):
     import logging
+
     logger = logging.getLogger(__name__)
-    logger.info(f'Getting subscription for user: {user.id}, email: {user.email}')
+    logger.info(f"Getting subscription for user: {user.id}, email: {user.email}")
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    logger.info(f'Subscriber: {subscriber_type}, {subscriber_id}')
+    logger.info(f"Subscriber: {subscriber_type}, {subscriber_id}")
     status = SubscriptionService.get_subscription_status(db, subscriber_type, subscriber_id)
-    logger.info(f'Status: {status}')
+    logger.info(f"Status: {status}")
     return status
 
 
@@ -120,13 +129,11 @@ def create_subscription(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     if not SubscriptionService.validate_subscriber(db, subscriber_type, subscriber_id):
         raise HTTPException(403, f"Cannot create subscription for this {subscriber_type}")
 
-    subscription = SubscriptionService.get_or_create_subscription(
-        db, subscriber_type, subscriber_id, data.plan_id
-    )
+    subscription = SubscriptionService.get_or_create_subscription(db, subscriber_type, subscriber_id, data.plan_id)
     db.commit()
     return public(subscription)
 
@@ -138,7 +145,7 @@ def cancel_subscription(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     subscription = db.scalar(
         select(m.Subscription).where(
             m.Subscription.subscriber_type == subscriber_type,
@@ -147,7 +154,7 @@ def cancel_subscription(
     )
     if not subscription:
         raise HTTPException(404, "No subscription found")
-    
+
     subscription = SubscriptionService.cancel_subscription(db, subscription.id, data.immediate)
     db.commit()
     return public(subscription)
@@ -160,7 +167,7 @@ def change_plan(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     subscription = db.scalar(
         select(m.Subscription).where(
             m.Subscription.subscriber_type == subscriber_type,
@@ -169,7 +176,7 @@ def change_plan(
     )
     if not subscription:
         raise HTTPException(404, "No subscription found")
-    
+
     subscription = SubscriptionService.change_plan(db, subscription.id, data.new_plan_id, data.prorate)
     db.commit()
     return public(subscription)
@@ -184,17 +191,19 @@ def list_invoices(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     query = select(m.Invoice).where(
         m.Invoice.subscriber_type == subscriber_type,
         m.Invoice.subscriber_id == subscriber_id,
     )
     if status:
         query = query.where(m.Invoice.status == status)
-    
+
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    invoices = db.scalars(query.order_by(m.Invoice.issue_date.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-    
+    invoices = db.scalars(
+        query.order_by(m.Invoice.issue_date.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+
     return {"items": [public(i) for i in invoices], "total": total, "page": page, "page_size": page_size}
 
 
@@ -205,11 +214,11 @@ def get_invoice(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     invoice = db.get(m.Invoice, invoice_id)
     if not invoice or invoice.subscriber_type != subscriber_type or invoice.subscriber_id != subscriber_id:
         raise HTTPException(404, "Invoice not found")
-    
+
     return public(invoice)
 
 
@@ -221,14 +230,14 @@ def pay_invoice(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     invoice = db.get(m.Invoice, invoice_id)
     if not invoice or invoice.subscriber_type != subscriber_type or invoice.subscriber_id != subscriber_id:
         raise HTTPException(404, "Invoice not found")
-    
+
     if invoice.status != "SENT":
         raise HTTPException(409, "Invoice is not payable")
-    
+
     payment = m.Payment(
         invoice_id=invoice.id,
         subscription_id=invoice.subscription_id,
@@ -242,15 +251,15 @@ def pay_invoice(
         paid_at=m.utcnow(),
     )
     db.add(payment)
-    
+
     invoice.status = "PAID"
     invoice.paid_date = m.utcnow()
-    
+
     # Update subscription status
     subscription = db.get(m.Subscription, invoice.subscription_id)
     if subscription and subscription.status == "PAST_DUE":
         subscription.status = "ACTIVE"
-    
+
     db.commit()
     return public(payment)
 
@@ -261,7 +270,7 @@ def get_usage(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    
+
     subscription = db.scalar(
         select(m.Subscription).where(
             m.Subscription.subscriber_type == subscriber_type,
@@ -269,16 +278,16 @@ def get_usage(
         )
     )
     if not subscription:
-        free_plan = db.scalar(select(m.SubscriptionPlan).where(
-            m.SubscriptionPlan.target_entity_type == subscriber_type,
-            m.SubscriptionPlan.is_default_for_entity.is_(True),
-        ))
+        free_plan = db.scalar(
+            select(m.SubscriptionPlan).where(
+                m.SubscriptionPlan.target_entity_type == subscriber_type,
+                m.SubscriptionPlan.is_default_for_entity.is_(True),
+            )
+        )
         return {"usage": {}, "limits": free_plan.limits if free_plan else {}}
-    
-    usage = db.scalars(
-        select(m.UsageRecord).where(m.UsageRecord.subscription_id == subscription.id)
-    ).all()
-    
+
+    usage = db.scalars(select(m.UsageRecord).where(m.UsageRecord.subscription_id == subscription.id)).all()
+
     return {
         "usage": {u.metric: {"used": u.used, "limit": u.limit} for u in usage},
     }
@@ -299,10 +308,12 @@ def admin_list_subscriptions(
         query = query.where(m.Subscription.subscriber_type == subscriber_type)
     if status:
         query = query.where(m.Subscription.status == status)
-    
+
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    subscriptions = db.scalars(query.order_by(m.Subscription.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-    
+    subscriptions = db.scalars(
+        query.order_by(m.Subscription.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+
     return {
         "items": [public(s) for s in subscriptions],
         "total": total,
@@ -341,11 +352,12 @@ def admin_consume_allotment(
     user=Depends(require_role("admin")),
     db=Depends(get_db),
 ):
-    success = SubscriptionService.consume_allotment(db, data.subscriber_type, data.subscriber_id, data.metric, data.amount)
+    success = SubscriptionService.consume_allotment(
+        db, data.subscriber_type, data.subscriber_id, data.metric, data.amount
+    )
     if not success:
         raise HTTPException(400, "Insufficient allotment or subscriber not found")
     return {"ok": True, "consumed": data.amount}
 
 
 # Import SessionLocal for startup
-from backend.db import SessionLocal

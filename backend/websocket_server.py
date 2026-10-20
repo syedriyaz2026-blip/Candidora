@@ -1,16 +1,15 @@
 """Real-time WebSocket server with Socket.IO integration."""
 
-import socketio
-import asyncio
-import json
 import logging
-from typing import Dict, Set, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Dict, Set
 
+import socketio
+
+from backend import models as m
 from backend.config import settings
 from backend.db import SessionLocal
-from backend import models as m
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +40,10 @@ class ConnectionInfo:
 
 async def get_user_from_token(token: str):
     """Validate JWT token and return user."""
-    from backend.config import settings
     import jwt
-    
+
+    from backend.config import settings
+
     try:
         payload = jwt.decode(
             token,
@@ -55,7 +55,12 @@ async def get_user_from_token(token: str):
         )
         with SessionLocal() as db:
             session = db.get(m.Session, payload["sid"])
-            if not session or session.revoked or session.expires_at <= datetime.utcnow() or session.user_id != payload["sub"]:
+            if (
+                not session
+                or session.revoked
+                or session.expires_at <= datetime.utcnow()
+                or session.user_id != payload["sub"]
+            ):
                 return None
             user = db.get(m.User, session.user_id)
             if not user or not user.active:
@@ -73,22 +78,22 @@ async def connect(sid, environ, auth):
         logger.warning(f"Socket {sid} connected without token")
         await sio.disconnect(sid)
         return False
-    
+
     user = await get_user_from_token(token)
     if not user:
         logger.warning(f"Socket {sid} invalid token")
         await sio.disconnect(sid)
         return False
-    
+
     # Register user
     socket_users[sid] = user.id
     if user.id not in user_rooms:
         user_rooms[user.id] = set()
     user_rooms[user.id].add(sid)
-    
+
     # Join user's personal room
     await sio.enter_room(sid, f"user:{user.id}")
-    
+
     # Join role-based rooms
     if user.primary_role_id:
         role = None
@@ -96,7 +101,7 @@ async def connect(sid, environ, auth):
             role = db.get(m.SystemRole, user.primary_role_id)
         if role:
             await sio.enter_room(sid, f"role:{role.name}")
-    
+
     # Admin check
     if user.is_admin or (user.primary_role_id):
         # Check if role is admin/super_admin
@@ -105,29 +110,32 @@ async def connect(sid, environ, auth):
             if role and role.name in ["admin", "super_admin"]:
                 admin_sockets.add(sid)
                 await sio.enter_room(sid, "admin")
-    
+
     # Organization room
     if user.organization_id:
         await sio.enter_room(sid, f"org:{user.organization_id}")
-    
+
     # Agency room
     with SessionLocal() as db:
-        membership = db.query(m.AgencyMember).filter(
-            m.AgencyMember.user_id == user.id,
-            m.AgencyMember.active == True
-        ).first()
+        membership = (
+            db.query(m.AgencyMember).filter(m.AgencyMember.user_id == user.id, m.AgencyMember.active == True).first()
+        )
         if membership:
             await sio.enter_room(sid, f"agency:{membership.agency_id}")
-    
+
     logger.info(f"User {user.id} connected via socket {sid}")
-    
+
     # Send initial state
-    await sio.emit("connected", {
-        "user_id": user.id,
-        "socket_id": sid,
-        "timestamp": datetime.utcnow().isoformat(),
-    }, room=sid)
-    
+    await sio.emit(
+        "connected",
+        {
+            "user_id": user.id,
+            "socket_id": sid,
+            "timestamp": datetime.utcnow().isoformat(),
+        },
+        room=sid,
+    )
+
     return True
 
 
@@ -139,7 +147,7 @@ async def disconnect(sid):
         user_rooms[user_id].discard(sid)
         if not user_rooms[user_id]:
             del user_rooms[user_id]
-    
+
     admin_sockets.discard(sid)
     logger.info(f"Socket {sid} disconnected")
 
@@ -172,13 +180,13 @@ async def broadcast_event(event):
             "aggregate_id": event.aggregate_id,
             "aggregate_type": event.aggregate_type,
             "payload": event.payload,
-            "timestamp": event.timestamp.isoformat() if hasattr(event.timestamp, 'isoformat') else str(event.timestamp),
+            "timestamp": event.timestamp.isoformat() if hasattr(event.timestamp, "isoformat") else str(event.timestamp),
             "version": event.version,
         }
-        
+
         # Determine target rooms based on event type
         rooms = set()
-        
+
         if event.aggregate_type == "Job":
             rooms.add(f"job:{event.aggregate_id}")
         elif event.aggregate_type == "Application":
@@ -197,14 +205,14 @@ async def broadcast_event(event):
                 pass
         elif event.event_type.startswith("system.") or event.event_type.startswith("alert."):
             rooms.add("admin")
-        
+
         # Also send to aggregate-specific room if exists
         rooms.add(f"{event.aggregate_type.lower()}:{event.aggregate_id}")
-        
+
         # Broadcast to all relevant rooms
         for room in rooms:
             await sio.emit("event", event_data, room=room)
-            
+
     except Exception as e:
         logger.error(f"Error broadcasting event: {e}")
 
@@ -215,16 +223,16 @@ async def admin_broadcast(sid, data):
     """Admin broadcast to all users or specific rooms."""
     if sid not in admin_sockets:
         return {"status": "unauthorized"}
-    
+
     message = data.get("message")
     room = data.get("room", "all")
     event_type = data.get("event_type", "admin.message")
-    
+
     if room == "all":
         await sio.emit(event_type, data, skip_sid=sid)
     else:
         await sio.emit(event_type, data, room=room)
-    
+
     return {"status": "broadcasted"}
 
 

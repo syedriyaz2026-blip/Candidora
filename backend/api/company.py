@@ -10,8 +10,8 @@ from backend import schemas as s
 from backend.api.agency import agency_job_view, clean_url, job_values
 from backend.db import get_db
 from backend.matching import analyze_job_description
-from backend.security import audit, company_user, current_user
 from backend.recruitment_policy import enforce_posting_limit
+from backend.security import audit, company_user
 
 router = APIRouter(prefix="/api/company", tags=["Company hiring"])
 
@@ -19,18 +19,36 @@ router = APIRouter(prefix="/api/company", tags=["Company hiring"])
 @router.get("/client-contracts")
 def company_client_contracts(user=Depends(company_user), db=Depends(get_db)):
     current_company(db, user)
-    rows = db.scalars(select(m.ClientContract).where(m.ClientContract.client_organization_id == user.organization_id).order_by(m.ClientContract.created_at.desc())).all()
+    rows = db.scalars(
+        select(m.ClientContract)
+        .where(m.ClientContract.client_organization_id == user.organization_id)
+        .order_by(m.ClientContract.created_at.desc())
+    ).all()
     return [public_contract(row) for row in rows]
 
 
 def public_contract(row):
-    return {"id": row.id, "agency_id": row.agency_id, "client_organization_id": row.client_organization_id, "title": row.title, "contract_type": row.contract_type, "status": row.status, "start_date": row.start_date, "end_date": row.end_date, "terms": row.terms}
+    return {
+        "id": row.id,
+        "agency_id": row.agency_id,
+        "client_organization_id": row.client_organization_id,
+        "title": row.title,
+        "contract_type": row.contract_type,
+        "status": row.status,
+        "start_date": row.start_date,
+        "end_date": row.end_date,
+        "terms": row.terms,
+    }
 
 
 @router.post("/client-contracts/{contract_id}/approve")
 def approve_client_contract(contract_id: str, user=Depends(company_user), db=Depends(get_db)):
     current_company(db, user)
-    contract = db.scalar(select(m.ClientContract).where(m.ClientContract.id == contract_id, m.ClientContract.client_organization_id == user.organization_id))
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == contract_id, m.ClientContract.client_organization_id == user.organization_id
+        )
+    )
     if not contract:
         raise HTTPException(404, "Client contract not found")
     if contract.status != "DRAFT":
@@ -58,9 +76,16 @@ def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=De
     enforce_posting_limit(db, "organization", organization.id)
     values, url = job_values(data), clean_url(data.url)
     fingerprint = hashlib.sha256((organization.id + "|" + url).encode()).hexdigest()
-    company = db.scalar(select(m.Company).where(m.Company.user_id == user.id, m.Company.normalized_name == organization.normalized_name))
+    company = db.scalar(
+        select(m.Company).where(m.Company.user_id == user.id, m.Company.normalized_name == organization.normalized_name)
+    )
     if not company:
-        company = m.Company(user_id=user.id, name=organization.name, normalized_name=organization.normalized_name, location=data.location)
+        company = m.Company(
+            user_id=user.id,
+            name=organization.name,
+            normalized_name=organization.normalized_name,
+            location=data.location,
+        )
         db.add(company)
         db.flush()
     if db.scalar(select(m.Job).where(m.Job.company_id == company.id, m.Job.fingerprint == fingerprint)):
@@ -89,7 +114,14 @@ def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=De
 @router.get("/jobs")
 def company_jobs(user=Depends(company_user), db=Depends(get_db)):
     current_company(db, user)
-    rows = db.scalars(select(m.Job).where((m.Job.user_id == user.id) | (m.Job.organization_id == user.organization_id), m.Job.posting_type.in_(["COMPANY", "AGENCY"])).order_by(m.Job.updated_at.desc())).all()
+    rows = db.scalars(
+        select(m.Job)
+        .where(
+            (m.Job.user_id == user.id) | (m.Job.organization_id == user.organization_id),
+            m.Job.posting_type.in_(["COMPANY", "AGENCY"]),
+        )
+        .order_by(m.Job.updated_at.desc())
+    ).all()
     return {"items": [agency_job_view(db, row) for row in rows], "total": len(rows)}
 
 
@@ -102,4 +134,13 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
         .where(m.Job.organization_id == user.organization_id)
         .order_by(m.Application.updated_at.desc())
     ).all()
-    return [{"id": row.id, "job_id": row.job_id, "candidate_user_id": row.user_id, "status": row.status, "applied_at": row.applied_at} for row in rows]
+    return [
+        {
+            "id": row.id,
+            "job_id": row.job_id,
+            "candidate_user_id": row.user_id,
+            "status": row.status,
+            "applied_at": row.applied_at,
+        }
+        for row in rows
+    ]

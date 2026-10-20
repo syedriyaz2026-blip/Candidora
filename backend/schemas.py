@@ -398,7 +398,6 @@ class RecruitmentWorkflowInput(Input):
 class InterviewScheduleInput(Input):
     scheduled_for: datetime
 
-
     @field_validator("scheduled_for")
     @classmethod
     def timezone_required(cls, value):
@@ -483,7 +482,11 @@ class AgencyJobInput(Input):
     def ranges(self):
         if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
             raise ValueError("Maximum salary must be at least minimum salary")
-        if self.experience_min is not None and self.experience_max is not None and self.experience_max < self.experience_min:
+        if (
+            self.experience_min is not None
+            and self.experience_max is not None
+            and self.experience_max < self.experience_min
+        ):
             raise ValueError("Maximum experience must be at least minimum experience")
         if self.url.username or self.url.password:
             raise ValueError("URLs cannot contain credentials")
@@ -662,7 +665,9 @@ class ResumeParsedUpdate(Input):
     certifications: list[str] | None = Field(default=None, max_length=100)
     review_required: bool | None = None
 
-    @field_validator("skills", "education", "experience", "employment_history", "projects", "achievements", "tools", "certifications")
+    @field_validator(
+        "skills", "education", "experience", "employment_history", "projects", "achievements", "tools", "certifications"
+    )
     @classmethod
     def string_items(cls, value):
         if value is not None and any(not isinstance(item, str) or len(item) > 2000 for item in value):

@@ -23,7 +23,12 @@ router = APIRouter(prefix="/api", tags=["Workspace configuration"])
 
 def signed_resume_token(row):
     import jwt
-    return jwt.encode({"purpose": "resume_download", "sub": row.user_id, "resume": row.id, "exp": int(time.time()) + 600}, settings().jwt_secret, algorithm="HS256")
+
+    return jwt.encode(
+        {"purpose": "resume_download", "sub": row.user_id, "resume": row.id, "exp": int(time.time()) + 600},
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
 
 
 def utc_naive(value):
@@ -55,7 +60,9 @@ def resumes(user=Depends(company_user), db=Depends(get_db)):
     return [
         public(row)
         for row in db.scalars(
-        select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.deleted_at.is_(None)).order_by(m.Resume.created_at.desc())
+            select(m.Resume)
+            .where(m.Resume.user_id == user.id, m.Resume.deleted_at.is_(None))
+            .order_by(m.Resume.created_at.desc())
         ).all()
     ]
 
@@ -99,7 +106,15 @@ def upload_resume(file: UploadFile = File(...), user=Depends(company_user), db=D
         db.add(row)
         db.flush()
         attempt.status = "COMPLETED"
-        db.add(m.ResumeVersion(user_id=user.id, resume_id=row.id, sha256=hashlib.sha256(content).hexdigest(), parser_version=PARSER_VERSION, parsed=parsed))
+        db.add(
+            m.ResumeVersion(
+                user_id=user.id,
+                resume_id=row.id,
+                sha256=hashlib.sha256(content).hexdigest(),
+                parser_version=PARSER_VERSION,
+                parsed=parsed,
+            )
+        )
         audit(db, user.id, "resume.uploaded", row.id)
         rematch_candidate(db, user.id)
         db.commit()
@@ -135,7 +150,9 @@ def reparse_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db
     if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
     content = storage.get(row.storage_key)
-    attempt = m.ResumeParseAttempt(user_id=user.id, filename=row.filename, status="RUNNING", parser_version=PARSER_VERSION)
+    attempt = m.ResumeParseAttempt(
+        user_id=user.id, filename=row.filename, status="RUNNING", parser_version=PARSER_VERSION
+    )
     db.add(attempt)
     db.flush()
     try:
@@ -143,12 +160,30 @@ def reparse_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db
     except Exception as exc:
         error = str(exc)[:500]
         attempt.status, attempt.error = "FAILED", error
-        db.add(m.ResumeVersion(user_id=user.id, resume_id=row.id, sha256=hashlib.sha256(content).hexdigest(), parser_version=PARSER_VERSION, status="FAILED", error=error, parsed=row.parsed))
+        db.add(
+            m.ResumeVersion(
+                user_id=user.id,
+                resume_id=row.id,
+                sha256=hashlib.sha256(content).hexdigest(),
+                parser_version=PARSER_VERSION,
+                status="FAILED",
+                error=error,
+                parsed=row.parsed,
+            )
+        )
         db.commit()
         raise HTTPException(422, "Unable to reprocess this resume safely") from None
     row.parsed = parsed
     attempt.status = "COMPLETED"
-    db.add(m.ResumeVersion(user_id=user.id, resume_id=row.id, sha256=hashlib.sha256(content).hexdigest(), parser_version=PARSER_VERSION, parsed=parsed))
+    db.add(
+        m.ResumeVersion(
+            user_id=user.id,
+            resume_id=row.id,
+            sha256=hashlib.sha256(content).hexdigest(),
+            parser_version=PARSER_VERSION,
+            parsed=parsed,
+        )
+    )
     audit(db, user.id, "resume.reparsed", row.id)
     rematch_candidate(db, user.id)
     db.commit()
@@ -182,17 +217,25 @@ def resume_download_link(resume_id: str, user=Depends(company_user), db=Depends(
 @router.get("/resumes/download/{token}")
 def download_resume_by_token(token: str, db=Depends(get_db)):
     import jwt
+
     try:
         payload = jwt.decode(token, settings().jwt_secret, algorithms=["HS256"])
         if payload.get("purpose") != "resume_download":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):
         raise HTTPException(404, "Download link is invalid or expired") from None
-    row = db.scalar(select(m.Resume).where(m.Resume.id == payload.get("resume"), m.Resume.user_id == payload.get("sub")))
+    row = db.scalar(
+        select(m.Resume).where(m.Resume.id == payload.get("resume"), m.Resume.user_id == payload.get("sub"))
+    )
     if not row or row.deleted_at or not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is unavailable")
     from urllib.parse import quote
-    return Response(storage.get(row.storage_key), media_type="application/octet-stream", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"})
+
+    return Response(
+        storage.get(row.storage_key),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"},
+    )
 
 
 @router.delete("/resumes/{resume_id}")
@@ -248,11 +291,17 @@ def role_skills_gap(role_id: str, user=Depends(company_user), db=Depends(get_db)
     role = owned(db, m.Role, role_id, user.id)
     resume = db.get(m.Resume, role.resume_id) if role.resume_id else None
     required = role.config.get("required_skills", []) or role.config.get("keywords", [])
-    resume_skills = (resume.parsed.get("skills", []) if resume else [])
+    resume_skills = resume.parsed.get("skills", []) if resume else []
     normalized = {str(skill).strip().casefold() for skill in resume_skills}
     matched = [skill for skill in required if str(skill).strip().casefold() in normalized]
     missing = [skill for skill in required if str(skill).strip().casefold() not in normalized]
-    return {"role_id": role.id, "resume_id": resume.id if resume else None, "matched": matched, "missing": missing, "coverage": round(len(matched) / len(required) * 100, 1) if required else 100}
+    return {
+        "role_id": role.id,
+        "resume_id": resume.id if resume else None,
+        "matched": matched,
+        "missing": missing,
+        "coverage": round(len(matched) / len(required) * 100, 1) if required else 100,
+    }
 
 
 @router.post("/roles", status_code=201)

@@ -1,22 +1,18 @@
 """Event-driven architecture foundation for future-proof microservices."""
 
-import json
+import asyncio
 import uuid
 from abc import ABC, abstractmethod
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set
-from collections import defaultdict
-import asyncio
-import weakref
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend import models as m
 from backend.db import SessionLocal
-from backend.config import settings
 
 
 class EventPriority(Enum):
@@ -29,6 +25,7 @@ class EventPriority(Enum):
 @dataclass
 class DomainEvent:
     """Base domain event with metadata for event sourcing."""
+
     event_type: str
     aggregate_id: str
     aggregate_type: str
@@ -137,22 +134,25 @@ class EventBus:
 
     async def _persist_event(self, event: DomainEvent) -> None:
         """Persist event to database for audit/replay."""
+
         def _save():
             with SessionLocal() as db:
-                db.add(m.Audit(
-                    user_id=event.metadata.get("user_id", "system"),
-                    action=f"event.{event.event_type}",
-                    target_id=event.aggregate_id,
-                    detail={
-                        "event_id": event.event_id,
-                        "event_type": event.event_type,
-                        "aggregate_type": event.aggregate_type,
-                        "payload": event.payload,
-                        "correlation_id": event.correlation_id,
-                        "causation_id": event.causation_id,
-                        "version": event.version,
-                    }
-                ))
+                db.add(
+                    m.Audit(
+                        user_id=event.metadata.get("user_id", "system"),
+                        action=f"event.{event.event_type}",
+                        target_id=event.aggregate_id,
+                        detail={
+                            "event_id": event.event_id,
+                            "event_type": event.event_type,
+                            "aggregate_type": event.aggregate_type,
+                            "payload": event.payload,
+                            "correlation_id": event.correlation_id,
+                            "causation_id": event.causation_id,
+                            "version": event.version,
+                        },
+                    )
+                )
                 db.commit()
 
         # Run in thread pool to avoid blocking
@@ -161,19 +161,15 @@ class EventBus:
     async def replay(self, aggregate_id: str, aggregate_type: str, from_version: int = 0) -> List[DomainEvent]:
         """Replay events for an aggregate (event sourcing)."""
         events = [
-            e for e in self._event_store
-            if e.aggregate_id == aggregate_id
-            and e.aggregate_type == aggregate_type
-            and e.version >= from_version
+            e
+            for e in self._event_store
+            if e.aggregate_id == aggregate_id and e.aggregate_type == aggregate_type and e.version >= from_version
         ]
         return sorted(events, key=lambda e: e.version)
 
     async def get_events_for_aggregate(self, aggregate_id: str, aggregate_type: str) -> List[DomainEvent]:
         """Get all events for an aggregate."""
-        return [
-            e for e in self._event_store
-            if e.aggregate_id == aggregate_id and e.aggregate_type == aggregate_type
-        ]
+        return [e for e in self._event_store if e.aggregate_id == aggregate_id and e.aggregate_type == aggregate_type]
 
 
 # Global event bus instance
@@ -183,6 +179,7 @@ event_bus = EventBus()
 # ============================================
 # Domain Events - Core Business Events
 # ============================================
+
 
 class UserEvents:
     REGISTERED = "user.registered"
@@ -270,6 +267,7 @@ class SystemEvents:
 # Event Factory Helpers
 # ============================================
 
+
 def create_event(
     event_type: str,
     aggregate_id: str,
@@ -299,6 +297,7 @@ def create_event(
 # ============================================
 # Saga Pattern for Distributed Transactions
 # ============================================
+
 
 class SagaStep:
     """Single step in a saga."""
@@ -355,6 +354,7 @@ class SagaExecutionError(Exception):
 # Outbox Pattern for Reliable Event Publishing
 # ============================================
 
+
 class OutboxEvent:
     """Event stored in outbox for reliable publishing."""
 
@@ -396,7 +396,7 @@ class OutboxRepository:
                 "payload": event.payload,
                 "correlation_id": event.correlation_id,
                 "created_at": event.created_at.isoformat(),
-            }
+            },
         )
         self.db.add(outbox)
         self.db.flush()
@@ -416,6 +416,7 @@ class OutboxRepository:
 # ============================================
 # CQRS Read Model Projections
 # ============================================
+
 
 class ReadModelProjector:
     """Project events into read models for CQRS queries."""

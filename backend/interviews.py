@@ -20,8 +20,19 @@ def build_report(db, session, application):
     job = db.get(m.Job, application.job_id)
     questions = round_row.config.get("questions", []) if round_row else []
     responses = session.evidence.get("responses", {})
-    unanswered = [str(item.get("id", index)) for index, item in enumerate(questions) if str(item.get("id", index)) not in responses]
-    errors = [event.detail.get("reason", "Technical interruption") for event in db.scalars(select(m.InterviewEvent).where(m.InterviewEvent.session_id == session.id, m.InterviewEvent.event == "TECHNICAL_FAILURE")).all()]
+    unanswered = [
+        str(item.get("id", index))
+        for index, item in enumerate(questions)
+        if str(item.get("id", index)) not in responses
+    ]
+    errors = [
+        event.detail.get("reason", "Technical interruption")
+        for event in db.scalars(
+            select(m.InterviewEvent).where(
+                m.InterviewEvent.session_id == session.id, m.InterviewEvent.event == "TECHNICAL_FAILURE"
+            )
+        ).all()
+    ]
     report = db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == session.id))
     if not report:
         report = m.InterviewReport(session_id=session.id)
@@ -33,7 +44,9 @@ def build_report(db, session, application):
     report.evidence = session.evidence
     report.unanswered = unanswered
     report.technical_errors = errors
-    report.criteria_outcomes = {str(key): value for key, value in (round_row.config.get("criteria", {}) if round_row else {}).items()}
+    report.criteria_outcomes = {
+        str(key): value for key, value in (round_row.config.get("criteria", {}) if round_row else {}).items()
+    }
     report.objective_summary = f"Session status: {session.status}. Responses recorded: {len(responses)}. Unanswered questions: {len(unanswered)}. Technical errors: {len(errors)}."
     report.ai_summary = ""
     report.ai_provider = "not-configured"
@@ -55,13 +68,19 @@ def completion_is_valid(round_row, evidence, result):
 def next_round(db, job_id, position):
     return db.scalar(
         select(m.InterviewRound)
-        .where(m.InterviewRound.job_id == job_id, m.InterviewRound.position > position, m.InterviewRound.active.is_(True))
+        .where(
+            m.InterviewRound.job_id == job_id, m.InterviewRound.position > position, m.InterviewRound.active.is_(True)
+        )
         .order_by(m.InterviewRound.position)
     )
 
 
 def create_session(db, application, round_row, actor_id=None):
-    existing = db.scalar(select(m.InterviewSession).where(m.InterviewSession.application_id == application.id, m.InterviewSession.round_id == round_row.id))
+    existing = db.scalar(
+        select(m.InterviewSession).where(
+            m.InterviewSession.application_id == application.id, m.InterviewSession.round_id == round_row.id
+        )
+    )
     if existing and existing.status not in {"CANCELLED", "NO_SHOW", "EXPIRED", "FAILED"}:
         return existing
     session = existing or m.InterviewSession(
@@ -77,12 +96,24 @@ def create_session(db, application, round_row, actor_id=None):
     db.add(session)
     db.flush()
     add_event(db, session, "AUTHORIZED", actor_id, {"round": round_row.position})
-    db.add(m.Notification(user_id=application.user_id, title="Interview round available", body=f"Your {round_row.name} interview round is ready.", href=f"/applications/{application.id}", category="interview"))
+    db.add(
+        m.Notification(
+            user_id=application.user_id,
+            title="Interview round available",
+            body=f"Your {round_row.name} interview round is ready.",
+            href=f"/applications/{application.id}",
+            category="interview",
+        )
+    )
     return session
 
 
 def authorize_first_round(db, application, actor_id=None):
-    round_row = db.scalar(select(m.InterviewRound).where(m.InterviewRound.job_id == application.job_id, m.InterviewRound.active.is_(True)).order_by(m.InterviewRound.position))
+    round_row = db.scalar(
+        select(m.InterviewRound)
+        .where(m.InterviewRound.job_id == application.job_id, m.InterviewRound.active.is_(True))
+        .order_by(m.InterviewRound.position)
+    )
     return create_session(db, application, round_row, actor_id) if round_row else None
 
 
@@ -102,13 +133,29 @@ def advance_after_review(db, session, application, reviewer_id, passed, reason):
     if not passed:
         application.status = "REJECTED"
         event(db, application, "REJECTED", reason or "Interview review did not pass.")
-        db.add(m.Notification(user_id=application.user_id, title="Interview outcome", body="The agency has completed its review of this interview.", href=f"/applications/{application.id}", category="interview"))
+        db.add(
+            m.Notification(
+                user_id=application.user_id,
+                title="Interview outcome",
+                body="The agency has completed its review of this interview.",
+                href=f"/applications/{application.id}",
+                category="interview",
+            )
+        )
         return None
     following = next_round(db, application.job_id, round_row.position)
     if not following:
         application.status = "INTERVIEW_APPROVED"
         event(db, application, "INTERVIEW_APPROVED", reason or "All configured interview rounds passed review.")
-        db.add(m.Notification(user_id=application.user_id, title="Interview workflow complete", body="All configured interview rounds are complete.", href=f"/applications/{application.id}", category="interview"))
+        db.add(
+            m.Notification(
+                user_id=application.user_id,
+                title="Interview workflow complete",
+                body="All configured interview rounds are complete.",
+                href=f"/applications/{application.id}",
+                category="interview",
+            )
+        )
         return None
     application.status = "INTERVIEW"
     event(db, application, "INTERVIEW", reason or f"Round {round_row.position} passed; the next round is available.")

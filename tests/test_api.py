@@ -63,10 +63,14 @@ def test_login_history_is_scoped_and_does_not_expose_tokens(client, user):
 
 
 def test_notification_quiet_hours_preferences_validate_and_persist(client, user):
-    response = client.put("/api/settings", json={"theme": "light", "quiet_hours_start": "22:00", "quiet_hours_end": "07:00"})
+    response = client.put(
+        "/api/settings", json={"theme": "light", "quiet_hours_start": "22:00", "quiet_hours_end": "07:00"}
+    )
     assert response.status_code == 200
     assert response.json()["preferences"]["quiet_hours_start"] == "22:00"
-    invalid = client.put("/api/settings", json={"theme": "light", "quiet_hours_start": "25:00", "quiet_hours_end": "07:00"})
+    invalid = client.put(
+        "/api/settings", json={"theme": "light", "quiet_hours_start": "25:00", "quiet_hours_end": "07:00"}
+    )
     assert invalid.status_code == 422
 
 
@@ -86,7 +90,9 @@ def test_mfa_setup_enable_and_login_challenge(client, user):
 
 
 def test_password_change_revokes_other_sessions(client, user):
-    changed = client.post("/api/auth/password", json={"current_password": "Test-password-31415!", "new_password": "New-password-31415!"})
+    changed = client.post(
+        "/api/auth/password", json={"current_password": "Test-password-31415!", "new_password": "New-password-31415!"}
+    )
     assert changed.status_code == 200
     client.post("/api/auth/logout")
     login = client.post("/api/auth/login", json={"email": user["email"], "password": "New-password-31415!"})
@@ -94,9 +100,13 @@ def test_password_change_revokes_other_sessions(client, user):
 
 
 def test_account_deactivation_requires_confirmation_and_revokes_access(client, user, db):
-    rejected = client.post("/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DELETE ACCOUNT"})
+    rejected = client.post(
+        "/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DELETE ACCOUNT"}
+    )
     assert rejected.status_code == 422
-    response = client.post("/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DEACTIVATE ACCOUNT"})
+    response = client.post(
+        "/api/auth/deactivate", json={"password": "Test-password-31415!", "confirmation": "DEACTIVATE ACCOUNT"}
+    )
     assert response.status_code == 200
     assert client.get("/api/auth/me").status_code == 401
     assert db.get(m.User, user["id"]).active is False
@@ -109,7 +119,9 @@ def test_role_skills_gap_is_tenant_scoped(client, role):
 
 
 def test_product_events_are_allowlisted_and_privacy_filtered(client, user):
-    accepted = client.post("/api/events", json={"event": "job.saved", "properties": {"job_id": "job-1", "email": "private@example.com"}})
+    accepted = client.post(
+        "/api/events", json={"event": "job.saved", "properties": {"job_id": "job-1", "email": "private@example.com"}}
+    )
     assert accepted.status_code == 202
     rejected = client.post("/api/events", json={"event": "raw.resume.content", "properties": {}})
     assert rejected.status_code == 422
@@ -147,14 +159,20 @@ def test_privacy_purpose_catalog_and_consent_validation(client, user):
     catalog = client.get("/api/privacy/purposes")
     assert catalog.status_code == 200
     assert {item["purpose"] for item in catalog.json()["items"]} >= {"product_analytics", "candidate_matching"}
-    assert client.post(
-        "/api/privacy/consents",
-        json={"purpose": "unknown-purpose", "version": "2026-01", "source": "settings"},
-    ).status_code == 422
-    assert client.post(
-        "/api/privacy/consents",
-        json={"purpose": "product_analytics", "version": "old", "source": "settings"},
-    ).status_code == 422
+    assert (
+        client.post(
+            "/api/privacy/consents",
+            json={"purpose": "unknown-purpose", "version": "2026-01", "source": "settings"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/privacy/consents",
+            json={"purpose": "product_analytics", "version": "old", "source": "settings"},
+        ).status_code
+        == 422
+    )
 
 
 def test_consent_history_is_tenant_isolated(client, user):
@@ -166,17 +184,32 @@ def test_consent_history_is_tenant_isolated(client, user):
     with TestClient(app) as other:
         register(other, "consent-isolation@example.com")
         assert other.get("/api/privacy/consents").json()["items"] == []
-        assert all(row["id"] != consent_id for row in other.get("/api/account/export").json().get("consent_records", []))
+        assert all(
+            row["id"] != consent_id for row in other.get("/api/account/export").json().get("consent_records", [])
+        )
 
 
 def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db):
     assert client.get("/api/admin/analytics/retention").status_code == 403
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
     account = db.get(m.User, user["id"])
-    db.add(m.Audit(user_id=account.id, action="product.dashboard.viewed", target_id=account.id, detail={}, created_at=m.utcnow() - timedelta(days=1)))
-    db.add(m.Audit(user_id=account.id, action="product.jobs.search", target_id=account.id, detail={}, created_at=m.utcnow()))
+    db.add(
+        m.Audit(
+            user_id=account.id,
+            action="product.dashboard.viewed",
+            target_id=account.id,
+            detail={},
+            created_at=m.utcnow() - timedelta(days=1),
+        )
+    )
+    db.add(
+        m.Audit(
+            user_id=account.id, action="product.jobs.search", target_id=account.id, detail={}, created_at=m.utcnow()
+        )
+    )
     db.commit()
     result = client.get("/api/admin/analytics/retention").json()
     assert result["active_users"] == 1 and result["returning_users"] == 1
@@ -186,6 +219,7 @@ def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db)
 def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, db):
     assert client.get("/api/admin/privacy/retention-eligibility").status_code == 403
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
     result = client.get("/api/admin/privacy/retention-eligibility")
@@ -197,9 +231,13 @@ def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, d
 def test_admin_legal_hold_lifecycle(client, user, db):
     assert client.get("/api/admin/privacy/legal-holds").status_code == 403
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
-    created = client.post("/api/admin/privacy/legal-holds", json={"subject_type": "USER", "subject_id": user["id"], "reason": "Open investigation"})
+    created = client.post(
+        "/api/admin/privacy/legal-holds",
+        json={"subject_type": "USER", "subject_id": user["id"], "reason": "Open investigation"},
+    )
     assert created.status_code == 201
     hold_id = created.json()["id"]
     assert client.get("/api/admin/privacy/legal-holds").json()["items"][0]["active"] is True
@@ -211,14 +249,25 @@ def test_email_verification_is_single_use(client, user, db):
     assert client.get("/api/auth/email-verification").json() == {"verified": False}
     requested = client.post("/api/auth/email-verification/request")
     assert requested.status_code == 200
-    setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"))
+    setting = db.scalar(
+        select(m.SystemSetting).where(
+            m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"
+        )
+    )
     assert setting and setting.value.get("digest")
-    verification_notice = db.scalar(select(m.Notification).where(m.Notification.user_id == user["id"], m.Notification.category == "account"))
+    verification_notice = db.scalar(
+        select(m.Notification).where(m.Notification.user_id == user["id"], m.Notification.category == "account")
+    )
     assert verification_notice and len(verification_notice.href) > 200
     import jwt
 
     from backend.config import settings
-    token = jwt.encode({"sub": user["id"], "purpose": "email_verification", "exp": 4102444800, "nonce": "test"}, settings().jwt_secret, algorithm="HS256")
+
+    token = jwt.encode(
+        {"sub": user["id"], "purpose": "email_verification", "exp": 4102444800, "nonce": "test"},
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
     setting.value = {"verified": False, "digest": hashlib.sha256(token.encode()).hexdigest(), "expires_at": 4102444800}
     db.commit()
     confirmed = client.post("/api/auth/email-verification/confirm", json={"token": token})
@@ -267,7 +316,11 @@ def test_queued_notification_is_suppressed_after_email_opt_out(client, user, db,
     notification = notify(db, user["id"], "Queued", "A queued notification", "/dashboard", "info")
     db.commit()
     task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
-    delivery = db.scalar(select(m.NotificationDelivery).where(m.NotificationDelivery.notification_id == notification.id, m.NotificationDelivery.channel == "EMAIL"))
+    delivery = db.scalar(
+        select(m.NotificationDelivery).where(
+            m.NotificationDelivery.notification_id == notification.id, m.NotificationDelivery.channel == "EMAIL"
+        )
+    )
     client.put("/api/settings", json={"theme": "light", "email_notifications": False})
     execute_task(task.id)
     db.expire_all()
@@ -286,7 +339,11 @@ def test_queued_notification_is_suppressed_after_account_deactivation(client, us
     notification = notify(db, user["id"], "Queued", "A queued notification", "/dashboard", "account")
     db.commit()
     task = db.scalar(select(m.Task).where(m.Task.kind == "notification_email", m.Task.target_id == notification.id))
-    delivery = db.scalar(select(m.NotificationDelivery).where(m.NotificationDelivery.notification_id == notification.id, m.NotificationDelivery.channel == "EMAIL"))
+    delivery = db.scalar(
+        select(m.NotificationDelivery).where(
+            m.NotificationDelivery.notification_id == notification.id, m.NotificationDelivery.channel == "EMAIL"
+        )
+    )
     db.get(m.User, user["id"]).active = False
     db.commit()
     execute_task(task.id)
@@ -366,7 +423,12 @@ def test_signed_resume_download_link_is_short_lived_and_authorized(client, user)
     import jwt
 
     from backend.config import settings
-    expired = jwt.encode({"purpose": "resume_download", "sub": user["id"], "resume": resume_id, "exp": 1}, settings().jwt_secret, algorithm="HS256")
+
+    expired = jwt.encode(
+        {"purpose": "resume_download", "sub": user["id"], "resume": resume_id, "exp": 1},
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
     assert client.get("/api/resumes/download/" + expired).status_code == 404
 
 
@@ -397,16 +459,36 @@ def test_reject_invalid_resume(client, user):
 
 
 def test_resume_upload_security_scanner_quarantines_known_signature(client, user, db):
-    response = client.post("/api/resumes", files={"file": ("resume.txt", b"safe prefix X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", "text/plain")})
+    response = client.post(
+        "/api/resumes",
+        files={
+            "file": (
+                "resume.txt",
+                b"safe prefix X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*",
+                "text/plain",
+            )
+        },
+    )
     assert response.status_code == 422
     attempt = db.scalar(select(m.ResumeParseAttempt).order_by(m.ResumeParseAttempt.created_at.desc()))
     assert attempt.status == "QUARANTINED"
 
 
 def test_account_delete_removes_resume_through_storage_boundary(client, user):
-    uploaded = client.post("/api/resumes", files={"file": ("resume.txt", b"Riya Shah\nriya@example.com\n4 years of experience in Python and FastAPI\nSkills\nPython SQL Docker", "text/plain")})
+    uploaded = client.post(
+        "/api/resumes",
+        files={
+            "file": (
+                "resume.txt",
+                b"Riya Shah\nriya@example.com\n4 years of experience in Python and FastAPI\nSkills\nPython SQL Docker",
+                "text/plain",
+            )
+        },
+    )
     assert uploaded.status_code == 201
-    response = client.request("DELETE", "/api/account", json={"password": "Test-password-31415!", "confirmation": "DELETE MY ACCOUNT"})
+    response = client.request(
+        "DELETE", "/api/account", json={"password": "Test-password-31415!", "confirmation": "DELETE MY ACCOUNT"}
+    )
     assert response.status_code == 200
 
 
@@ -462,10 +544,13 @@ def test_connections_mask_secrets(client, user, db):
 
 
 def test_export_omits_secrets(client, user):
-    assert client.post(
-        "/api/privacy/consents",
-        json={"purpose": "product_analytics", "version": "2026-01", "source": "settings"},
-    ).status_code == 201
+    assert (
+        client.post(
+            "/api/privacy/consents",
+            json={"purpose": "product_analytics", "version": "2026-01", "source": "settings"},
+        ).status_code
+        == 201
+    )
     response = client.get("/api/account/export")
     assert response.status_code == 200
     assert "password_hash" not in response.text and "encrypted_secret" not in response.text

@@ -115,7 +115,9 @@ class AgencyMember(Record, Base):
     # Human-readable agency permission level. `role_id` is retained for the
     # platform RBAC layer; agency workflow authorization uses this scoped role.
     role: Mapped[str] = mapped_column(String(30), default="RECRUITER", server_default="RECRUITER")
-    role_id: Mapped[str | None] = mapped_column(ForeignKey("system_roles.id", ondelete="SET NULL"), index=True, nullable=True)
+    role_id: Mapped[str | None] = mapped_column(
+        ForeignKey("system_roles.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -325,9 +327,7 @@ class ApplicationEvent(Owned, Base):
 
 class ApplicationDecision(Record, Base):
     __tablename__ = "application_decisions"
-    __table_args__ = (
-        Index("ix_application_decisions_application_created", "application_id", "created_at"),
-    )
+    __table_args__ = (Index("ix_application_decisions_application_created", "application_id", "created_at"),)
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
     actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     from_status: Mapped[str] = mapped_column(String(40))
@@ -353,6 +353,7 @@ class Offer(Record, Base):
 
 class CandidateTag(Record, Base):
     """Tags for categorizing candidates."""
+
     __tablename__ = "candidate_tags"
     __table_args__ = (UniqueConstraint("candidate_user_id", "tag"),)
     candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -363,6 +364,7 @@ class CandidateTag(Record, Base):
 
 class CandidateRating(Record, Base):
     """Ratings for candidates by recruiters/agencies."""
+
     __tablename__ = "candidate_ratings"
     __table_args__ = (UniqueConstraint("candidate_user_id", "rater_user_id", "application_id"),)
     candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -376,6 +378,7 @@ class CandidateRating(Record, Base):
 
 class CandidateDocument(Record, Base):
     """Documents attached to candidates (certificates, portfolios, etc.)."""
+
     __tablename__ = "candidate_documents"
     candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -386,6 +389,7 @@ class CandidateDocument(Record, Base):
 
 class ClientContract(Record, Base):
     """Contracts with client companies."""
+
     __tablename__ = "client_contracts"
     client_organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
@@ -402,6 +406,7 @@ class ClientContract(Record, Base):
 
 class ClientContact(Record, Base):
     """Additional contacts for client organizations."""
+
     __tablename__ = "client_contacts"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(160))
@@ -414,6 +419,7 @@ class ClientContact(Record, Base):
 
 class ClientBilling(Record, Base):
     """Billing records for client contracts."""
+
     __tablename__ = "client_billing"
     contract_id: Mapped[str] = mapped_column(ForeignKey("client_contracts.id", ondelete="CASCADE"), index=True)
     invoice_number: Mapped[str] = mapped_column(String(50))
@@ -428,6 +434,7 @@ class ClientBilling(Record, Base):
 
 class ClientSLA(Record, Base):
     """Service Level Agreements for client contracts."""
+
     __tablename__ = "client_slas"
     contract_id: Mapped[str] = mapped_column(ForeignKey("client_contracts.id", ondelete="CASCADE"), index=True)
     metric: Mapped[str] = mapped_column(String(100))  # time_to_submit, time_to_feedback, placement_rate, etc.
@@ -632,7 +639,10 @@ class Notification(Owned, Base):
 
 class NotificationDelivery(Record, Base):
     __tablename__ = "notification_deliveries"
-    __table_args__ = (UniqueConstraint("notification_id", "channel"), Index("ix_notification_deliveries_status", "status", "available_at"))
+    __table_args__ = (
+        UniqueConstraint("notification_id", "channel"),
+        Index("ix_notification_deliveries_status", "status", "available_at"),
+    )
     notification_id: Mapped[str] = mapped_column(ForeignKey("notifications.id", ondelete="CASCADE"), index=True)
     channel: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(30), default="PENDING")
@@ -643,6 +653,7 @@ class NotificationDelivery(Record, Base):
 
 class InternalMessage(Record, Base):
     """Internal messaging between users (candidate, recruiter, agency, admin)."""
+
     __tablename__ = "internal_messages"
     __table_args__ = (
         Index("ix_internal_messages_sender_created", "sender_id", "created_at"),
@@ -658,16 +669,23 @@ class InternalMessage(Record, Base):
     archived_by_sender: Mapped[bool] = mapped_column(Boolean, default=False)
     archived_by_recipient: Mapped[bool] = mapped_column(Boolean, default=False)
     related_job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
-    related_application_id: Mapped[str | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"), index=True)
+    related_application_id: Mapped[str | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), index=True
+    )
 
 
 class DataSubjectRequest(Record, Base):
     """GDPR Data Subject Access Requests (DSAR) - right to access, delete, portability."""
+
     __tablename__ = "data_subject_requests"
     __table_args__ = (Index("ix_dsr_user_status", "user_id", "status"),)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    request_type: Mapped[str] = mapped_column(String(30))  # ACCESS, DELETE, PORTABILITY, RECTIFICATION, RESTRICTION, OBJECTION
-    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)  # PENDING, IN_PROGRESS, COMPLETED, REJECTED, EXPIRED
+    request_type: Mapped[str] = mapped_column(
+        String(30)
+    )  # ACCESS, DELETE, PORTABILITY, RECTIFICATION, RESTRICTION, OBJECTION
+    status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", index=True
+    )  # PENDING, IN_PROGRESS, COMPLETED, REJECTED, EXPIRED
     request_details: Mapped[str] = mapped_column(Text, default="")
     response_data: Mapped[str | None] = mapped_column(Text)  # JSON for portability
     verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -678,6 +696,7 @@ class DataSubjectRequest(Record, Base):
 
 class PrivacyImpactAssessment(Record, Base):
     """Data Protection Impact Assessment (DPIA) for high-risk processing."""
+
     __tablename__ = "privacy_impact_assessments"
     __table_args__ = (Index("ix_pia_status", "status"),)
     name: Mapped[str] = mapped_column(String(200))
@@ -698,6 +717,7 @@ class PrivacyImpactAssessment(Record, Base):
 
 class DataProcessingAgreement(Record, Base):
     """Data Processing Agreement (DPA) with third-party processors."""
+
     __tablename__ = "data_processing_agreements"
     __table_args__ = (UniqueConstraint("processor_name", "organization_id"),)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -720,6 +740,7 @@ class DataProcessingAgreement(Record, Base):
 
 class BreachNotification(Record, Base):
     """Personal data breach notifications (GDPR Article 33/34)."""
+
     __tablename__ = "breach_notifications"
     __table_args__ = (Index("ix_breach_status", "status"),)
     title: Mapped[str] = mapped_column(String(200))
@@ -736,7 +757,9 @@ class BreachNotification(Record, Base):
     affected_notified_at: Mapped[datetime | None] = mapped_column(Timestamp)
     containment_measures: Mapped[str] = mapped_column(Text, default="")
     mitigation_measures: Mapped[str] = mapped_column(Text, default="")
-    status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True)  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
+    status: Mapped[str] = mapped_column(
+        String(30), default="OPEN", index=True
+    )  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
     resolved_at: Mapped[datetime | None] = mapped_column(Timestamp)
     assigned_to: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     breach_metadata: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
@@ -744,10 +767,13 @@ class BreachNotification(Record, Base):
 
 class RetentionPolicy(Record, Base):
     """Configurable data retention policies."""
+
     __tablename__ = "retention_policies"
     __table_args__ = (UniqueConstraint("organization_id", "data_category"),)
     organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
-    data_category: Mapped[str] = mapped_column(String(50), index=True)  # applications, resumes, messages, audit_logs, etc.
+    data_category: Mapped[str] = mapped_column(
+        String(50), index=True
+    )  # applications, resumes, messages, audit_logs, etc.
     retention_days: Mapped[int] = mapped_column(Integer)
     auto_delete: Mapped[bool] = mapped_column(Boolean, default=True)
     legal_hold_exempt: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -783,7 +809,10 @@ class SystemSetting(Owned, Base):
 
 class WorkflowDefinition(Record, Base):
     __tablename__ = "workflow_definitions"
-    __table_args__ = (UniqueConstraint("scope_type", "scope_id", "name", "version"), Index("ix_workflows_active_trigger", "status", "trigger"))
+    __table_args__ = (
+        UniqueConstraint("scope_type", "scope_id", "name", "version"),
+        Index("ix_workflows_active_trigger", "status", "trigger"),
+    )
     scope_type: Mapped[str] = mapped_column(String(20))
     scope_id: Mapped[str | None] = mapped_column(String(36), index=True)
     name: Mapped[str] = mapped_column(String(120))
@@ -796,7 +825,10 @@ class WorkflowDefinition(Record, Base):
 
 class WorkflowExecution(Record, Base):
     __tablename__ = "workflow_executions"
-    __table_args__ = (UniqueConstraint("idempotency_key"), Index("ix_workflow_executions_status_available", "status", "available_at"))
+    __table_args__ = (
+        UniqueConstraint("idempotency_key"),
+        Index("ix_workflow_executions_status_available", "status", "available_at"),
+    )
     workflow_id: Mapped[str] = mapped_column(ForeignKey("workflow_definitions.id", ondelete="CASCADE"), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(180))
     event_key: Mapped[str] = mapped_column(String(180), index=True)
@@ -827,8 +859,11 @@ class Heartbeat(Record, Base):
 
 class SubscriptionPlan(Record, Base):
     """Available subscription plans for all entity types."""
+
     __tablename__ = "subscription_plans"
-    name: Mapped[str] = mapped_column(String(50), unique=True)  # free, professional, agency_starter, agency_pro, enterprise
+    name: Mapped[str] = mapped_column(
+        String(50), unique=True
+    )  # free, professional, agency_starter, agency_pro, enterprise
     display_name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str] = mapped_column(Text, default="")
     target_entity_type: Mapped[str] = mapped_column(String(20))  # organization, agency, user
@@ -836,7 +871,9 @@ class SubscriptionPlan(Record, Base):
     price_yearly: Mapped[float] = mapped_column(Float, default=0)
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     features: Mapped[dict] = mapped_column(JSON, default=dict)
-    limits: Mapped[dict] = mapped_column(JSON, default=dict)  # resumes, jobs, ai_credits, recruiter_seats, team_members, etc.
+    limits: Mapped[dict] = mapped_column(
+        JSON, default=dict
+    )  # resumes, jobs, ai_credits, recruiter_seats, team_members, etc.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_default_for_entity: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -844,6 +881,7 @@ class SubscriptionPlan(Record, Base):
 
 class Subscription(Record, Base):
     """Unified subscription for organizations, agencies, and users."""
+
     __tablename__ = "subscriptions"
     __table_args__ = (
         UniqueConstraint("subscriber_type", "subscriber_id", name="uq_subscription_subscriber"),
@@ -852,7 +890,9 @@ class Subscription(Record, Base):
     subscriber_type: Mapped[str] = mapped_column(String(20), index=True)  # organization, agency, user
     subscriber_id: Mapped[str] = mapped_column(String(36), index=True)
     plan_id: Mapped[str] = mapped_column(ForeignKey("subscription_plans.id", ondelete="SET NULL"), index=True)
-    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)  # ACTIVE, PAST_DUE, CANCELLED, TRIAL, EXPIRED
+    status: Mapped[str] = mapped_column(
+        String(30), default="ACTIVE", index=True
+    )  # ACTIVE, PAST_DUE, CANCELLED, TRIAL, EXPIRED
     billing_cycle: Mapped[str] = mapped_column(String(20), default="monthly")  # monthly, yearly
     current_period_start: Mapped[datetime] = mapped_column(Timestamp)
     current_period_end: Mapped[datetime] = mapped_column(Timestamp)
@@ -867,6 +907,7 @@ class Subscription(Record, Base):
 
 class Invoice(Record, Base):
     """Billing invoices."""
+
     __tablename__ = "invoices"
     subscription_id: Mapped[str] = mapped_column(ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True)
     subscriber_type: Mapped[str] = mapped_column(String(20), index=True)  # organization, agency, user
@@ -888,6 +929,7 @@ class Invoice(Record, Base):
 
 class Payment(Record, Base):
     """Payment records."""
+
     __tablename__ = "payments"
     invoice_id: Mapped[str | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), index=True)
     subscription_id: Mapped[str] = mapped_column(ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True)
@@ -895,7 +937,9 @@ class Payment(Record, Base):
     subscriber_id: Mapped[str] = mapped_column(String(36), index=True)
     amount: Mapped[float] = mapped_column(Float)
     currency: Mapped[str] = mapped_column(String(3), default="INR")
-    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)  # PENDING, SUCCEEDED, FAILED, REFUNDED
+    status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", index=True
+    )  # PENDING, SUCCEEDED, FAILED, REFUNDED
     payment_method: Mapped[str] = mapped_column(String(50))  # stripe, razorpay, manual, etc.
     transaction_id: Mapped[str | None] = mapped_column(String(100))
     paid_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -905,6 +949,7 @@ class Payment(Record, Base):
 
 class UsageRecord(Record, Base):
     """Usage tracking for subscription limits."""
+
     __tablename__ = "usage_records"
     __table_args__ = (UniqueConstraint("subscription_id", "metric", "period"),)
     subscription_id: Mapped[str] = mapped_column(ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True)
@@ -918,6 +963,7 @@ class UsageRecord(Record, Base):
 
 class TenantBranding(Record, Base):
     """White-labeling configuration for organizations/agencies."""
+
     __tablename__ = "tenant_branding"
     __table_args__ = (UniqueConstraint("organization_id"),)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -939,6 +985,7 @@ class TenantBranding(Record, Base):
 
 class TenantConfiguration(Record, Base):
     """Multi-tenant configuration settings."""
+
     __tablename__ = "tenant_configurations"
     __table_args__ = (UniqueConstraint("organization_id"),)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -955,9 +1002,12 @@ class TenantConfiguration(Record, Base):
 
 class SystemMetric(Record, Base):
     """Time-series system metrics for monitoring."""
+
     __tablename__ = "system_metrics"
     __table_args__ = (Index("ix_metrics_name_time", "name", "created_at"),)
-    name: Mapped[str] = mapped_column(String(100), index=True)  # cpu_usage, memory_usage, disk_usage, api_latency, queue_size, etc.
+    name: Mapped[str] = mapped_column(
+        String(100), index=True
+    )  # cpu_usage, memory_usage, disk_usage, api_latency, queue_size, etc.
     value: Mapped[float] = mapped_column(Float)
     unit: Mapped[str] = mapped_column(String(20))  # percent, bytes, milliseconds, count
     tags: Mapped[dict] = mapped_column(JSON, default=dict)  # host, service, environment
@@ -965,6 +1015,7 @@ class SystemMetric(Record, Base):
 
 class HealthCheck(Record, Base):
     """Service health check records."""
+
     __tablename__ = "health_checks"
     __table_args__ = (Index("ix_health_service_time", "service", "created_at"),)
     service: Mapped[str] = mapped_column(String(50), index=True)  # api, worker, scheduler, database, redis, email
@@ -976,6 +1027,7 @@ class HealthCheck(Record, Base):
 
 class AlertRule(Record, Base):
     """Alerting rules for system monitoring."""
+
     __tablename__ = "alert_rules"
     name: Mapped[str] = mapped_column(String(100))
     metric_name: Mapped[str] = mapped_column(String(100))
@@ -991,6 +1043,7 @@ class AlertRule(Record, Base):
 
 class WebhookConfig(Record, Base):
     """Webhook subscription configuration."""
+
     __tablename__ = "webhook_configs"
     url: Mapped[str] = mapped_column(String(500))
     events: Mapped[list] = mapped_column(JSON, default=list)  # List of event type strings
@@ -1004,6 +1057,7 @@ class WebhookConfig(Record, Base):
 
 class WebhookDelivery(Record, Base):
     """Webhook delivery attempt record."""
+
     __tablename__ = "webhook_deliveries"
     __table_args__ = (
         Index("ix_webhook_deliveries_webhook_status", "webhook_id", "status"),
@@ -1024,6 +1078,7 @@ class WebhookDelivery(Record, Base):
 
 class Alert(Record, Base):
     """Fired alerts from monitoring rules."""
+
     __tablename__ = "alerts"
     __table_args__ = (Index("ix_alerts_rule_status", "rule_id", "status"),)
     rule_id: Mapped[str] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), index=True)

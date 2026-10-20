@@ -35,9 +35,7 @@ def s3_keys() -> set[str]:
 def report(db, objects: set[str]) -> dict[str, list[str]]:
     referenced = set(db.scalars(select(m.Resume.storage_key)).all())
     referenced.update(
-        db.scalars(
-            select(m.StorageCleanup.storage_key).where(m.StorageCleanup.status != "COMPLETED")
-        ).all()
+        db.scalars(select(m.StorageCleanup.storage_key).where(m.StorageCleanup.status != "COMPLETED")).all()
     )
     return {
         "missing": sorted(referenced - objects),

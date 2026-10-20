@@ -22,14 +22,24 @@ def report(db, now=None) -> dict[str, list[dict]]:
     for user in users:
         cutoff = now - timedelta(days=settings.get(user.id, 365))
         if user.id not in held_users and user.updated_at <= cutoff:
-            accounts.append({"user_id": user.id, "eligible_after": cutoff.isoformat(), "retention_days": settings.get(user.id, 365)})
+            accounts.append(
+                {"user_id": user.id, "eligible_after": cutoff.isoformat(), "retention_days": settings.get(user.id, 365)}
+            )
     resumes = []
     for resume in db.scalars(select(m.Resume)).all():
         days = settings.get(resume.user_id, 365)
         cutoff = now - timedelta(days=days)
         deleted_at = resume.deleted_at
         if deleted_at and resume.user_id not in held_users and resume.id not in held_resumes and deleted_at <= cutoff:
-            resumes.append({"user_id": resume.user_id, "resume_id": resume.id, "storage_key": resume.storage_key, "eligible_after": cutoff.isoformat(), "retention_days": days})
+            resumes.append(
+                {
+                    "user_id": resume.user_id,
+                    "resume_id": resume.id,
+                    "storage_key": resume.storage_key,
+                    "eligible_after": cutoff.isoformat(),
+                    "retention_days": days,
+                }
+            )
     return {"accounts": accounts, "resumes": resumes}
 
 

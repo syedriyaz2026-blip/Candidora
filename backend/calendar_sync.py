@@ -14,13 +14,23 @@ def create_event(db, connection, title: str, description: str, start: datetime, 
             "POST",
             "https://www.googleapis.com/calendar/v3/calendars/primary/events",
             headers={"Authorization": "Bearer " + token["access_token"]},
-            json={"summary": title, "description": description, "start": {"dateTime": start_value}, "end": {"dateTime": end_value}},
+            json={
+                "summary": title,
+                "description": description,
+                "start": {"dateTime": start_value},
+                "end": {"dateTime": end_value},
+            },
         )
     if connection.provider == "outlook_calendar":
         return request_json(
             "POST",
             "https://graph.microsoft.com/v1.0/me/events",
             headers={"Authorization": "Bearer " + token["access_token"]},
-            json={"subject": title, "body": {"contentType": "text", "content": description}, "start": {"dateTime": start_value, "timeZone": "UTC"}, "end": {"dateTime": end_value, "timeZone": "UTC"}},
+            json={
+                "subject": title,
+                "body": {"contentType": "text", "content": description},
+                "start": {"dateTime": start_value, "timeZone": "UTC"},
+                "end": {"dateTime": end_value, "timeZone": "UTC"},
+            },
         )
     raise ValueError("Calendar provider is not configured")

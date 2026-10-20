@@ -93,9 +93,19 @@ def test_resume_upload_creates_version_and_reparse_creates_new_version(client, d
 
 
 def test_persisted_match_records_input_versions(client, db, user, role, job_payload):
-    client.put("/api/profile", json={"full_name": "Riya Shah", "email": "riya@example.com", "skills": ["Python", "FastAPI"], "experience": 4})
-    resume = client.post("/api/resumes", files={"file": ("resume.txt", b"Riya Shah\nPython FastAPI\n4 years of experience")}).json()
-    role_payload = {"name": role["name"], "enabled": role["enabled"], "resume_id": resume["id"], "config": role["config"]}
+    client.put(
+        "/api/profile",
+        json={"full_name": "Riya Shah", "email": "riya@example.com", "skills": ["Python", "FastAPI"], "experience": 4},
+    )
+    resume = client.post(
+        "/api/resumes", files={"file": ("resume.txt", b"Riya Shah\nPython FastAPI\n4 years of experience")}
+    ).json()
+    role_payload = {
+        "name": role["name"],
+        "enabled": role["enabled"],
+        "resume_id": resume["id"],
+        "config": role["config"],
+    }
     updated = client.put(f"/api/roles/{role['id']}", json=role_payload)
     assert updated.status_code == 200
     imported = client.post("/api/jobs/import", json=job_payload)

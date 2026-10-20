@@ -8,46 +8,8 @@ from pydantic import BaseModel, HttpUrl
 
 from backend import models as m
 from backend.db import get_db
-from backend.security import admin_user, company_user, require_permission, public
-from backend.webhooks import WebhookManager, WebhookEventType
-
-router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
-
-webhook_manager = WebhookManager()
-
-
-class WebhookCreate(BaseModel):
-    url: HttpUrl
-    events: List[str]
-    secret: Optional[str] = None
-    timeout_seconds: int = 30
-    max_retries: int = 5
-    headers: dict = {}
-
-
-class WebhookUpdate(BaseModel):
-    url: Optional[HttpUrl] = None
-    events: Optional[List[str]] = None
-    is_active: Optional[bool] = None
-    timeout_seconds: Optional[int] = None
-    max_retries: Optional[int] = None
-    headers: Optional[dict] = None
-
-
-class WebhookDeliveryResponse(BaseModel):
-    id: str
-    webhook_id: str
-    event_type: str
-    status: str
-    attempt: int
-    last_attempt_at: Optional[datetime]
-    next_retry_at: Optional[datetime]
-    response_status: Optional[int]
-    response_body: Optional[str]
-    error_message: Optional[str]
-    created_at: datetime
-    completed_at: Optional[datetime]
-
+from backend.security import require_permission
+from backend.webhooks import WebhookEventType, WebhookManager
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 
@@ -140,18 +102,19 @@ async def get_webhook(
     webhook = db.get(m.WebhookConfig, webhook_id)
     if not webhook:
         raise HTTPException(404, "Webhook not found")
-    
+
     # Get delivery stats
     from sqlalchemy import func
-    deliveries = db.query(
-        m.WebhookDelivery.status,
-        func.count(m.WebhookDelivery.id).label("count")
-    ).filter(
-        m.WebhookDelivery.webhook_id == webhook_id
-    ).group_by(m.WebhookDelivery.status).all()
-    
+
+    deliveries = (
+        db.query(m.WebhookDelivery.status, func.count(m.WebhookDelivery.id).label("count"))
+        .filter(m.WebhookDelivery.webhook_id == webhook_id)
+        .group_by(m.WebhookDelivery.status)
+        .all()
+    )
+
     delivery_stats = {status: count for status, count in deliveries}
-    
+
     return {
         "id": webhook.id,
         "url": webhook.url,
@@ -178,7 +141,7 @@ async def update_webhook(
     webhook = db.get(m.WebhookConfig, webhook_id)
     if not webhook:
         raise HTTPException(404, "Webhook not found")
-    
+
     if data.url is not None:
         webhook.url = str(data.url)
     if data.events is not None:
@@ -191,7 +154,7 @@ async def update_webhook(
         webhook.max_retries = data.max_retries
     if data.headers is not None:
         webhook.headers = data.headers
-    
+
     db.commit()
     return {"id": webhook.id, "status": "updated"}
 
@@ -219,22 +182,19 @@ async def test_webhook(
     webhook = db.get(m.WebhookConfig, webhook_id)
     if not webhook:
         raise HTTPException(404, "Webhook not found")
-    
-    from backend.webhooks import WebhookManager, WebhookEventType
+
+    from backend.webhooks import WebhookEventType, WebhookManager
+
     webhook_manager = WebhookManager()
-    
+
     test_payload = {
         "event": "webhook.test",
         "timestamp": datetime.utcnow().isoformat(),
         "data": {"message": "This is a test webhook event"},
     }
-    
-    delivery_ids = await webhook_manager.trigger_event(
-        WebhookEventType.USER_REGISTERED,
-        test_payload,
-        webhook_id
-    )
-    
+
+    delivery_ids = await webhook_manager.trigger_event(WebhookEventType.USER_REGISTERED, test_payload, webhook_id)
+
     return {"status": "test_sent", "delivery_ids": delivery_ids}
 
 
@@ -251,24 +211,19 @@ async def list_deliveries(
     webhook = db.get(m.WebhookConfig, webhook_id)
     if not webhook:
         raise HTTPException(404, "Webhook not found")
-    
+
     from sqlalchemy import func
-    query = db.query(m.WebhookDelivery).filter(
-        m.WebhookDelivery.webhook_id == webhook_id
-    )
+
+    query = db.query(m.WebhookDelivery).filter(m.WebhookDelivery.webhook_id == webhook_id)
     if status:
         query = query.filter(m.WebhookDelivery.status == status)
-    
-    total = db.query(func.count(m.WebhookDelivery.id)).filter(
-        m.WebhookDelivery.webhook_id == webhook_id
-    ).scalar()
-    
+
+    total = db.query(func.count(m.WebhookDelivery.id)).filter(m.WebhookDelivery.webhook_id == webhook_id).scalar()
+
     deliveries = db.scalars(
-        query.order_by(m.WebhookDelivery.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        query.order_by(m.WebhookDelivery.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    
+
     return {
         "items": [
             {

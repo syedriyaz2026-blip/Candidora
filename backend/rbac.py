@@ -36,76 +36,95 @@ PERMISSIONS = {
     "users.delete": {"display_name": "Delete Users", "module": "users", "action": "delete"},
     "users.reset_password": {"display_name": "Reset User Passwords", "module": "users", "action": "reset_password"},
     "users.manage_roles": {"display_name": "Manage User Roles", "module": "users", "action": "manage_roles"},
-
     "organizations.create": {"display_name": "Create Organizations", "module": "organizations", "action": "create"},
     "organizations.read": {"display_name": "View Organizations", "module": "organizations", "action": "read"},
     "organizations.update": {"display_name": "Update Organizations", "module": "organizations", "action": "update"},
     "organizations.delete": {"display_name": "Delete Organizations", "module": "organizations", "action": "delete"},
-
     "agencies.create": {"display_name": "Create Agencies", "module": "agencies", "action": "create"},
     "agencies.read": {"display_name": "View Agencies", "module": "agencies", "action": "read"},
     "agencies.update": {"display_name": "Update Agencies", "module": "agencies", "action": "update"},
     "agencies.delete": {"display_name": "Delete Agencies", "module": "agencies", "action": "delete"},
     "agencies.verify": {"display_name": "Verify Agencies", "module": "agencies", "action": "verify"},
-
     "jobs.create": {"display_name": "Create Jobs", "module": "jobs", "action": "create"},
     "jobs.read": {"display_name": "View Jobs", "module": "jobs", "action": "read"},
     "jobs.update": {"display_name": "Update Jobs", "module": "jobs", "action": "update"},
     "jobs.delete": {"display_name": "Delete Jobs", "module": "jobs", "action": "delete"},
     "jobs.publish": {"display_name": "Publish Jobs", "module": "jobs", "action": "publish"},
-
     "applications.read": {"display_name": "View Applications", "module": "applications", "action": "read"},
     "applications.update": {"display_name": "Update Applications", "module": "applications", "action": "update"},
     "applications.manage": {"display_name": "Manage Applications", "module": "applications", "action": "manage"},
-
     "uploads.create": {"display_name": "Upload Files", "module": "uploads", "action": "create"},
     "uploads.read": {"display_name": "View Uploads", "module": "uploads", "action": "read"},
     "uploads.delete": {"display_name": "Delete Uploads", "module": "uploads", "action": "delete"},
-
     "reports.read": {"display_name": "View Reports", "module": "reports", "action": "read"},
     "reports.generate": {"display_name": "Generate Reports", "module": "reports", "action": "generate"},
-
     "audit.read": {"display_name": "View Audit Logs", "module": "audit", "action": "read"},
     "audit.export": {"display_name": "Export Audit Logs", "module": "audit", "action": "export"},
-
     "settings.read": {"display_name": "View Settings", "module": "settings", "action": "read"},
     "settings.update": {"display_name": "Update Settings", "module": "settings", "action": "update"},
     "settings.system": {"display_name": "System Settings", "module": "settings", "action": "system"},
-
     "notifications.read": {"display_name": "View Notifications", "module": "notifications", "action": "read"},
     "notifications.manage": {"display_name": "Manage Notifications", "module": "notifications", "action": "manage"},
-
     "profile.read": {"display_name": "View Own Profile", "module": "profile", "action": "read"},
     "profile.update": {"display_name": "Update Own Profile", "module": "profile", "action": "update"},
-
     "rbac.manage": {"display_name": "Manage RBAC", "module": "rbac", "action": "manage"},
 }
 
 ROLE_PERMISSIONS = {
     "super_admin": list(PERMISSIONS.keys()),
     "admin": [
-        "users.create", "users.read", "users.update", "users.delete",
-        "users.reset_password", "users.manage_roles",
-        "organizations.read", "organizations.update",
-        "agencies.read", "agencies.update", "agencies.verify",
-        "jobs.read", "jobs.update", "jobs.publish",
-        "applications.read", "applications.update", "applications.manage",
-        "uploads.read", "reports.read", "reports.generate",
-        "audit.read", "notifications.read", "notifications.manage",
-        "profile.read", "profile.update", "settings.read",
+        "users.create",
+        "users.read",
+        "users.update",
+        "users.delete",
+        "users.reset_password",
+        "users.manage_roles",
+        "organizations.read",
+        "organizations.update",
+        "agencies.read",
+        "agencies.update",
+        "agencies.verify",
+        "jobs.read",
+        "jobs.update",
+        "jobs.publish",
+        "applications.read",
+        "applications.update",
+        "applications.manage",
+        "uploads.read",
+        "reports.read",
+        "reports.generate",
+        "audit.read",
+        "notifications.read",
+        "notifications.manage",
+        "profile.read",
+        "profile.update",
+        "settings.read",
     ],
     "company_user": [
-        "uploads.create", "uploads.read", "uploads.delete",
-        "reports.read", "jobs.read", "applications.read",
-        "notifications.read", "profile.read", "profile.update",
+        "uploads.create",
+        "uploads.read",
+        "uploads.delete",
+        "reports.read",
+        "jobs.read",
+        "applications.read",
+        "notifications.read",
+        "profile.read",
+        "profile.update",
         "settings.read",
     ],
     "agency_user": [
-        "jobs.read", "jobs.create", "jobs.update",
-        "applications.read", "applications.update",
-        "uploads.create", "uploads.read",
-        "reports.read", "notifications.read",
-        "profile.read", "profile.update", "settings.read",
+        "jobs.read",
+        "jobs.create",
+        "jobs.update",
+        "applications.read",
+        "applications.update",
+        "uploads.create",
+        "uploads.read",
+        "reports.read",
+        "notifications.read",
+        "profile.read",
+        "profile.update",
+        "settings.read",
     ],
 }
 
@@ -155,9 +174,7 @@ def get_user_permissions(db: Session, user_id: str) -> Set[str]:
             return set(PERMISSIONS.keys())
 
     permissions = set()
-    user_roles = db.scalars(
-        select(m.UserRole).where(m.UserRole.user_id == user_id)
-    ).all()
+    user_roles = db.scalars(select(m.UserRole).where(m.UserRole.user_id == user_id)).all()
 
     for ur in user_roles:
         role_perms = db.scalars(
@@ -188,9 +205,7 @@ def user_has_role(db: Session, user_id: str, role_name: str) -> bool:
         role = db.get(m.SystemRole, user.primary_role_id)
         if role and role.name == role_name:
             return True
-    user_roles = db.scalars(
-        select(m.UserRole).where(m.UserRole.user_id == user_id)
-    ).all()
+    user_roles = db.scalars(select(m.UserRole).where(m.UserRole.user_id == user_id)).all()
     for ur in user_roles:
         role = db.get(m.SystemRole, ur.role_id)
         if role and role.name == role_name:
@@ -343,9 +358,7 @@ def remove_admin_scope(
 
 
 def get_admin_scopes(db: Session, admin_user_id: str) -> list[m.AdminScope]:
-    return db.scalars(
-        select(m.AdminScope).where(m.AdminScope.admin_user_id == admin_user_id)
-    ).all()
+    return db.scalars(select(m.AdminScope).where(m.AdminScope.admin_user_id == admin_user_id)).all()
 
 
 def can_access_organization(db: Session, user_id: str, organization_id: str) -> bool:

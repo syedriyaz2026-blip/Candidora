@@ -14,7 +14,9 @@ def _path(key: str) -> Path:
 
 def put(key: str, content: bytes) -> None:
     if settings().storage_backend == "s3":
-        _client().put_object(Bucket=settings().s3_bucket, Key=key, Body=encrypt(content).encode("ascii"), ContentType="text/plain")
+        _client().put_object(
+            Bucket=settings().s3_bucket, Key=key, Body=encrypt(content).encode("ascii"), ContentType="text/plain"
+        )
         return
     settings().storage_path.mkdir(parents=True, exist_ok=True)
     _path(key).write_text(encrypt(content), encoding="ascii")
@@ -30,6 +32,7 @@ def get(key: str) -> bytes:
 def exists(key: str) -> bool:
     if settings().storage_backend == "s3":
         from botocore.exceptions import ClientError
+
         try:
             _client().head_object(Bucket=settings().s3_bucket, Key=key)
             return True

@@ -10,10 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from backend import mfa
 from backend import models as m
 from backend import schemas as s
+from backend.api_gateway import limiter
 from backend.config import settings
 from backend.db import get_db
 from backend.rbac import assign_role_to_user, init_rbac
-from backend.api_gateway import limiter
 from backend.security import (
     DUMMY_HASH,
     audit,
@@ -35,7 +35,16 @@ def recovery_digest(token: str) -> str:
 
 
 def verification_token(user):
-    return jwt.encode({"sub": user.id, "purpose": "email_verification", "exp": int(time.time()) + 86400, "nonce": secrets.token_urlsafe(16)}, settings().jwt_secret, algorithm="HS256")
+    return jwt.encode(
+        {
+            "sub": user.id,
+            "purpose": "email_verification",
+            "exp": int(time.time()) + 86400,
+            "nonce": secrets.token_urlsafe(16),
+        },
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
 
 
 def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
@@ -142,9 +151,13 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     valid = password_hasher.verify(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not valid or not user.active:
         raise HTTPException(401, "Email or password is incorrect")
-    mfa_setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+    mfa_setting = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")
+    )
     if mfa_setting and mfa_setting.value.get("enabled"):
-        challenge = jwt.encode({"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300}, settings().jwt_secret, algorithm="HS256")
+        challenge = jwt.encode(
+            {"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300}, settings().jwt_secret, algorithm="HS256"
+        )
         return {"mfa_required": True, "challenge": challenge}
     session = make_session(db, user, response)
     audit(
@@ -165,13 +178,33 @@ def request_password_recovery(data: s.PasswordRecoveryRequest, request: Request,
     check_auth_rate(db, request)
     user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower(), m.User.active.is_(True)))
     if user:
-        token = jwt.encode({"sub": user.id, "purpose": "password_recovery", "exp": int(time.time()) + 900, "nonce": secrets.token_urlsafe(16)}, settings().jwt_secret, algorithm="HS256")
-        row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "password_recovery"))
+        token = jwt.encode(
+            {
+                "sub": user.id,
+                "purpose": "password_recovery",
+                "exp": int(time.time()) + 900,
+                "nonce": secrets.token_urlsafe(16),
+            },
+            settings().jwt_secret,
+            algorithm="HS256",
+        )
+        row = db.scalar(
+            select(m.SystemSetting).where(
+                m.SystemSetting.user_id == user.id, m.SystemSetting.key == "password_recovery"
+            )
+        )
         if not row:
             row = m.SystemSetting(user_id=user.id, key="password_recovery")
             db.add(row)
         row.value = {"digest": recovery_digest(token), "expires_at": m.utcnow().timestamp() + 900}
-        notify(db, user.id, "Reset your Candidora password", "Use the password recovery link before it expires.", "/reset-password?token=" + token, "account")
+        notify(
+            db,
+            user.id,
+            "Reset your Candidora password",
+            "Use the password recovery link before it expires.",
+            "/reset-password?token=" + token,
+            "account",
+        )
         audit(db, user.id, "auth.password.recovery.requested", user.id)
     db.commit()
     return {"ok": True, "message": "If that account exists, a recovery message will be sent."}
@@ -179,7 +212,9 @@ def request_password_recovery(data: s.PasswordRecoveryRequest, request: Request,
 
 @router.get("/email-verification")
 def email_verification_status(user=Depends(current_user), db=Depends(get_db)):
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification")
+    )
     return {"verified": bool(row and row.value.get("verified"))}
 
 
@@ -187,12 +222,21 @@ def email_verification_status(user=Depends(current_user), db=Depends(get_db)):
 def request_email_verification(user=Depends(current_user), db=Depends(get_db)):
     quota(db, user.id, "email-verification", 5, hourly=True)
     token = verification_token(user)
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification")
+    )
     if not row:
         row = m.SystemSetting(user_id=user.id, key="email_verification")
         db.add(row)
     row.value = {"verified": False, "digest": recovery_digest(token), "expires_at": time.time() + 86400}
-    notify(db, user.id, "Verify your Candidora email", "Confirm your email address within 24 hours.", "/verify-email?token=" + token, "account")
+    notify(
+        db,
+        user.id,
+        "Verify your Candidora email",
+        "Confirm your email address within 24 hours.",
+        "/verify-email?token=" + token,
+        "account",
+    )
     audit(db, user.id, "auth.email_verification.requested", user.id)
     db.commit()
     return {"ok": True, "message": "If email delivery is configured, a verification message will be sent."}
@@ -207,8 +251,22 @@ def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
     except (jwt.PyJWTError, ValueError, TypeError):
         raise HTTPException(400, "Verification link is invalid or expired") from None
     user = db.get(m.User, payload.get("sub"))
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == payload.get("sub"), m.SystemSetting.key == "email_verification")) if user else None
-    if not user or not user.active or not row or row.value.get("digest") != recovery_digest(data.token) or float(row.value.get("expires_at", 0)) < time.time():
+    row = (
+        db.scalar(
+            select(m.SystemSetting).where(
+                m.SystemSetting.user_id == payload.get("sub"), m.SystemSetting.key == "email_verification"
+            )
+        )
+        if user
+        else None
+    )
+    if (
+        not user
+        or not user.active
+        or not row
+        or row.value.get("digest") != recovery_digest(data.token)
+        or float(row.value.get("expires_at", 0)) < time.time()
+    ):
         raise HTTPException(400, "Verification link is invalid or expired")
     row.value = {"verified": True, "verified_at": time.time()}
     audit(db, user.id, "auth.email_verification.completed", user.id)
@@ -226,8 +284,22 @@ def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends
     except (jwt.PyJWTError, ValueError, TypeError):
         raise HTTPException(400, "Recovery link is invalid or expired") from None
     user = db.get(m.User, user_id)
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user_id, m.SystemSetting.key == "password_recovery")) if user else None
-    if not user or not user.active or not row or row.value.get("digest") != recovery_digest(data.token) or float(row.value.get("expires_at", 0)) < time.time():
+    row = (
+        db.scalar(
+            select(m.SystemSetting).where(
+                m.SystemSetting.user_id == user_id, m.SystemSetting.key == "password_recovery"
+            )
+        )
+        if user
+        else None
+    )
+    if (
+        not user
+        or not user.active
+        or not row
+        or row.value.get("digest") != recovery_digest(data.token)
+        or float(row.value.get("expires_at", 0)) < time.time()
+    ):
         raise HTTPException(400, "Recovery link is invalid or expired")
     user.password_hash = password_hasher.hash(data.new_password)
     row.value = {"used_at": time.time()}
@@ -247,7 +319,11 @@ def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
     except (jwt.PyJWTError, ValueError, TypeError):
         raise HTTPException(401, "MFA challenge expired") from None
     user = db.get(m.User, payload.get("sub"))
-    setting = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")) if user else None
+    setting = (
+        db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa"))
+        if user
+        else None
+    )
     if not user or not user.active or not setting or not valid_mfa_code(setting, data.code, consume=True):
         raise HTTPException(401, "MFA code is incorrect")
     session = make_session(db, user, response)
@@ -264,9 +340,17 @@ def setup_mfa(user=Depends(current_user), db=Depends(get_db)):
     if not row:
         row = m.SystemSetting(user_id=user.id, key="mfa")
         db.add(row)
-    row.value = {"enabled": False, "secret": encrypt(secret.encode()), "backup_hashes": [mfa.backup_hash(code) for code in recovery_codes]}
+    row.value = {
+        "enabled": False,
+        "secret": encrypt(secret.encode()),
+        "backup_hashes": [mfa.backup_hash(code) for code in recovery_codes],
+    }
     db.commit()
-    return {"secret": secret, "backup_codes": recovery_codes, "otpauth": f"otpauth://totp/Candidora:{user.email}?secret={secret}&issuer=Candidora"}
+    return {
+        "secret": secret,
+        "backup_codes": recovery_codes,
+        "otpauth": f"otpauth://totp/Candidora:{user.email}?secret={secret}&issuer=Candidora",
+    }
 
 
 @router.get("/mfa")

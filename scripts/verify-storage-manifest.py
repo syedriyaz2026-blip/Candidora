@@ -25,8 +25,19 @@ def main():
     expected_objects = {item["key"]: item for item in expected.get("objects", [])}
     missing = sorted(set(expected_objects) - set(actual))
     unexpected = sorted(set(actual) - set(expected_objects))
-    changed = sorted(key for key, item in expected_objects.items() if key in actual and (actual[key].stat().st_size != item["bytes"] or checksum(actual[key]) != item["sha256"]))
-    result = {"ok": not missing and not changed, "expected": len(expected_objects), "actual": len(actual), "missing": missing, "changed": changed, "unexpected": unexpected}
+    changed = sorted(
+        key
+        for key, item in expected_objects.items()
+        if key in actual and (actual[key].stat().st_size != item["bytes"] or checksum(actual[key]) != item["sha256"])
+    )
+    result = {
+        "ok": not missing and not changed,
+        "expected": len(expected_objects),
+        "actual": len(actual),
+        "missing": missing,
+        "changed": changed,
+        "unexpected": unexpected,
+    }
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["ok"] else 1)
 

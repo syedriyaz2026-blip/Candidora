@@ -105,6 +105,7 @@ def require_permission(permission: str):
         if not user_has_permission(db, user.id, permission):
             raise HTTPException(403, f"Permission required: {permission}")
         return user
+
     return dependency
 
 
@@ -113,6 +114,7 @@ def require_any_permission(permissions: list[str]):
         if not any(user_has_permission(db, user.id, p) for p in permissions):
             raise HTTPException(403, f"One of these permissions required: {', '.join(permissions)}")
         return user
+
     return dependency
 
 
@@ -121,6 +123,7 @@ def require_role(role_name: str):
         if not user_has_role(db, user.id, role_name):
             raise HTTPException(403, f"Role required: {role_name}")
         return user
+
     return dependency
 
 
@@ -137,25 +140,39 @@ def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_d
 
 
 def company_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if not (user_has_role(db, user.id, "company_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+    if not (
+        user_has_role(db, user.id, "company_user")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
         raise HTTPException(403, "Company user access required")
     return user
 
 
 def agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if not (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+    if not (
+        user_has_role(db, user.id, "agency_user")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
         raise HTTPException(403, "Agency user access required")
     return user
 
 
 def verified_agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if not (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+    if not (
+        user_has_role(db, user.id, "agency_user")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
         raise HTTPException(403, "Agency access required")
     membership = db.scalar(
-        select(AgencyMember).where(
+        select(AgencyMember)
+        .where(
             AgencyMember.user_id == user.id,
             AgencyMember.active.is_(True),
-        ).order_by(AgencyMember.created_at, AgencyMember.id)
+        )
+        .order_by(AgencyMember.created_at, AgencyMember.id)
     )
     if not membership:
         raise HTTPException(403, "Agency membership required for this action")
@@ -183,6 +200,7 @@ def require_organization_access(organization_id: str):
         if not can_access_organization(db, user.id, organization_id):
             raise HTTPException(403, "Access denied to this organization")
         return user
+
     return dependency
 
 
@@ -191,6 +209,7 @@ def require_agency_access(agency_id: str):
         if not can_access_agency(db, user.id, agency_id):
             raise HTTPException(403, "Access denied to this agency")
         return user
+
     return dependency
 
 
@@ -203,8 +222,15 @@ def owned(db, model, object_id, user_id):
 
 def public(record):
     hidden = {
-        "password_hash", "encrypted_secret", "encrypted_verifier", "state_hash", "storage_key", "csrf", "user_id",
-        "owner_user_id", "agency_id",
+        "password_hash",
+        "encrypted_secret",
+        "encrypted_verifier",
+        "state_hash",
+        "storage_key",
+        "csrf",
+        "user_id",
+        "owner_user_id",
+        "agency_id",
     }
     result = {
         column.name: getattr(record, column.name) for column in record.__table__.columns if column.name not in hidden
@@ -221,6 +247,7 @@ def public(record):
 
 def db_get_role(role_id: str) -> Optional[SystemRole]:
     from backend.db import SessionLocal
+
     with SessionLocal() as db:
         return db.get(SystemRole, role_id)
 

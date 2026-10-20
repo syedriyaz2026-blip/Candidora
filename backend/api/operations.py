@@ -10,15 +10,33 @@ from backend import privacy, retention, storage, storage_cleanup
 from backend import schemas as s
 from backend.config import settings
 from backend.db import Base, get_db
-from backend.security import admin_user, audit, current_user, owned, password_hasher, public, require_permission, require_role, company_user
+from backend.security import (
+    admin_user,
+    audit,
+    company_user,
+    current_user,
+    owned,
+    password_hasher,
+    public,
+    require_permission,
+    require_role,
+)
 from backend.workflow_engine import validate_definition
 from scheduler.service import next_occurrence
 
 router = APIRouter(prefix="/api", tags=["Automation and reporting"])
 
 ALLOWED_PRODUCT_EVENTS = {
-    "dashboard.viewed", "jobs.search", "job.saved", "job.unsaved", "application.started", "application.submitted",
-    "interview.scheduled", "interview.calendar_exported", "saved_search.created", "notification.opened",
+    "dashboard.viewed",
+    "jobs.search",
+    "job.saved",
+    "job.unsaved",
+    "application.started",
+    "application.submitted",
+    "interview.scheduled",
+    "interview.calendar_exported",
+    "saved_search.created",
+    "notification.opened",
 }
 
 
@@ -26,10 +44,16 @@ ALLOWED_PRODUCT_EVENTS = {
 def record_product_event(data: s.ProductEventInput, user=Depends(current_user), db=Depends(get_db)):
     if data.event not in ALLOWED_PRODUCT_EVENTS:
         raise HTTPException(422, "This product event is not tracked")
-    privacy = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy"))
+    privacy = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "privacy")
+    )
     if privacy and privacy.value.get("analytics_opt_out"):
         return {"accepted": False, "reason": "analytics_opt_out"}
-    safe_properties = {key: value for key, value in data.properties.items() if key.lower() not in {"email", "name", "resume", "password", "token"}}
+    safe_properties = {
+        key: value
+        for key, value in data.properties.items()
+        if key.lower() not in {"email", "name", "resume", "password", "token"}
+    }
     audit(db, user.id, "product." + data.event, user.id, properties=safe_properties)
     db.commit()
     return {"accepted": True}
@@ -53,7 +77,14 @@ def save_privacy_preferences(data: s.PrivacyPreferences, user=Depends(current_us
         row = m.SystemSetting(user_id=user.id, key="privacy")
         db.add(row)
     row.value = data.model_dump()
-    audit(db, user.id, "privacy.preferences.updated", user.id, analytics_opt_out=data.analytics_opt_out, retention_days=data.retention_days)
+    audit(
+        db,
+        user.id,
+        "privacy.preferences.updated",
+        user.id,
+        analytics_opt_out=data.analytics_opt_out,
+        retention_days=data.retention_days,
+    )
     db.commit()
     return {"privacy": row.value}
 
@@ -73,9 +104,7 @@ def _consent_payload(row: m.ConsentRecord) -> dict:
 @router.get("/privacy/consents")
 def list_consents(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(
-        select(m.ConsentRecord)
-        .where(m.ConsentRecord.user_id == user.id)
-        .order_by(m.ConsentRecord.created_at.desc())
+        select(m.ConsentRecord).where(m.ConsentRecord.user_id == user.id).order_by(m.ConsentRecord.created_at.desc())
     ).all()
     return {"items": [_consent_payload(row) for row in rows]}
 
@@ -83,9 +112,7 @@ def list_consents(user=Depends(current_user), db=Depends(get_db)):
 @router.get("/privacy/consents/current")
 def current_consents(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(
-        select(m.ConsentRecord)
-        .where(m.ConsentRecord.user_id == user.id)
-        .order_by(m.ConsentRecord.created_at.desc())
+        select(m.ConsentRecord).where(m.ConsentRecord.user_id == user.id).order_by(m.ConsentRecord.created_at.desc())
     ).all()
     latest = {}
     for row in rows:
@@ -109,7 +136,9 @@ def record_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(
         evidence={"ip_recorded": False},
     )
     db.add(row)
-    audit(db, user.id, "privacy.consent.granted", row.id, purpose=data.purpose, version=data.version, source=data.source)
+    audit(
+        db, user.id, "privacy.consent.granted", row.id, purpose=data.purpose, version=data.version, source=data.source
+    )
     db.commit()
     db.refresh(row)
     return _consent_payload(row)
@@ -131,7 +160,9 @@ def revoke_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(
         evidence={"ip_recorded": False},
     )
     db.add(row)
-    audit(db, user.id, "privacy.consent.revoked", row.id, purpose=data.purpose, version=data.version, source=data.source)
+    audit(
+        db, user.id, "privacy.consent.revoked", row.id, purpose=data.purpose, version=data.version, source=data.source
+    )
     db.commit()
     db.refresh(row)
     return _consent_payload(row)
@@ -141,9 +172,15 @@ def revoke_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(
 def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
-        select(m.Audit.action, func.count()).where(m.Audit.action.like("product.%"), m.Audit.created_at >= cutoff).group_by(m.Audit.action).order_by(func.count().desc())
+        select(m.Audit.action, func.count())
+        .where(m.Audit.action.like("product.%"), m.Audit.created_at >= cutoff)
+        .group_by(m.Audit.action)
+        .order_by(func.count().desc())
     ).all()
-    return {"days": days, "events": [{"event": action.removeprefix("product."), "count": count} for action, count in rows]}
+    return {
+        "days": days,
+        "events": [{"event": action.removeprefix("product."), "count": count} for action, count in rows],
+    }
 
 
 @router.get("/admin/analytics/notification-delivery")
@@ -165,7 +202,9 @@ def notification_delivery_summary(user=Depends(admin_user), db=Depends(get_db)):
 def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
-        select(m.Application.status, func.count()).where(m.Application.created_at >= cutoff).group_by(m.Application.status)
+        select(m.Application.status, func.count())
+        .where(m.Application.created_at >= cutoff)
+        .group_by(m.Application.status)
     ).all()
     counts = {status: count for status, count in rows}
     submitted = counts.get("SUBMITTED", 0)
@@ -174,14 +213,18 @@ def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends
         "counts": counts,
         "conversion": {
             "shortlisted_from_submitted": round(counts.get("SHORTLISTED", 0) / submitted * 100, 1) if submitted else 0,
-            "interview_from_submitted": round(counts.get("INTERVIEW_APPROVED", 0) / submitted * 100, 1) if submitted else 0,
+            "interview_from_submitted": round(counts.get("INTERVIEW_APPROVED", 0) / submitted * 100, 1)
+            if submitted
+            else 0,
             "hired_from_submitted": round(counts.get("HIRED", 0) / submitted * 100, 1) if submitted else 0,
         },
     }
 
 
 @router.get("/admin/analytics/sources")
-def recruitment_source_attribution(days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)):
+def recruitment_source_attribution(
+    days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)
+):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
         select(m.Source.adapter, func.count(func.distinct(m.Application.id)))
@@ -207,19 +250,43 @@ def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(
         activity.setdefault(user_id, set()).add(created_at.date())
     active = len(activity)
     returning = sum(len(dates) >= 2 for dates in activity.values())
-    return {"days": days, "active_users": active, "returning_users": returning, "returning_rate": round(returning / active * 100, 1) if active else 0, "events": len(rows)}
+    return {
+        "days": days,
+        "active_users": active,
+        "returning_users": returning,
+        "returning_rate": round(returning / active * 100, 1) if active else 0,
+        "events": len(rows),
+    }
 
 
 @router.get("/admin/privacy/retention-eligibility")
 def retention_eligibility(user=Depends(admin_user), db=Depends(get_db)):
     result = retention.report(db)
-    return {**result, "account_count": len(result["accounts"]), "resume_count": len(result["resumes"]), "read_only": True}
+    return {
+        **result,
+        "account_count": len(result["accounts"]),
+        "resume_count": len(result["resumes"]),
+        "read_only": True,
+    }
 
 
 @router.get("/admin/privacy/legal-holds")
 def list_legal_holds(user=Depends(admin_user), db=Depends(get_db)):
     rows = db.scalars(select(m.LegalHold).order_by(m.LegalHold.created_at.desc())).all()
-    return {"items": [{"id": row.id, "subject_type": row.subject_type, "subject_id": row.subject_id, "reason": row.reason, "active": row.active, "created_at": row.created_at, "released_at": row.released_at} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "subject_type": row.subject_type,
+                "subject_id": row.subject_id,
+                "reason": row.reason,
+                "active": row.active,
+                "created_at": row.created_at,
+                "released_at": row.released_at,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/admin/privacy/legal-holds", status_code=201)
@@ -317,16 +384,20 @@ def cancel(run_id: str, user=Depends(current_user), db=Depends(get_db)):
 
 
 @router.get("/notifications")
-def notifications(page: int | None = Query(default=None, ge=1), page_size: int = Query(default=50, ge=1, le=200), user=Depends(current_user), db=Depends(get_db)):
-    statement = select(m.Notification).where(m.Notification.user_id == user.id).order_by(m.Notification.created_at.desc())
+def notifications(
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    statement = (
+        select(m.Notification).where(m.Notification.user_id == user.id).order_by(m.Notification.created_at.desc())
+    )
     total = db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.user_id == user.id))
     if page:
         rows = db.scalars(statement.offset((page - 1) * page_size).limit(page_size)).all()
         return {"items": [public(row) for row in rows], "total": total, "page": page, "page_size": page_size}
-    return [
-        public(row)
-        for row in db.scalars(statement.limit(200)).all()
-    ]
+    return [public(row) for row in db.scalars(statement.limit(200)).all()]
 
 
 @router.post("/notifications/read-all")
@@ -459,9 +530,24 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
             ).all()
         ]
     profile = db.scalar(select(m.Profile).where(m.Profile.user_id == user.id))
-    resumes = db.scalars(select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.archived.is_(False), m.Resume.deleted_at.is_(None)).order_by(m.Resume.created_at.desc())).all()
-    sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).where(m.Application.user_id == user.id).order_by(m.InterviewSession.scheduled_for, m.InterviewSession.created_at.desc()).limit(20)).all()
-    applications = db.scalars(select(m.Application).where(m.Application.user_id == user.id).order_by(m.Application.updated_at.desc()).limit(20)).all()
+    resumes = db.scalars(
+        select(m.Resume)
+        .where(m.Resume.user_id == user.id, m.Resume.archived.is_(False), m.Resume.deleted_at.is_(None))
+        .order_by(m.Resume.created_at.desc())
+    ).all()
+    sessions = db.scalars(
+        select(m.InterviewSession)
+        .join(m.Application, m.Application.id == m.InterviewSession.application_id)
+        .where(m.Application.user_id == user.id)
+        .order_by(m.InterviewSession.scheduled_for, m.InterviewSession.created_at.desc())
+        .limit(20)
+    ).all()
+    applications = db.scalars(
+        select(m.Application)
+        .where(m.Application.user_id == user.id)
+        .order_by(m.Application.updated_at.desc())
+        .limit(20)
+    ).all()
     return {
         "jobs_total": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.user_id == user.id)),
         "jobs_today": db.scalar(
@@ -501,7 +587,10 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
             ).all()
         ],
         "profile_status": {"complete": bool(profile and profile.data.get("full_name") and profile.data.get("email"))},
-        "resume_status": {"count": len(resumes), "default": next((public(row) for row in resumes if row.is_default), None)},
+        "resume_status": {
+            "count": len(resumes),
+            "default": next((public(row) for row in resumes if row.is_default), None),
+        },
         "application_timeline": [
             {
                 "id": row.id,
@@ -513,10 +602,20 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
             }
             for row in applications
         ],
-        "upcoming_interviews": [public(row) for row in sessions if row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}],
+        "upcoming_interviews": [
+            public(row) for row in sessions if row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}
+        ],
         "completed_rounds": [public(row) for row in sessions if row.status in {"COMPLETED", "AWAITING_REVIEW"}],
-        "offers_hiring": [{"id": row.id, "job_id": row.job_id, "status": row.status} for row in applications if row.status in {"OFFER", "HIRED"}],
-        "notifications_unread": db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.user_id == user.id, m.Notification.read.is_(False))),
+        "offers_hiring": [
+            {"id": row.id, "job_id": row.job_id, "status": row.status}
+            for row in applications
+            if row.status in {"OFFER", "HIRED"}
+        ],
+        "notifications_unread": db.scalar(
+            select(func.count())
+            .select_from(m.Notification)
+            .where(m.Notification.user_id == user.id, m.Notification.read.is_(False))
+        ),
     }
 
 
@@ -528,23 +627,45 @@ def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
 
     agency_id = agency_membership(db, user).agency_id
     jobs = db.scalars(select(m.Job).where(m.Job.agency_id == agency_id)).all()
-    applications = db.scalars(select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
-    sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)).all()
-    funnel = {status: sum(row.status == status for row in applications) for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "OFFER", "HIRED", "REJECTED", "WITHDRAWN"}}
+    applications = db.scalars(
+        select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.agency_id == agency_id)
+    ).all()
+    sessions = db.scalars(
+        select(m.InterviewSession)
+        .join(m.Application, m.Application.id == m.InterviewSession.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Job.agency_id == agency_id)
+    ).all()
+    funnel = {
+        status: sum(row.status == status for row in applications)
+        for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "OFFER", "HIRED", "REJECTED", "WITHDRAWN"}
+    }
     hired = [row for row in applications if row.status == "HIRED"]
-    time_to_hire = [max(0, (row.updated_at - row.created_at).total_seconds() / 86400) for row in hired if row.updated_at and row.created_at]
+    time_to_hire = [
+        max(0, (row.updated_at - row.created_at).total_seconds() / 86400)
+        for row in hired
+        if row.updated_at and row.created_at
+    ]
     return {
-        "jobs": {status: sum(row.lifecycle_status == status for row in jobs) for status in {"DRAFT", "PUBLISHED", "PAUSED", "CLOSED"}},
+        "jobs": {
+            status: sum(row.lifecycle_status == status for row in jobs)
+            for status in {"DRAFT", "PUBLISHED", "PAUSED", "CLOSED"}
+        },
         "applicants": len(applications),
         "applications_awaiting_review": sum(row.status in {"SUBMITTED", "INFO_REQUESTED"} for row in applications),
         "shortlisted": sum(row.status == "SHORTLISTED" for row in applications),
         "interviews_upcoming": sum(row.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"} for row in sessions),
         "interviews_completed": sum(row.status == "COMPLETED" for row in sessions),
         "reports_awaiting_review": sum(row.status == "AWAITING_REVIEW" for row in sessions),
-        "stages": {status: sum(row.status == status for row in applications) for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "REJECTED", "HIRED"}},
+        "stages": {
+            status: sum(row.status == status for row in applications)
+            for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "REJECTED", "HIRED"}
+        },
         "funnel": funnel,
         "conversion_rates": {
-            "shortlisted_from_submitted": round(funnel["SHORTLISTED"] / funnel["SUBMITTED"] * 100, 1) if funnel["SUBMITTED"] else 0,
+            "shortlisted_from_submitted": round(funnel["SHORTLISTED"] / funnel["SUBMITTED"] * 100, 1)
+            if funnel["SUBMITTED"]
+            else 0,
             "hired_from_submitted": round(funnel["HIRED"] / funnel["SUBMITTED"] * 100, 1) if funnel["SUBMITTED"] else 0,
         },
         "average_time_to_hire_days": round(sum(time_to_hire) / len(time_to_hire), 1) if time_to_hire else None,
@@ -555,8 +676,13 @@ def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
 
 @router.get("/admin/dashboard")
 def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
-    application_statuses = {row[0]: row[1] for row in db.execute(select(m.Application.status, func.count()).group_by(m.Application.status)).all()}
-    offer_statuses = {row[0]: row[1] for row in db.execute(select(m.Offer.status, func.count()).group_by(m.Offer.status)).all()}
+    application_statuses = {
+        row[0]: row[1]
+        for row in db.execute(select(m.Application.status, func.count()).group_by(m.Application.status)).all()
+    }
+    offer_statuses = {
+        row[0]: row[1] for row in db.execute(select(m.Offer.status, func.count()).group_by(m.Offer.status)).all()
+    }
     recruitment_stages = {
         row[0]: row[1]
         for row in db.execute(
@@ -569,61 +695,189 @@ def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
     return {
         "users": db.scalar(select(func.count()).select_from(m.User)),
         "agencies": db.scalar(select(func.count()).select_from(m.Agency)),
-        "verification_requests": db.scalar(select(func.count()).select_from(m.Agency).where(m.Agency.status.in_(["PENDING", "REACTIVATION_PENDING"]))),
+        "verification_requests": db.scalar(
+            select(func.count()).select_from(m.Agency).where(m.Agency.status.in_(["PENDING", "REACTIVATION_PENDING"]))
+        ),
         "jobs": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.posting_type == "AGENCY")),
-        "jobs_pending_moderation": db.scalar(select(func.count()).select_from(m.Job).where(m.Job.lifecycle_status == "PENDING_REVIEW")),
+        "jobs_pending_moderation": db.scalar(
+            select(func.count()).select_from(m.Job).where(m.Job.lifecycle_status == "PENDING_REVIEW")
+        ),
         "applications": db.scalar(select(func.count()).select_from(m.Application)),
         "application_statuses": application_statuses,
         "recruitment_stages": recruitment_stages,
         "offers": offer_statuses,
         "hired": application_statuses.get("HIRED", 0),
         "interviews": db.scalar(select(func.count()).select_from(m.InterviewSession)),
-        "reports_awaiting_review": db.scalar(select(func.count()).select_from(m.InterviewSession).where(m.InterviewSession.status == "AWAITING_REVIEW")),
-        "tasks": {row[0]: row[1] for row in db.execute(select(m.Task.status, func.count()).group_by(m.Task.status)).all()},
-        "failed_workflows": db.scalar(select(func.count()).select_from(m.Task).where(m.Task.status.in_(["FAILED", "DEAD"]))),
-        "notification_failures": db.scalar(select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")),
-        "security_events": db.scalar(select(func.count()).select_from(m.Audit).where(m.Audit.action.like("%security%"))),
+        "reports_awaiting_review": db.scalar(
+            select(func.count()).select_from(m.InterviewSession).where(m.InterviewSession.status == "AWAITING_REVIEW")
+        ),
+        "tasks": {
+            row[0]: row[1] for row in db.execute(select(m.Task.status, func.count()).group_by(m.Task.status)).all()
+        },
+        "failed_workflows": db.scalar(
+            select(func.count()).select_from(m.Task).where(m.Task.status.in_(["FAILED", "DEAD"]))
+        ),
+        "notification_failures": db.scalar(
+            select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")
+        ),
+        "security_events": db.scalar(
+            select(func.count()).select_from(m.Audit).where(m.Audit.action.like("%security%"))
+        ),
         "audit_events": db.scalar(select(func.count()).select_from(m.Audit)),
     }
 
 
 @router.get("/admin/workflows")
 def admin_workflows(user=Depends(admin_user), db=Depends(get_db)):
-    return [public(row) for row in db.scalars(select(m.WorkflowDefinition).where(m.WorkflowDefinition.scope_type == "PLATFORM").order_by(m.WorkflowDefinition.name, m.WorkflowDefinition.version.desc())).all()]
+    return [
+        public(row)
+        for row in db.scalars(
+            select(m.WorkflowDefinition)
+            .where(m.WorkflowDefinition.scope_type == "PLATFORM")
+            .order_by(m.WorkflowDefinition.name, m.WorkflowDefinition.version.desc())
+        ).all()
+    ]
 
 
 @router.get("/admin/workflows/meta")
 def admin_workflows_meta(user=Depends(admin_user)):
-    from backend.workflow_engine import ALLOWED_TRIGGERS, ALLOWED_CONDITIONS, ALLOWED_ACTIONS
     return {
         "triggers": [
-            {"value": "agency_verified", "label": "Agency Verified", "description": "When an agency is verified/approved"},
+            {
+                "value": "agency_verified",
+                "label": "Agency Verified",
+                "description": "When an agency is verified/approved",
+            },
             {"value": "job_published", "label": "Job Published", "description": "When a job is published"},
-            {"value": "application_created", "label": "Application Created", "description": "When a candidate creates an application"},
-            {"value": "application_submitted", "label": "Application Submitted", "description": "When a candidate submits an application"},
-            {"value": "interview_completed", "label": "Interview Completed", "description": "When an interview session is completed"},
-            {"value": "interview_reviewed", "label": "Interview Reviewed", "description": "When an interview is reviewed by a recruiter"},
-            {"value": "notification_delivery_failed", "label": "Notification Delivery Failed", "description": "When a notification fails to deliver"},
+            {
+                "value": "application_created",
+                "label": "Application Created",
+                "description": "When a candidate creates an application",
+            },
+            {
+                "value": "application_submitted",
+                "label": "Application Submitted",
+                "description": "When a candidate submits an application",
+            },
+            {
+                "value": "interview_completed",
+                "label": "Interview Completed",
+                "description": "When an interview session is completed",
+            },
+            {
+                "value": "interview_reviewed",
+                "label": "Interview Reviewed",
+                "description": "When an interview is reviewed by a recruiter",
+            },
+            {
+                "value": "notification_delivery_failed",
+                "label": "Notification Delivery Failed",
+                "description": "When a notification fails to deliver",
+            },
         ],
         "conditions": [
-            {"value": "agency_approved", "label": "Agency Approved", "description": "Check if agency is approved/verified"},
+            {
+                "value": "agency_approved",
+                "label": "Agency Approved",
+                "description": "Check if agency is approved/verified",
+            },
             {"value": "job_published", "label": "Job Published", "description": "Check if job is published"},
-            {"value": "application_status", "label": "Application Status", "description": "Check application status", "params": [{"name": "value", "label": "Status", "type": "select", "options": ["SHORTLISTED", "SUBMITTED", "INFO_REQUESTED", "ON_HOLD", "INTERVIEW_APPROVED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED", "HIRED", "REJECTED", "WITHDRAWN"]}]},
-            {"value": "interview_status", "label": "Interview Status", "description": "Check interview session status", "params": [{"name": "value", "label": "Status", "type": "select", "options": ["AUTHORIZED", "SCHEDULED", "IN_PROGRESS", "COMPLETED", "AWAITING_REVIEW", "EXPIRED", "FAILED", "CANCELLED"]}]},
-            {"value": "match_score_at_least", "label": "Match Score At Least", "description": "Check if match score meets threshold", "params": [{"name": "value", "label": "Minimum Score", "type": "number", "min": 0, "max": 100}]},
-            {"value": "preference_enabled", "label": "Preference Enabled", "description": "Check if a user preference is enabled", "params": [{"name": "value", "label": "Preference Key", "type": "string"}]},
+            {
+                "value": "application_status",
+                "label": "Application Status",
+                "description": "Check application status",
+                "params": [
+                    {
+                        "name": "value",
+                        "label": "Status",
+                        "type": "select",
+                        "options": [
+                            "SHORTLISTED",
+                            "SUBMITTED",
+                            "INFO_REQUESTED",
+                            "ON_HOLD",
+                            "INTERVIEW_APPROVED",
+                            "OFFER",
+                            "OFFER_ACCEPTED",
+                            "OFFER_DECLINED",
+                            "HIRED",
+                            "REJECTED",
+                            "WITHDRAWN",
+                        ],
+                    }
+                ],
+            },
+            {
+                "value": "interview_status",
+                "label": "Interview Status",
+                "description": "Check interview session status",
+                "params": [
+                    {
+                        "name": "value",
+                        "label": "Status",
+                        "type": "select",
+                        "options": [
+                            "AUTHORIZED",
+                            "SCHEDULED",
+                            "IN_PROGRESS",
+                            "COMPLETED",
+                            "AWAITING_REVIEW",
+                            "EXPIRED",
+                            "FAILED",
+                            "CANCELLED",
+                        ],
+                    }
+                ],
+            },
+            {
+                "value": "match_score_at_least",
+                "label": "Match Score At Least",
+                "description": "Check if match score meets threshold",
+                "params": [{"name": "value", "label": "Minimum Score", "type": "number", "min": 0, "max": 100}],
+            },
+            {
+                "value": "preference_enabled",
+                "label": "Preference Enabled",
+                "description": "Check if a user preference is enabled",
+                "params": [{"name": "value", "label": "Preference Key", "type": "string"}],
+            },
         ],
         "actions": [
-            {"value": "notify_user", "label": "Notify User", "description": "Send a notification to the user", "params": [
-                {"name": "title", "label": "Title", "type": "string"},
-                {"name": "body", "label": "Message", "type": "string"},
-                {"name": "href", "label": "Link", "type": "string"},
-                {"name": "category", "label": "Category", "type": "select", "options": ["info", "action", "workflow", "application", "interview", "error"]}
-            ]},
-            {"value": "mark_application_status", "label": "Mark Application Status", "description": "Change application status", "params": [
-                {"name": "status", "label": "Status", "type": "select", "options": ["SHORTLISTED", "REJECTED", "INFO_REQUESTED", "ON_HOLD", "INTERVIEW_APPROVED"]}
-            ]},
-            {"value": "create_interview_session", "label": "Create Interview Session", "description": "Authorize first interview round for application", "params": []},
+            {
+                "value": "notify_user",
+                "label": "Notify User",
+                "description": "Send a notification to the user",
+                "params": [
+                    {"name": "title", "label": "Title", "type": "string"},
+                    {"name": "body", "label": "Message", "type": "string"},
+                    {"name": "href", "label": "Link", "type": "string"},
+                    {
+                        "name": "category",
+                        "label": "Category",
+                        "type": "select",
+                        "options": ["info", "action", "workflow", "application", "interview", "error"],
+                    },
+                ],
+            },
+            {
+                "value": "mark_application_status",
+                "label": "Mark Application Status",
+                "description": "Change application status",
+                "params": [
+                    {
+                        "name": "status",
+                        "label": "Status",
+                        "type": "select",
+                        "options": ["SHORTLISTED", "REJECTED", "INFO_REQUESTED", "ON_HOLD", "INTERVIEW_APPROVED"],
+                    }
+                ],
+            },
+            {
+                "value": "create_interview_session",
+                "label": "Create Interview Session",
+                "description": "Authorize first interview round for application",
+                "params": [],
+            },
             {"value": "audit", "label": "Audit Log", "description": "Create an audit log entry", "params": []},
         ],
     }
@@ -632,8 +886,24 @@ def admin_workflows_meta(user=Depends(admin_user)):
 @router.post("/admin/workflows", status_code=201)
 def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
     validate_definition(data.trigger, data.definition, data.policy)
-    version = (db.scalar(select(func.max(m.WorkflowDefinition.version)).where(m.WorkflowDefinition.scope_type == "PLATFORM", m.WorkflowDefinition.scope_id.is_(None), m.WorkflowDefinition.name == data.name)) or 0) + 1
-    row = m.WorkflowDefinition(scope_type="PLATFORM", name=data.name, version=version, trigger=data.trigger, definition=data.definition, policy=data.policy)
+    version = (
+        db.scalar(
+            select(func.max(m.WorkflowDefinition.version)).where(
+                m.WorkflowDefinition.scope_type == "PLATFORM",
+                m.WorkflowDefinition.scope_id.is_(None),
+                m.WorkflowDefinition.name == data.name,
+            )
+        )
+        or 0
+    ) + 1
+    row = m.WorkflowDefinition(
+        scope_type="PLATFORM",
+        name=data.name,
+        version=version,
+        trigger=data.trigger,
+        definition=data.definition,
+        policy=data.policy,
+    )
     db.add(row)
     audit(db, user.id, "workflow.created", data.name, version=version)
     db.commit()
@@ -649,7 +919,9 @@ def get_admin_workflow(workflow_id: str, user=Depends(admin_user), db=Depends(ge
 
 
 @router.put("/admin/workflows/{workflow_id}")
-def update_admin_workflow(workflow_id: str, data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
+def update_admin_workflow(
+    workflow_id: str, data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)
+):
     row = db.get(m.WorkflowDefinition, workflow_id)
     if not row or row.scope_type != "PLATFORM":
         raise HTTPException(404, "Workflow not found")
@@ -663,7 +935,9 @@ def update_admin_workflow(workflow_id: str, data: s.WorkflowDefinitionInput, use
 
 
 @router.post("/admin/workflows/{workflow_id}/decision")
-def decide_admin_workflow(workflow_id: str, data: s.WorkflowDecisionInput, user=Depends(admin_user), db=Depends(get_db)):
+def decide_admin_workflow(
+    workflow_id: str, data: s.WorkflowDecisionInput, user=Depends(admin_user), db=Depends(get_db)
+):
     row = db.get(m.WorkflowDefinition, workflow_id)
     if not row or row.scope_type != "PLATFORM":
         raise HTTPException(404, "Workflow not found")
@@ -680,7 +954,9 @@ def decide_admin_workflow(workflow_id: str, data: s.WorkflowDecisionInput, user=
 
 
 @router.get("/admin/workflow-executions")
-def admin_workflow_executions(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(admin_user), db=Depends(get_db)):
+def admin_workflow_executions(
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(admin_user), db=Depends(get_db)
+):
     statement = select(m.WorkflowExecution).order_by(m.WorkflowExecution.created_at.desc())
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
     rows = db.scalars(statement.offset((page - 1) * page_size).limit(page_size)).all()
@@ -789,13 +1065,17 @@ def get_settings(user=Depends(current_user), db=Depends(get_db)):
 
 @router.get("/saved-searches")
 def saved_searches(user=Depends(current_user), db=Depends(get_db)):
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches")
+    )
     return {"items": row.value.get("items", []) if row else []}
 
 
 @router.get("/saved-jobs")
 def saved_jobs(user=Depends(current_user), db=Depends(get_db)):
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs")
+    )
     return {"items": row.value.get("items", []) if row else []}
 
 
@@ -807,11 +1087,17 @@ def save_jobs(data: list[str], user=Depends(current_user), db=Depends(get_db)):
             select(m.Job.id).where(
                 m.Job.id.in_(items),
                 (m.Job.user_id == user.id)
-                | ((m.Job.posting_type == "AGENCY") & (m.Job.lifecycle_status == "PUBLISHED") & (m.Job.approval_status == "APPROVED")),
+                | (
+                    (m.Job.posting_type == "AGENCY")
+                    & (m.Job.lifecycle_status == "PUBLISHED")
+                    & (m.Job.approval_status == "APPROVED")
+                ),
             )
         ).all()
         items = [job_id for job_id in items if job_id in set(visible)]
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_jobs")
+    )
     if not row:
         row = m.SystemSetting(user_id=user.id, key="saved_jobs")
         db.add(row)
@@ -827,7 +1113,9 @@ def save_saved_searches(data: list[s.SavedSearchInput], user=Depends(current_use
     # Keep older saved-search records compact; alert fields are only stored
     # when the caller explicitly configures them.
     items = [item.model_dump(exclude_unset=True) for item in data]
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches"))
+    row = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "saved_searches")
+    )
     if not row:
         row = m.SystemSetting(user_id=user.id, key="saved_searches")
         db.add(row)
@@ -903,6 +1191,7 @@ def get_executive_dashboard(
     db=Depends(get_db),
 ):
     from backend.summary import executive_dashboard
+
     return executive_dashboard(db, days)
 
 
@@ -914,6 +1203,7 @@ def get_agency_dashboard(
     db=Depends(get_db),
 ):
     from backend.summary import agency_dashboard
+
     result = agency_dashboard(db, agency_id, days)
     if not result:
         raise HTTPException(404, "Agency not found")
@@ -927,4 +1217,5 @@ def get_candidate_dashboard(
     db=Depends(get_db),
 ):
     from backend.summary import candidate_dashboard
+
     return candidate_dashboard(db, user.id, days)

@@ -4,25 +4,24 @@ import hashlib
 import hmac
 import json
 import logging
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Optional
 
 import httpx
 from sqlalchemy import select
 
 from backend import models as m
 from backend.db import SessionLocal
-from backend.events import event_bus, DomainEvent
+from backend.events import DomainEvent, event_bus
 
 logger = logging.getLogger(__name__)
 
 
 class WebhookEventType(str, Enum):
     """Supported webhook event types."""
+
     JOB_CREATED = "job.created"
     JOB_UPDATED = "job.updated"
     JOB_PUBLISHED = "job.published"
@@ -47,6 +46,7 @@ class WebhookEventType(str, Enum):
 
 class WebhookDeliveryStatus(str, Enum):
     """Webhook delivery status."""
+
     PENDING = "pending"
     DELIVERED = "delivered"
     FAILED = "failed"
@@ -57,6 +57,7 @@ class WebhookDeliveryStatus(str, Enum):
 @dataclass
 class WebhookConfig:
     """Webhook configuration."""
+
     id: str
     url: str
     events: List[WebhookEventType]
@@ -73,6 +74,7 @@ class WebhookConfig:
 @dataclass
 class WebhookDelivery:
     """Webhook delivery record."""
+
     id: str
     webhook_id: str
     event_type: WebhookEventType
@@ -90,10 +92,10 @@ class WebhookDelivery:
 
 class WebhookManager:
     """Manages webhook subscriptions and deliveries."""
-    
+
     def __init__(self):
         self._http_client = httpx.AsyncClient(timeout=30.0)
-    
+
     async def register_webhook(
         self,
         url: str,
@@ -119,11 +121,12 @@ class WebhookManager:
             db.commit()
             db.refresh(config)
             return self._to_config(config)
-    
+
     def _generate_secret(self) -> str:
         import secrets
+
         return secrets.token_urlsafe(32)
-    
+
     def _to_config(self, model) -> WebhookConfig:
         return WebhookConfig(
             id=model.id,
@@ -138,7 +141,7 @@ class WebhookManager:
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
-    
+
     async def unregister_webhook(self, webhook_id: str) -> bool:
         """Unregister a webhook."""
         with SessionLocal() as db:
@@ -148,7 +151,7 @@ class WebhookManager:
             webhook.is_active = False
             db.commit()
             return True
-    
+
     async def list_webhooks(self, is_active: Optional[bool] = None) -> List[WebhookConfig]:
         """List all webhooks."""
         with SessionLocal() as db:
@@ -157,7 +160,7 @@ class WebhookManager:
                 query = query.where(m.WebhookConfig.is_active == is_active)
             webhooks = db.scalars(query).all()
             return [self._to_config(w) for w in webhooks]
-    
+
     async def trigger_event(
         self,
         event_type: WebhookEventType,
@@ -168,11 +171,10 @@ class WebhookManager:
         with SessionLocal() as db:
             webhooks = db.scalars(
                 select(m.WebhookConfig).where(
-                    m.WebhookConfig.is_active == True,
-                    m.WebhookConfig.events.contains([event_type.value])
+                    m.WebhookConfig.is_active, m.WebhookConfig.events.contains([event_type.value])
                 )
             ).all()
-            
+
             delivery_ids = []
             for webhook in webhooks:
                 delivery = m.WebhookDelivery(
@@ -186,34 +188,35 @@ class WebhookManager:
                 db.flush()
                 delivery_ids.append(delivery.id)
             db.commit()
-            
+
             # Trigger async delivery
             import asyncio
+
             asyncio.create_task(self._deliver_webhooks(delivery_ids))
-            
+
             return delivery_ids
-    
+
     async def _deliver_webhooks(self, delivery_ids: List[str]):
         """Deliver webhooks asynchronously."""
         async with self._http_client:
             for delivery_id in delivery_ids:
                 await self._deliver_single(delivery_id)
-    
+
     async def _deliver_single(self, delivery_id: str):
         """Deliver a single webhook."""
         with SessionLocal() as db:
             delivery = db.get(m.WebhookDelivery, delivery_id)
             if not delivery:
                 return
-            
+
             webhook = db.get(m.WebhookConfig, delivery.webhook_id)
             if not webhook or not webhook.is_active:
                 return
-            
+
             delivery.attempt += 1
             delivery.last_attempt_at = datetime.utcnow()
             db.commit()
-            
+
             try:
                 signature = self._generate_signature(webhook.secret, delivery.payload)
                 headers = {
@@ -223,59 +226,64 @@ class WebhookManager:
                     "X-Webhook-Delivery": delivery.id,
                     **webhook.headers,
                 }
-                
+
                 async with httpx.AsyncClient(timeout=webhook.timeout_seconds) as client:
                     response = await client.post(
                         webhook.url,
                         json=delivery.payload,
                         headers=headers,
                     )
-                
+
                 delivery.response_status = response.status_code
                 delivery.response_body = response.text[:1000] if response.text else None
-                
+
                 if 200 <= response.status_code < 300:
                     delivery.status = WebhookDeliveryStatus.DELIVERED
                     delivery.completed_at = datetime.utcnow()
                 else:
                     await self._schedule_retry(db, delivery, webhook)
-                    
+
             except Exception as e:
                 delivery.error_message = str(e)
                 await self._schedule_retry(db, delivery, webhook)
-            
+
             db.commit()
-    
+
     def _generate_signature(self, secret: str, payload: Dict) -> str:
-        payload_bytes = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
+        payload_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         return hmac.new(secret.encode(), payload_bytes, hashlib.sha256).hexdigest()
-    
+
     async def _schedule_retry(self, db, delivery, webhook):
         if delivery.attempt >= webhook.max_retries:
             delivery.status = WebhookDeliveryStatus.ABANDONED
             return
-        
+
         delivery.status = WebhookDeliveryStatus.RETRYING
         delay = webhook.retry_delay_seconds * (2 ** (delivery.attempt - 1))
         delivery.next_retry_at = datetime.utcnow() + timedelta(seconds=delay)
-    
+
     async def retry_failed_deliveries(self, limit: int = 100):
         """Retry failed webhook deliveries."""
         with SessionLocal() as db:
             deliveries = db.scalars(
-                select(m.WebhookDelivery).where(
-                    m.WebhookDelivery.status.in_([
-                        WebhookDeliveryStatus.FAILED,
-                        WebhookDeliveryStatus.RETRYING,
-                    ]),
+                select(m.WebhookDelivery)
+                .where(
+                    m.WebhookDelivery.status.in_(
+                        [
+                            WebhookDeliveryStatus.FAILED,
+                            WebhookDeliveryStatus.RETRYING,
+                        ]
+                    ),
                     m.WebhookDelivery.next_retry_at <= datetime.utcnow(),
-                ).limit(limit)
+                )
+                .limit(limit)
             ).all()
-            
+
             delivery_ids = [d.id for d in deliveries]
             import asyncio
+
             asyncio.create_task(self._deliver_webhooks(delivery_ids))
-    
+
     async def get_delivery_status(self, delivery_id: str) -> Optional[WebhookDelivery]:
         """Get delivery status."""
         with SessionLocal() as db:
@@ -302,15 +310,15 @@ class WebhookManager:
 # Event publishing integration
 class EventPublisher:
     """Publishes domain events to webhooks and internal event bus."""
-    
+
     def __init__(self, webhook_manager: WebhookManager):
         self.webhook_manager = webhook_manager
-    
+
     async def publish(self, event: DomainEvent):
         """Publish event to event bus and webhooks."""
         # Publish to internal event bus
         await event_bus.publish(event)
-        
+
         # Publish to webhooks
         event_type = self._map_event_type(event.event_type)
         if event_type:
@@ -319,7 +327,7 @@ class EventPublisher:
                 event.payload,
                 event.aggregate_id,
             )
-    
+
     def _map_event_type(self, event_type: str) -> Optional[WebhookEventType]:
         """Map internal event type to webhook event type."""
         mapping = {

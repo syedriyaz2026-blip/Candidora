@@ -14,7 +14,9 @@ def analyze_job_description(job):
     education = getattr(job, "education", "") or details.get("education", "")
     certifications = list(getattr(job, "certifications", None) or [])
     if not certifications:
-        certifications = [item for item in extract_skills(required_text, ["AWS", "Azure", "GCP", "PMP", "CPA", "CFA"]) if item]
+        certifications = [
+            item for item in extract_skills(required_text, ["AWS", "Azure", "GCP", "PMP", "CPA", "CFA"]) if item
+        ]
     return {
         "title": job.title,
         "mandatory_skills": sorted(set(mandatory), key=str.casefold),
@@ -38,7 +40,13 @@ def estimate(job, profile, resume, config, weights):
     candidate_values = profile.get("skills", []) + resume.get("skills", []) + resume.get("tools", [])
     candidate = {s.casefold() for s in candidate_values}
     requirements = getattr(job, "requirements", None) or analyze_job_description(job)
-    required = list(dict.fromkeys(requirements.get("mandatory_skills") or job.skills or extract_skills(text, config.get("required_skills", []))))
+    required = list(
+        dict.fromkeys(
+            requirements.get("mandatory_skills")
+            or job.skills
+            or extract_skills(text, config.get("required_skills", []))
+        )
+    )
     preferred = list(dict.fromkeys(requirements.get("preferred_skills", [])))
     matched = [s for s in required if s.casefold() in candidate]
     missing = [s for s in required if s.casefold() not in candidate]

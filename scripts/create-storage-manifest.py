@@ -31,7 +31,12 @@ def main():
     files = []
     for path in sorted(item for item in root.rglob("*") if item.is_file()):
         files.append({"key": path.relative_to(root).as_posix(), "bytes": path.stat().st_size, "sha256": checksum(path)})
-    manifest = {"created_at": datetime.now(timezone.utc).isoformat(), "storage_path": str(root), "object_count": len(files), "objects": files}
+    manifest = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "storage_path": str(root),
+        "object_count": len(files),
+        "objects": files,
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"object_count": len(files), "output": str(args.output.resolve())}))

@@ -5,6 +5,7 @@ not invent slightly different meanings for the same status or score.
 """
 
 from datetime import datetime
+
 from sqlalchemy import func, select
 
 PUBLIC_JOB_STATES = {"ACTIVE", "PUBLISHED"}
@@ -26,7 +27,12 @@ def job_is_public(job, now: datetime | None = None) -> bool:
 def expire_job_if_needed(job, now: datetime | None = None) -> bool:
     """Transition an expired active job once and report whether it changed."""
     now = now or datetime.utcnow()
-    if job.auto_expire_enabled and job.expires_at and job.expires_at <= now and job.lifecycle_status in PUBLIC_JOB_STATES:
+    if (
+        job.auto_expire_enabled
+        and job.expires_at
+        and job.expires_at <= now
+        and job.lifecycle_status in PUBLIC_JOB_STATES
+    ):
         job.lifecycle_status = "EXPIRED"
         job.approval_status = "EXPIRED"
         return True
@@ -48,9 +54,10 @@ def score_decision(score: float | None, *, has_evidence: bool, excluded: bool = 
 
 def enforce_posting_limit(db, subscriber_type: str, subscriber_id: str) -> None:
     """Enforce the plan's maximum active/draft job count."""
+    from fastapi import HTTPException
+
     from backend import models as m
     from backend.subscription_service import SubscriptionService
-    from fastapi import HTTPException
 
     try:
         subscription = SubscriptionService.get_or_create_subscription(db, subscriber_type, subscriber_id)
@@ -62,8 +69,26 @@ def enforce_posting_limit(db, subscriber_type: str, subscriber_id: str) -> None:
     if limit is None or limit < 0:
         return
     if subscriber_type == "agency":
-        active = select(func.count()).select_from(m.Job).where(m.Job.agency_id == subscriber_id, m.Job.lifecycle_status.in_(["DRAFT", "PENDING_REVIEW", "REVIEW", "APPROVED", "PUBLISHED", "ACTIVE", "PAUSED"]))
+        active = (
+            select(func.count())
+            .select_from(m.Job)
+            .where(
+                m.Job.agency_id == subscriber_id,
+                m.Job.lifecycle_status.in_(
+                    ["DRAFT", "PENDING_REVIEW", "REVIEW", "APPROVED", "PUBLISHED", "ACTIVE", "PAUSED"]
+                ),
+            )
+        )
     else:
-        active = select(func.count()).select_from(m.Job).where(m.Job.organization_id == subscriber_id, m.Job.lifecycle_status.in_(["DRAFT", "PENDING_REVIEW", "REVIEW", "APPROVED", "PUBLISHED", "ACTIVE", "PAUSED"]))
+        active = (
+            select(func.count())
+            .select_from(m.Job)
+            .where(
+                m.Job.organization_id == subscriber_id,
+                m.Job.lifecycle_status.in_(
+                    ["DRAFT", "PENDING_REVIEW", "REVIEW", "APPROVED", "PUBLISHED", "ACTIVE", "PAUSED"]
+                ),
+            )
+        )
     if (db.scalar(active) or 0) >= limit:
         raise HTTPException(429, f"Your plan allows up to {limit} active job postings")

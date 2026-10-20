@@ -12,10 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from backend import models as m
 from backend.config import settings
 from backend.matching import ENGINE_VERSION, analyze_job_description, estimate
+from backend.recruitment_policy import score_decision
 from backend.resume_parser import contains
 from backend.schemas import DEFAULT_WEIGHTS, JobInput
 from backend.security import audit, owned
-from backend.recruitment_policy import score_decision
 
 
 def normalize(value):
@@ -29,15 +29,21 @@ def canonical_url(value):
 
 
 def notify(db, user_id, title, body, href="/dashboard", category="info"):
-    preferences = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user_id, m.SystemSetting.key == "preferences"))
+    preferences = db.scalar(
+        select(m.SystemSetting).where(m.SystemSetting.user_id == user_id, m.SystemSetting.key == "preferences")
+    )
     values = preferences.value if preferences else {}
     if category == "match" and values.get("high_match_notifications") is False:
         return None
     dedupe_key = hashlib.sha256(f"{user_id}|{category}|{title}|{body}|{href}".encode()).hexdigest()[:160]
-    existing = db.scalar(select(m.Notification).where(m.Notification.user_id == user_id, m.Notification.dedupe_key == dedupe_key))
+    existing = db.scalar(
+        select(m.Notification).where(m.Notification.user_id == user_id, m.Notification.dedupe_key == dedupe_key)
+    )
     if existing:
         return existing
-    notification = m.Notification(user_id=user_id, title=title, body=body, href=href, category=category, dedupe_key=dedupe_key)
+    notification = m.Notification(
+        user_id=user_id, title=title, body=body, href=href, category=category, dedupe_key=dedupe_key
+    )
     db.add(notification)
     db.flush()
     db.add(m.NotificationDelivery(notification_id=notification.id, channel="IN_APP", status="DELIVERED", attempts=1))
@@ -49,7 +55,12 @@ def notify(db, user_id, title, body, href="/dashboard", category="info"):
         start = time.fromisoformat(quiet_start)
         end = time.fromisoformat(quiet_end)
         in_quiet_hours = start <= current < end if start < end else current >= start or current < end
-    if (values.get("email_notifications") or category == "account") and settings().smtp_host and settings().smtp_from and not in_quiet_hours:
+    if (
+        (values.get("email_notifications") or category == "account")
+        and settings().smtp_host
+        and settings().smtp_from
+        and not in_quiet_hours
+    ):
         db.add(m.NotificationDelivery(notification_id=notification.id, channel="EMAIL", status="PENDING"))
         db.add(m.Task(user_id=user_id, kind="notification_email", target_id=notification.id))
     return notification
@@ -172,22 +183,39 @@ def match_job(db, user_id, job, role):
     match.score, match.explanation = result["score"], result
     result["eligibility_decision"] = score_decision(
         match.score,
-        has_evidence=bool((profile and (profile.data.get("skills") or profile.data.get("experience"))) or (resume and resume.parsed)),
+        has_evidence=bool(
+            (profile and (profile.data.get("skills") or profile.data.get("experience"))) or (resume and resume.parsed)
+        ),
         excluded=bool(result.get("excluded")),
     )
     match.explanation = result
     resume_version = None
     if role.resume_id:
         resume_version = db.scalar(
-            select(m.ResumeVersion).where(m.ResumeVersion.resume_id == role.resume_id, m.ResumeVersion.status == "COMPLETED").order_by(m.ResumeVersion.created_at.desc())
+            select(m.ResumeVersion)
+            .where(m.ResumeVersion.resume_id == role.resume_id, m.ResumeVersion.status == "COMPLETED")
+            .order_by(m.ResumeVersion.created_at.desc())
         )
     match.resume_version_id = resume_version.id if resume_version else None
     match.job_version = job.requirements_version
     match.engine_version = ENGINE_VERSION
-    match.input_hash = hashlib.sha256(json.dumps({"job": job.requirements, "resume": resume_version.id if resume_version else None, "role": role.config}, sort_keys=True, default=str).encode()).hexdigest()
+    match.input_hash = hashlib.sha256(
+        json.dumps(
+            {"job": job.requirements, "resume": resume_version.id if resume_version else None, "role": role.config},
+            sort_keys=True,
+            default=str,
+        ).encode()
+    ).hexdigest()
     db.flush()
     if job.posting_type in {"AGENCY", "COMPANY"} and match.score >= role.config.get("minimum_match", 70):
-        notify(db, user_id, "Relevant agency job found", f"A job matched your {role.name} role at {match.score:.0f}%.", f"/jobs/{job.id}", "match")
+        notify(
+            db,
+            user_id,
+            "Relevant agency job found",
+            f"A job matched your {role.name} role at {match.score:.0f}%.",
+            f"/jobs/{job.id}",
+            "match",
+        )
     return match
 
 
@@ -197,7 +225,11 @@ def rematch_candidate(db, user_id):
     jobs = db.scalars(
         select(m.Job).where(
             (m.Job.user_id == user_id)
-            | (m.Job.posting_type.in_(["AGENCY", "COMPANY"]) & (m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED"])) & (m.Job.approval_status == "APPROVED"))
+            | (
+                m.Job.posting_type.in_(["AGENCY", "COMPANY"])
+                & (m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED"]))
+                & (m.Job.approval_status == "APPROVED")
+            )
         )
     ).all()
     for role in roles:
@@ -272,7 +304,18 @@ def create_application(db, user_id, job_id, role_id):
     event(db, application, "SHORTLISTED", "Added to the application center. No external submission made.")
     from backend.workflow_engine import trigger_workflows
 
-    trigger_workflows(db, "application_created", f"application:{application.id}:created", {"user_id": user_id, "application_id": application.id, "application_status": application.status, "job_id": job.id}, user_id)
+    trigger_workflows(
+        db,
+        "application_created",
+        f"application:{application.id}:created",
+        {
+            "user_id": user_id,
+            "application_id": application.id,
+            "application_status": application.status,
+            "job_id": job.id,
+        },
+        user_id,
+    )
     return application
 
 
@@ -299,13 +342,15 @@ def record_application_decision(db, application, actor, status, reason=""):
     application.status = status
     if status in {"INTERVIEW_APPROVED", "OFFER", "OFFER_ACCEPTED", "HIRED"}:
         application.evidence = application.evidence or "Interview approval recorded by authorized recruiter"
-    db.add(m.ApplicationDecision(
-        application_id=application.id,
-        actor_user_id=actor.id,
-        from_status=previous,
-        to_status=status,
-        reason=reason,
-    ))
+    db.add(
+        m.ApplicationDecision(
+            application_id=application.id,
+            actor_user_id=actor.id,
+            from_status=previous,
+            to_status=status,
+            reason=reason,
+        )
+    )
     event(db, application, status, reason or f"Agency decision recorded by {actor.name}")
     if status == "INTERVIEW_APPROVED":
         from backend.interviews import authorize_first_round
@@ -313,7 +358,18 @@ def record_application_decision(db, application, actor, status, reason=""):
         authorize_first_round(db, application, actor.id)
     from backend.workflow_engine import trigger_workflows
 
-    trigger_workflows(db, "interview_reviewed", f"application:{application.id}:status:{status}", {"user_id": application.user_id, "application_id": application.id, "application_status": application.status, "job_id": application.job_id}, actor.id)
+    trigger_workflows(
+        db,
+        "interview_reviewed",
+        f"application:{application.id}:status:{status}",
+        {
+            "user_id": application.user_id,
+            "application_id": application.id,
+            "application_status": application.status,
+            "job_id": application.job_id,
+        },
+        actor.id,
+    )
     notify(
         db,
         application.user_id,

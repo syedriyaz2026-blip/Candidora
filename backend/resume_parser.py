@@ -88,8 +88,17 @@ def parse_resume(content: bytes, suffix: str):
     experience = re.findall(r"(\d+(?:\.\d+)?)\+?\s*years?\s*(?:of\s*)?(?:experience|in|of)", text, re.I)
     sections, active = {}, "summary"
     headings = {
-        "experience", "work experience", "employment history", "education", "certifications", "projects",
-        "achievements", "skills", "technical skills", "tools", "summary",
+        "experience",
+        "work experience",
+        "employment history",
+        "education",
+        "certifications",
+        "projects",
+        "achievements",
+        "skills",
+        "technical skills",
+        "tools",
+        "summary",
     }
     for line in lines[1:]:
         key = line.lower().strip(":")

@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, or_, select, update
 
 from backend import models as m
 from backend.db import SessionLocal
+from backend.security import audit
 from backend.services import enqueue_run, notify
 
 logger = logging.getLogger(__name__)
@@ -67,17 +68,22 @@ def tick(db):
 def handle_job_expiry(db, now=None):
     """Handle automatic job expiry, notifications, and archival."""
     now = now or m.utcnow()
-    
+
     # Find jobs that are about to expire (within 7 days) and haven't been notified
     expiring_soon = db.scalars(
         select(m.Job).where(
             m.Job.auto_expire_enabled.is_(True),
-            (m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now + timedelta(days=7)) & (m.Job.expires_at > now)) | (m.Job.application_deadline.is_not(None) & (m.Job.application_deadline <= now + timedelta(days=7)) & (m.Job.application_deadline > now)),
+            (m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now + timedelta(days=7)) & (m.Job.expires_at > now))
+            | (
+                m.Job.application_deadline.is_not(None)
+                & (m.Job.application_deadline <= now + timedelta(days=7))
+                & (m.Job.application_deadline > now)
+            ),
             m.Job.expiry_notified.is_(False),
             m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED", "APPROVED"]),
         )
     ).all()
-    
+
     for job in expiring_soon:
         # Notify job owner
         notify(
@@ -89,16 +95,19 @@ def handle_job_expiry(db, now=None):
             "action",
         )
         job.expiry_notified = True
-    
+
     # Find jobs that have expired and need to be auto-closed/archived
     expired_jobs = db.scalars(
         select(m.Job).where(
             m.Job.auto_expire_enabled.is_(True),
-            ((m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now)) | (m.Job.application_deadline.is_not(None) & (m.Job.application_deadline <= now))),
+            (
+                (m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now))
+                | (m.Job.application_deadline.is_not(None) & (m.Job.application_deadline <= now))
+            ),
             m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED", "APPROVED"]),
         )
     ).all()
-    
+
     for job in expired_jobs:
         job.lifecycle_status = "EXPIRED"
         job.approval_status = "EXPIRED"
@@ -112,14 +121,23 @@ def handle_job_expiry(db, now=None):
             "info",
         )
         if job.organization_id:
-            members = db.scalars(select(m.User).where(m.User.organization_id == job.organization_id, m.User.id != job.user_id)).all()
+            members = db.scalars(
+                select(m.User).where(m.User.organization_id == job.organization_id, m.User.id != job.user_id)
+            ).all()
             for member in members:
-                notify(db, member.id, "Job posting expired", f"The company job '{job.title}' has reached its closing date.", f"/company", "info")
+                notify(
+                    db,
+                    member.id,
+                    "Job posting expired",
+                    f"The company job '{job.title}' has reached its closing date.",
+                    "/company",
+                    "info",
+                )
         audit(db, job.user_id, "job.auto_expired", job.id)
-    
+
     if expiring_soon or expired_jobs:
         db.commit()
-    
+
     return {"expiring_notified": len(expiring_soon), "expired_archived": len(expired_jobs)}
 
 
@@ -148,11 +166,13 @@ def publish_interview_reminders(db, now=None):
     now = now or m.utcnow()
     horizon = now + timedelta(hours=24)
     sessions = db.scalars(
-        select(m.InterviewSession).where(
+        select(m.InterviewSession)
+        .where(
             m.InterviewSession.status == "SCHEDULED",
             m.InterviewSession.scheduled_for > now,
             m.InterviewSession.scheduled_for <= horizon,
-        ).limit(500)
+        )
+        .limit(500)
     ).all()
     for session in sessions:
         round_row = db.get(m.InterviewRound, session.round_id)
@@ -165,7 +185,14 @@ def publish_interview_reminders(db, now=None):
         reminder_key = "reminder_1h_sent" if hours <= 1 else "reminder_24h_sent"
         if evidence.get(reminder_key):
             continue
-        notify(db, application.user_id, "Interview coming up", f"{title} starts within the next {'hour' if hours <= 1 else '24 hours'}. Review your readiness and instructions.", f"/applications/{session.application_id}", "interview")
+        notify(
+            db,
+            application.user_id,
+            "Interview coming up",
+            f"{title} starts within the next {'hour' if hours <= 1 else '24 hours'}. Review your readiness and instructions.",
+            f"/applications/{session.application_id}",
+            "interview",
+        )
         session.evidence = {**evidence, reminder_key: True}
     if sessions:
         db.commit()
@@ -199,13 +226,20 @@ def publish_saved_search_alerts(db, now=None):
             params = parse_qs(item.get("query", ""), keep_blank_values=False)
             q = params.get("q", [""])[0][:200]
             work_mode = params.get("work_mode", [""])[0][:40]
-            statement = select(func.count()).select_from(m.Job).where(
-                m.Job.ignored.is_(False),
-                or_(m.Job.user_id == setting.user_id, (
-                    (m.Job.posting_type == "AGENCY")
-                    & (m.Job.lifecycle_status == "PUBLISHED")
-                    & (m.Job.approval_status == "APPROVED")
-                )),
+            statement = (
+                select(func.count())
+                .select_from(m.Job)
+                .where(
+                    m.Job.ignored.is_(False),
+                    or_(
+                        m.Job.user_id == setting.user_id,
+                        (
+                            (m.Job.posting_type == "AGENCY")
+                            & (m.Job.lifecycle_status == "PUBLISHED")
+                            & (m.Job.approval_status == "APPROVED")
+                        ),
+                    ),
+                )
             )
             if q:
                 text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"

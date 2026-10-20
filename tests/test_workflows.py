@@ -11,7 +11,21 @@ def test_constrained_workflow_is_versioned_idempotent_and_executable(db, user):
         version=1,
         status="ACTIVE",
         trigger="application_submitted",
-        definition={"steps": [{"conditions": [{"type": "application_status", "value": "SUBMITTED"}], "actions": [{"type": "notify_user", "title": "Application received", "body": "Your application is in review."}, {"type": "audit"}]}]},
+        definition={
+            "steps": [
+                {
+                    "conditions": [{"type": "application_status", "value": "SUBMITTED"}],
+                    "actions": [
+                        {
+                            "type": "notify_user",
+                            "title": "Application received",
+                            "body": "Your application is in review.",
+                        },
+                        {"type": "audit"},
+                    ],
+                }
+            ]
+        },
         policy={"security": "backend-only", "privacy": "no-sensitive-previews"},
     )
     db.add(definition)
@@ -39,7 +53,11 @@ def test_workflow_rejects_arbitrary_actions_and_unsafe_application_states():
     else:
         raise AssertionError("arbitrary workflow action was accepted")
     try:
-        validate_definition("application_submitted", {"steps": [{"actions": [{"type": "mark_application_status", "status": "HIRED"}]}]}, {})
+        validate_definition(
+            "application_submitted",
+            {"steps": [{"actions": [{"type": "mark_application_status", "status": "HIRED"}]}]},
+            {},
+        )
     except HTTPException as error:
         assert error.status_code == 422
     else:
@@ -55,8 +73,15 @@ def test_workflow_rejects_arbitrary_actions_and_unsafe_application_states():
 def test_admin_workflow_configuration_is_role_protected(client, db, user):
     assert client.get("/api/admin/workflows").status_code == 403
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
-    created = client.post("/api/admin/workflows", json={"name": "Moderation reminder", "trigger": "job_published", "definition": {"steps": []}, "policy": {}})
+    created = client.post(
+        "/api/admin/workflows",
+        json={"name": "Moderation reminder", "trigger": "job_published", "definition": {"steps": []}, "policy": {}},
+    )
     assert created.status_code == 201
-    assert client.post(f"/api/admin/workflows/{created.json()['id']}/decision", json={"status": "ACTIVATE"}).status_code == 200
+    assert (
+        client.post(f"/api/admin/workflows/{created.json()['id']}/decision", json={"status": "ACTIVATE"}).status_code
+        == 200
+    )

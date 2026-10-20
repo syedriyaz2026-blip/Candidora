@@ -24,7 +24,9 @@ def process(db, cleanup_id: str) -> bool:
     claimed = db.execute(
         update(m.StorageCleanup)
         .where(m.StorageCleanup.id == cleanup_id, m.StorageCleanup.status.in_(["PENDING", "RETRY"]))
-        .values(status="RUNNING", attempts=m.StorageCleanup.attempts + 1, lease_until=m.utcnow() + timedelta(minutes=30))
+        .values(
+            status="RUNNING", attempts=m.StorageCleanup.attempts + 1, lease_until=m.utcnow() + timedelta(minutes=30)
+        )
     )
     db.commit()
     if not claimed.rowcount:

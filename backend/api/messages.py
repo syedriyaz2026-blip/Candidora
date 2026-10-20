@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.security import company_user, current_user, owned, public, require_permission
+from backend.security import company_user, owned, public
 
 router = APIRouter(prefix="/api/messages", tags=["Internal Messaging"])
 
@@ -21,16 +21,18 @@ def send_message(
     recipient = db.get(m.User, data.recipient_id)
     if not recipient or not recipient.active:
         raise HTTPException(404, "Recipient not found")
-    
+
     if data.related_job_id:
         owned(db, m.Job, data.related_job_id, user.id)
     if data.related_application_id:
         owned(db, m.Application, data.related_application_id, user.id)
-    
+
     thread_id = data.thread_id
     if not thread_id:
-        thread_id = f"{min(user.id, data.recipient_id)}_{max(user.id, data.recipient_id)}_{int(datetime.utcnow().timestamp())}"
-    
+        thread_id = (
+            f"{min(user.id, data.recipient_id)}_{max(user.id, data.recipient_id)}_{int(datetime.utcnow().timestamp())}"
+        )
+
     message = m.InternalMessage(
         sender_id=user.id,
         recipient_id=data.recipient_id,
@@ -42,9 +44,10 @@ def send_message(
     )
     db.add(message)
     db.flush()
-    
+
     # Create notification for recipient
     from backend.services import notify
+
     notify(
         db,
         data.recipient_id,
@@ -53,7 +56,7 @@ def send_message(
         f"/messages/{thread_id}",
         "message",
     )
-    
+
     db.commit()
     return public(message)
 
@@ -73,10 +76,10 @@ def list_messages(
             m.InternalMessage.recipient_id == user.id,
         )
     )
-    
+
     if thread_id:
         query = query.where(m.InternalMessage.thread_id == thread_id)
-    
+
     if unread_only:
         query = query.where(
             m.InternalMessage.recipient_id == user.id,
@@ -102,14 +105,12 @@ def list_messages(
                 m.InternalMessage.archived_by_recipient.is_(False),
             )
         )
-    
+
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     messages = db.scalars(
-        query.order_by(m.InternalMessage.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        query.order_by(m.InternalMessage.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    
+
     return {
         "items": [public(m) for m in messages],
         "total": total,
@@ -128,7 +129,12 @@ def list_threads(
             m.InternalMessage.thread_id,
             func.max(m.InternalMessage.created_at).label("last_message_at"),
             func.count(m.InternalMessage.id).label("message_count"),
-            func.sum((m.InternalMessage.recipient_id == user.id & m.InternalMessage.read.is_(False) & m.InternalMessage.archived_by_recipient.is_(False)).cast(int)).label("unread_count"),
+            func.sum(
+                (
+                    m.InternalMessage.recipient_id
+                    == user.id & m.InternalMessage.read.is_(False) & m.InternalMessage.archived_by_recipient.is_(False)
+                ).cast(int)
+            ).label("unread_count"),
         )
         .where(
             or_(
@@ -139,7 +145,7 @@ def list_threads(
         .group_by(m.InternalMessage.thread_id)
         .order_by(func.max(m.InternalMessage.created_at).desc())
     ).all()
-    
+
     result = []
     for thread in threads:
         latest = db.scalar(
@@ -149,17 +155,19 @@ def list_threads(
         )
         other_user_id = latest.sender_id if latest.recipient_id == user.id else latest.recipient_id
         other_user = db.get(m.User, other_user_id)
-        
-        result.append({
-            "thread_id": thread.thread_id,
-            "last_message_at": thread.last_message_at,
-            "message_count": thread.message_count,
-            "unread_count": thread.unread_count or 0,
-            "other_user": public(other_user) if other_user else None,
-            "subject": latest.subject if latest else "",
-            "preview": latest.body[:100] if latest else "",
-        })
-    
+
+        result.append(
+            {
+                "thread_id": thread.thread_id,
+                "last_message_at": thread.last_message_at,
+                "message_count": thread.message_count,
+                "unread_count": thread.unread_count or 0,
+                "other_user": public(other_user) if other_user else None,
+                "subject": latest.subject if latest else "",
+                "preview": latest.body[:100] if latest else "",
+            }
+        )
+
     return result
 
 
@@ -169,8 +177,7 @@ def get_unread_count(
     db=Depends(get_db),
 ):
     count = db.scalar(
-        select(func.count(m.InternalMessage.id))
-        .where(
+        select(func.count(m.InternalMessage.id)).where(
             m.InternalMessage.recipient_id == user.id,
             m.InternalMessage.read.is_(False),
             m.InternalMessage.archived_by_recipient.is_(False),
@@ -202,8 +209,7 @@ def mark_thread_as_read(
     db=Depends(get_db),
 ):
     messages = db.scalars(
-        select(m.InternalMessage)
-        .where(
+        select(m.InternalMessage).where(
             m.InternalMessage.thread_id == thread_id,
             m.InternalMessage.recipient_id == user.id,
             m.InternalMessage.read.is_(False),

@@ -1,11 +1,10 @@
 """AI-powered resume analysis and job matching enhancements."""
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Optional
 
-from backend.resume_parser import SKILLS, extract_skills
+from backend.resume_parser import SKILLS
 
 
 @dataclass
@@ -35,27 +34,82 @@ class JobMatchAnalysis:
 
 COMMON_RESUME_KEYWORDS = {
     "action_verbs": [
-        "achieved", "improved", "trained", "mentored", "led", "managed", "developed",
-        "created", "designed", "implemented", "optimized", "automated", "reduced",
-        "increased", "delivered", "launched", "built", "architected", "scaled",
+        "achieved",
+        "improved",
+        "trained",
+        "mentored",
+        "led",
+        "managed",
+        "developed",
+        "created",
+        "designed",
+        "implemented",
+        "optimized",
+        "automated",
+        "reduced",
+        "increased",
+        "delivered",
+        "launched",
+        "built",
+        "architected",
+        "scaled",
     ],
     "quantifiable": [
-        "percent", "percentage", "%", "dollar", "$", "revenue", "cost", "budget",
-        "team", "members", "users", "customers", "clients", "projects", "x",
+        "percent",
+        "percentage",
+        "%",
+        "dollar",
+        "$",
+        "revenue",
+        "cost",
+        "budget",
+        "team",
+        "members",
+        "users",
+        "customers",
+        "clients",
+        "projects",
+        "x",
     ],
     "technical_depth": [
-        "architecture", "design", "implementation", "deployment", "monitoring",
-        "testing", "debugging", "refactoring", "migration", "integration",
-        "api", "microservices", "database", "pipeline", "infrastructure",
+        "architecture",
+        "design",
+        "implementation",
+        "deployment",
+        "monitoring",
+        "testing",
+        "debugging",
+        "refactoring",
+        "migration",
+        "integration",
+        "api",
+        "microservices",
+        "database",
+        "pipeline",
+        "infrastructure",
     ],
 }
 
 EDUCATION_LEVELS = {
-    "phd": 5, "doctorate": 5, "doctor": 5,
-    "master": 4, "msc": 4, "ma": 4, "mba": 4, "mtech": 4, "m.e.": 4,
-    "bachelor": 3, "bsc": 3, "ba": 3, "btech": 3, "b.e.": 3, "be": 3,
-    "associate": 2, "diploma": 2,
-    "high school": 1, "secondary": 1,
+    "phd": 5,
+    "doctorate": 5,
+    "doctor": 5,
+    "master": 4,
+    "msc": 4,
+    "ma": 4,
+    "mba": 4,
+    "mtech": 4,
+    "m.e.": 4,
+    "bachelor": 3,
+    "bsc": 3,
+    "ba": 3,
+    "btech": 3,
+    "b.e.": 3,
+    "be": 3,
+    "associate": 2,
+    "diploma": 2,
+    "high school": 1,
+    "secondary": 1,
 }
 
 
@@ -70,7 +124,7 @@ def analyze_resume_ats(resume_data: dict) -> ResumeAnalysis:
     achievements = resume_data.get("achievements", [])
 
     all_text = text.casefold()
-    
+
     missing_skills = []
     for skill in SKILLS:
         if skill.casefold() not in all_text and skill not in skills:
@@ -164,7 +218,9 @@ def analyze_resume_ats(resume_data: dict) -> ResumeAnalysis:
         suggestions.append("Add numbers, percentages, and dollar amounts to demonstrate impact")
 
     if len(skills) < 5:
-        suggestions.append(f"Expand skills section - consider adding: {', '.join([s for s in SKILLS if s not in skills][:5])}")
+        suggestions.append(
+            f"Expand skills section - consider adding: {', '.join([s for s in SKILLS if s not in skills][:5])}"
+        )
 
     if not resume_data.get("years_experience"):
         suggestions.append("Add total years of experience for better matching")
@@ -193,7 +249,7 @@ def analyze_resume_ats(resume_data: dict) -> ResumeAnalysis:
 
 def analyze_job_match(job, profile: dict, resume: dict, config: dict, weights: dict) -> JobMatchAnalysis:
     """Enhanced job match analysis with gap identification."""
-    from backend.matching import estimate, analyze_job_description
+    from backend.matching import analyze_job_description, estimate
 
     base_estimate = estimate(job, profile, resume, config, weights)
     requirements = analyze_job_description(job)
@@ -264,11 +320,15 @@ def analyze_job_match(job, profile: dict, resume: dict, config: dict, weights: d
     if missing_skills:
         recommendations.append(f"Learn missing mandatory skills: {', '.join(missing_skills[:5])}")
     if experience_gap and "short" in (experience_gap or ""):
-        recommendations.append("Highlight transferable experience and relevant projects to compensate for experience gap")
+        recommendations.append(
+            "Highlight transferable experience and relevant projects to compensate for experience gap"
+        )
     if education_gap and "Gap" in (education_gap or ""):
         recommendations.append("Emphasize certifications, bootcamps, or equivalent practical experience")
     if salary_fit and "Below" in salary_fit:
-        recommendations.append("Salary expectation may exceed this role's range - consider negotiating or searching higher-paying roles")
+        recommendations.append(
+            "Salary expectation may exceed this role's range - consider negotiating or searching higher-paying roles"
+        )
     if location_fit and "Mismatch" in location_fit:
         recommendations.append("Consider if you're willing to relocate or if remote work is possible")
 
@@ -291,7 +351,6 @@ def generate_interview_prep(job, resume: dict, profile: dict) -> dict:
 
     requirements = analyze_job_description(job)
     mandatory = requirements.get("mandatory_skills", [])
-    preferred = requirements.get("preferred_skills", [])
     candidate_skills = set(s.casefold() for s in resume.get("skills", []) + profile.get("skills", []))
 
     strong_areas = [s for s in mandatory if s.casefold() in candidate_skills]
@@ -300,29 +359,33 @@ def generate_interview_prep(job, resume: dict, profile: dict) -> dict:
     technical_questions = []
     for skill in mandatory[:8]:
         if skill.casefold() in candidate_skills:
-            technical_questions.append({
-                "skill": skill,
-                "question": f"Describe a challenging project where you used {skill}. What was your approach and outcome?",
-                "expected_points": [
-                    f"Specific {skill} project example",
-                    "Technical challenges faced",
-                    "Solution approach and reasoning",
-                    "Measurable results or learnings",
-                ],
-                "difficulty": "moderate",
-            })
+            technical_questions.append(
+                {
+                    "skill": skill,
+                    "question": f"Describe a challenging project where you used {skill}. What was your approach and outcome?",
+                    "expected_points": [
+                        f"Specific {skill} project example",
+                        "Technical challenges faced",
+                        "Solution approach and reasoning",
+                        "Measurable results or learnings",
+                    ],
+                    "difficulty": "moderate",
+                }
+            )
         else:
-            technical_questions.append({
-                "skill": skill,
-                "question": f"How would you approach learning {skill} for this role? What similar technologies have you used?",
-                "expected_points": [
-                    "Learning strategy and resources",
-                    "Transferable skills from similar technologies",
-                    "Willingness to upskill",
-                    "Relevant adjacent experience",
-                ],
-                "difficulty": "easy",
-            })
+            technical_questions.append(
+                {
+                    "skill": skill,
+                    "question": f"How would you approach learning {skill} for this role? What similar technologies have you used?",
+                    "expected_points": [
+                        "Learning strategy and resources",
+                        "Transferable skills from similar technologies",
+                        "Willingness to upskill",
+                        "Relevant adjacent experience",
+                    ],
+                    "difficulty": "easy",
+                }
+            )
 
     hr_questions = [
         {
@@ -337,7 +400,7 @@ def generate_interview_prep(job, resume: dict, profile: dict) -> dict:
         },
         {
             "category": "Situational",
-            "question": f"If you join and find the tech stack differs from what you expected, how would you handle it?",
+            "question": "If you join and find the tech stack differs from what you expected, how would you handle it?",
             "expected_points": [
                 "Adaptability",
                 "Communication with team",
@@ -359,18 +422,20 @@ def generate_interview_prep(job, resume: dict, profile: dict) -> dict:
 
     scenario_questions = []
     if "AWS" in mandatory or "cloud" in str(requirements).lower():
-        scenario_questions.append({
-            "scenario": "Cloud Architecture",
-            "question": "Design a scalable, cost-effective architecture for a web application with variable traffic. How would you handle sudden traffic spikes?",
-            "expected_points": [
-                "Auto-scaling groups",
-                "Load balancing",
-                "CDN for static assets",
-                "Database read replicas",
-                "Caching strategy",
-                "Cost optimization",
-            ],
-        })
+        scenario_questions.append(
+            {
+                "scenario": "Cloud Architecture",
+                "question": "Design a scalable, cost-effective architecture for a web application with variable traffic. How would you handle sudden traffic spikes?",
+                "expected_points": [
+                    "Auto-scaling groups",
+                    "Load balancing",
+                    "CDN for static assets",
+                    "Database read replicas",
+                    "Caching strategy",
+                    "Cost optimization",
+                ],
+            }
+        )
 
     return {
         "technical_questions": technical_questions,
@@ -391,14 +456,80 @@ def generate_interview_prep(job, resume: dict, profile: dict) -> dict:
 def generate_career_advice(profile: dict, resume: dict, target_roles: list[str]) -> dict:
     """Generate AI career advice based on profile and target roles."""
     current_skills = set(s.casefold() for s in resume.get("skills", []) + profile.get("skills", []))
-    
+
     role_skill_map = {
-        "backend engineer": ["Python", "SQL", "Docker", "Kubernetes", "AWS", "REST", "PostgreSQL", "Redis", "CI/CD", "Testing"],
-        "frontend engineer": ["React", "TypeScript", "JavaScript", "HTML", "CSS", "Node.js", "Git", "Testing", "CI/CD", "REST"],
-        "full stack engineer": ["Python", "React", "SQL", "Docker", "AWS", "TypeScript", "JavaScript", "Git", "CI/CD", "REST"],
-        "devops engineer": ["Docker", "Kubernetes", "AWS", "Terraform", "CI/CD", "Linux", "Python", "Monitoring", "Git", "Bash"],
-        "data engineer": ["Python", "SQL", "Spark", "Airflow", "AWS", "Kafka", "PostgreSQL", "Docker", "ETL", "Data Modeling"],
-        "ml engineer": ["Python", "TensorFlow", "PyTorch", "Machine Learning", "NLP", "SQL", "Docker", "AWS", "MLOps", "Pandas"],
+        "backend engineer": [
+            "Python",
+            "SQL",
+            "Docker",
+            "Kubernetes",
+            "AWS",
+            "REST",
+            "PostgreSQL",
+            "Redis",
+            "CI/CD",
+            "Testing",
+        ],
+        "frontend engineer": [
+            "React",
+            "TypeScript",
+            "JavaScript",
+            "HTML",
+            "CSS",
+            "Node.js",
+            "Git",
+            "Testing",
+            "CI/CD",
+            "REST",
+        ],
+        "full stack engineer": [
+            "Python",
+            "React",
+            "SQL",
+            "Docker",
+            "AWS",
+            "TypeScript",
+            "JavaScript",
+            "Git",
+            "CI/CD",
+            "REST",
+        ],
+        "devops engineer": [
+            "Docker",
+            "Kubernetes",
+            "AWS",
+            "Terraform",
+            "CI/CD",
+            "Linux",
+            "Python",
+            "Monitoring",
+            "Git",
+            "Bash",
+        ],
+        "data engineer": [
+            "Python",
+            "SQL",
+            "Spark",
+            "Airflow",
+            "AWS",
+            "Kafka",
+            "PostgreSQL",
+            "Docker",
+            "ETL",
+            "Data Modeling",
+        ],
+        "ml engineer": [
+            "Python",
+            "TensorFlow",
+            "PyTorch",
+            "Machine Learning",
+            "NLP",
+            "SQL",
+            "Docker",
+            "AWS",
+            "MLOps",
+            "Pandas",
+        ],
     }
 
     all_target_skills = set()
@@ -411,20 +542,26 @@ def generate_career_advice(profile: dict, resume: dict, target_roles: list[str])
     missing = [s for s in all_target_skills if s not in current_skills]
     have = [s for s in all_target_skills if s in current_skills]
 
-    priority_skills = sorted(missing, key=lambda s: sum(1 for skills in role_skill_map.values() if s in [x.casefold() for x in skills]), reverse=True)[:10]
+    priority_skills = sorted(
+        missing,
+        key=lambda s: sum(1 for skills in role_skill_map.values() if s in [x.casefold() for x in skills]),
+        reverse=True,
+    )[:10]
 
     learning_path = []
     for skill in priority_skills[:5]:
-        learning_path.append({
-            "skill": skill,
-            "priority": "high" if priority_skills.index(skill) < 3 else "medium",
-            "resources": [
-                f"Official {skill} documentation",
-                f"{skill} tutorial on freeCodeCamp/YouTube",
-                f"Build a small project using {skill}",
-            ],
-            "estimated_weeks": 4 if priority_skills.index(skill) < 3 else 6,
-        })
+        learning_path.append(
+            {
+                "skill": skill,
+                "priority": "high" if priority_skills.index(skill) < 3 else "medium",
+                "resources": [
+                    f"Official {skill} documentation",
+                    f"{skill} tutorial on freeCodeCamp/YouTube",
+                    f"Build a small project using {skill}",
+                ],
+                "estimated_weeks": 4 if priority_skills.index(skill) < 3 else 6,
+            }
+        )
 
     return {
         "current_skills": list(have)[:20],
@@ -433,7 +570,9 @@ def generate_career_advice(profile: dict, resume: dict, target_roles: list[str])
         "learning_path": learning_path,
         "career_advice": [
             f"You have {len(have)} of {len(all_target_skills)} skills for your target roles",
-            f"Focus on: {', '.join(priority_skills[:3])}" if priority_skills else "Your skills align well with target roles",
+            f"Focus on: {', '.join(priority_skills[:3])}"
+            if priority_skills
+            else "Your skills align well with target roles",
             "Build portfolio projects demonstrating missing skills",
             "Contribute to open source to gain practical experience",
             "Network with professionals in target roles",

@@ -3,6 +3,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 
 from backend import models as m
+from backend.security import public
 
 
 def daily_summary(db, user_id, today=None):
@@ -63,16 +64,22 @@ def publish_daily_summaries(db):
 def executive_dashboard(db, days=30):
     """Platform-wide executive dashboard metrics."""
     cutoff = m.utcnow() - timedelta(days=days)
-    
+
     total_users = db.scalar(select(func.count()).select_from(m.User).where(m.User.active.is_(True)))
-    total_agencies = db.scalar(select(func.count()).select_from(m.Agency).where(m.Agency.status.in_(["VERIFIED", "APPROVED"])))
+    total_agencies = db.scalar(
+        select(func.count()).select_from(m.Agency).where(m.Agency.status.in_(["VERIFIED", "APPROVED"]))
+    )
     total_jobs = db.scalar(select(func.count()).select_from(m.Job))
     total_applications = db.scalar(select(func.count()).select_from(m.Application))
-    
-    recent_users = db.scalar(select(func.count()).select_from(m.User).where(m.User.created_at >= cutoff, m.User.active.is_(True)))
+
+    recent_users = db.scalar(
+        select(func.count()).select_from(m.User).where(m.User.created_at >= cutoff, m.User.active.is_(True))
+    )
     recent_jobs = db.scalar(select(func.count()).select_from(m.Job).where(m.Job.created_at >= cutoff))
-    recent_applications = db.scalar(select(func.count()).select_from(m.Application).where(m.Application.created_at >= cutoff))
-    
+    recent_applications = db.scalar(
+        select(func.count()).select_from(m.Application).where(m.Application.created_at >= cutoff)
+    )
+
     # Application funnel
     funnel = db.execute(
         select(m.Application.status, func.count())
@@ -80,17 +87,17 @@ def executive_dashboard(db, days=30):
         .group_by(m.Application.status)
     ).all()
     funnel_data = {status: count for status, count in funnel}
-    
+
     # Conversion rates
     submitted = funnel_data.get("SUBMITTED", 0)
     hired = funnel_data.get("HIRED", 0)
     conversion_rate = round(hired / submitted * 100, 2) if submitted > 0 else 0
-    
+
     # Revenue metrics (for agency placements)
     offers_accepted = db.scalar(
         select(func.count()).select_from(m.Offer).where(m.Offer.status == "ACCEPTED", m.Offer.created_at >= cutoff)
     )
-    
+
     # Top sources
     top_sources = db.execute(
         select(m.Source.name, func.count(m.Job.id))
@@ -101,7 +108,7 @@ def executive_dashboard(db, days=30):
         .order_by(func.count(m.Job.id).desc())
         .limit(10)
     ).all()
-    
+
     return {
         "period_days": days,
         "totals": {
@@ -127,38 +134,42 @@ def agency_dashboard(db, agency_id, days=30):
     agency = db.get(m.Agency, agency_id)
     if not agency:
         return None
-    
+
     cutoff = m.utcnow() - timedelta(days=days)
-    
+
     # Agency jobs
-    total_jobs = db.scalar(
-        select(func.count()).select_from(m.Job).where(m.Job.agency_id == agency_id)
-    )
+    total_jobs = db.scalar(select(func.count()).select_from(m.Job).where(m.Job.agency_id == agency_id))
     active_jobs = db.scalar(
-        select(func.count()).select_from(m.Job).where(
+        select(func.count())
+        .select_from(m.Job)
+        .where(
             m.Job.agency_id == agency_id,
             m.Job.lifecycle_status.in_(["PUBLISHED", "APPROVED"]),
         )
     )
     expired_jobs = db.scalar(
-        select(func.count()).select_from(m.Job).where(
+        select(func.count())
+        .select_from(m.Job)
+        .where(
             m.Job.agency_id == agency_id,
             m.Job.lifecycle_status.in_(["EXPIRED", "CLOSED"]),
         )
     )
-    
+
     # Applications
     total_applications = db.scalar(
-        select(func.count()).select_from(m.Application)
+        select(func.count())
+        .select_from(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
         .where(m.Job.agency_id == agency_id)
     )
     recent_applications = db.scalar(
-        select(func.count()).select_from(m.Application)
+        select(func.count())
+        .select_from(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
         .where(m.Job.agency_id == agency_id, m.Application.created_at >= cutoff)
     )
-    
+
     # Application funnel
     funnel = db.execute(
         select(m.Application.status, func.count())
@@ -167,33 +178,39 @@ def agency_dashboard(db, agency_id, days=30):
         .group_by(m.Application.status)
     ).all()
     funnel_data = {status: count for status, count in funnel}
-    
+
     # Placements
     placements = db.scalar(
-        select(func.count()).select_from(m.Application)
+        select(func.count())
+        .select_from(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
         .where(m.Job.agency_id == agency_id, m.Application.status == "HIRED", m.Application.updated_at >= cutoff)
     )
-    
+
     # Recruiter performance
     recruiters = db.scalars(
         select(m.User)
         .join(m.AgencyMember, m.AgencyMember.user_id == m.User.id)
         .where(m.AgencyMember.agency_id == agency_id, m.AgencyMember.active.is_(True))
     ).all()
-    
+
     recruiter_stats = []
     for recruiter in recruiters:
         apps_handled = db.scalar(
-            select(func.count()).select_from(m.Application)
+            select(func.count())
+            .select_from(m.Application)
             .join(m.Job, m.Job.id == m.Application.job_id)
-            .where(m.Job.agency_id == agency_id, m.Application.stage_id.is_not(None), m.Application.updated_at >= cutoff)
+            .where(
+                m.Job.agency_id == agency_id, m.Application.stage_id.is_not(None), m.Application.updated_at >= cutoff
+            )
         )
-        recruiter_stats.append({
-            "recruiter": public(recruiter),
-            "applications_handled": apps_handled or 0,
-        })
-    
+        recruiter_stats.append(
+            {
+                "recruiter": public(recruiter),
+                "applications_handled": apps_handled or 0,
+            }
+        )
+
     return {
         "agency": public(agency),
         "period_days": days,
@@ -217,19 +234,19 @@ def candidate_dashboard(db, user_id, days=30):
     user = db.get(m.User, user_id)
     if not user:
         return None
-    
+
     cutoff = m.utcnow() - timedelta(days=days)
-    
+
     # Applications
     total_applications = db.scalar(
         select(func.count()).select_from(m.Application).where(m.Application.user_id == user_id)
     )
     recent_applications = db.scalar(
-        select(func.count()).select_from(m.Application).where(
-            m.Application.user_id == user_id, m.Application.created_at >= cutoff
-        )
+        select(func.count())
+        .select_from(m.Application)
+        .where(m.Application.user_id == user_id, m.Application.created_at >= cutoff)
     )
-    
+
     # Application funnel
     funnel = db.execute(
         select(m.Application.status, func.count())
@@ -237,15 +254,17 @@ def candidate_dashboard(db, user_id, days=30):
         .group_by(m.Application.status)
     ).all()
     funnel_data = {status: count for status, count in funnel}
-    
+
     # Interviews
     total_interviews = db.scalar(
-        select(func.count()).select_from(m.InterviewSession)
+        select(func.count())
+        .select_from(m.InterviewSession)
         .join(m.Application, m.Application.id == m.InterviewSession.application_id)
         .where(m.Application.user_id == user_id)
     )
     upcoming_interviews = db.scalar(
-        select(func.count()).select_from(m.InterviewSession)
+        select(func.count())
+        .select_from(m.InterviewSession)
         .join(m.Application, m.Application.id == m.InterviewSession.application_id)
         .where(
             m.Application.user_id == user_id,
@@ -253,35 +272,36 @@ def candidate_dashboard(db, user_id, days=30):
             m.InterviewSession.scheduled_for >= m.utcnow(),
         )
     )
-    
+
     # Offers
     offers = db.scalar(
-        select(func.count()).select_from(m.Offer)
+        select(func.count())
+        .select_from(m.Offer)
         .join(m.Application, m.Application.id == m.Offer.application_id)
         .where(m.Application.user_id == user_id)
     )
     pending_offers = db.scalar(
-        select(func.count()).select_from(m.Offer)
+        select(func.count())
+        .select_from(m.Offer)
         .join(m.Application, m.Application.id == m.Offer.application_id)
         .where(m.Application.user_id == user_id, m.Offer.status == "SENT")
     )
-    
+
     # Match scores distribution
-    matches = db.scalars(
-        select(m.Match.score)
-        .where(m.Match.user_id == user_id)
-    ).all()
+    matches = db.scalars(select(m.Match.score).where(m.Match.user_id == user_id)).all()
     match_scores = [m for m in matches if m is not None]
     avg_match = round(sum(match_scores) / len(match_scores), 1) if match_scores else 0
-    
+
     # Resume status
     resume_count = db.scalar(
         select(func.count()).select_from(m.Resume).where(m.Resume.user_id == user_id, m.Resume.deleted_at.is_(None))
     )
     default_resume = db.scalar(
-        select(m.Resume).where(m.Resume.user_id == user_id, m.Resume.is_default.is_(True), m.Resume.deleted_at.is_(None))
+        select(m.Resume).where(
+            m.Resume.user_id == user_id, m.Resume.is_default.is_(True), m.Resume.deleted_at.is_(None)
+        )
     )
-    
+
     return {
         "user": public(user),
         "period_days": days,

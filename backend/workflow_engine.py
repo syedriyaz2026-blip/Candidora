@@ -10,8 +10,23 @@ from sqlalchemy import select
 from backend import models as m
 from backend.services import notify
 
-ALLOWED_TRIGGERS = {"agency_verified", "job_published", "application_created", "application_submitted", "interview_completed", "interview_reviewed", "notification_delivery_failed"}
-ALLOWED_CONDITIONS = {"agency_approved", "job_published", "application_status", "interview_status", "match_score_at_least", "preference_enabled"}
+ALLOWED_TRIGGERS = {
+    "agency_verified",
+    "job_published",
+    "application_created",
+    "application_submitted",
+    "interview_completed",
+    "interview_reviewed",
+    "notification_delivery_failed",
+}
+ALLOWED_CONDITIONS = {
+    "agency_approved",
+    "job_published",
+    "application_status",
+    "interview_status",
+    "match_score_at_least",
+    "preference_enabled",
+}
 ALLOWED_ACTIONS = {"notify_user", "mark_application_status", "audit", "create_interview_session"}
 MANDATORY_POLICY_KEYS = {"security", "privacy"}
 
@@ -19,7 +34,11 @@ MANDATORY_POLICY_KEYS = {"security", "privacy"}
 def validate_definition(trigger, definition, policy, agency=False):
     if trigger not in ALLOWED_TRIGGERS:
         raise HTTPException(422, "Unsupported workflow trigger")
-    if not isinstance(definition, dict) or not isinstance(definition.get("steps", []), list) or len(definition.get("steps", [])) > 50:
+    if (
+        not isinstance(definition, dict)
+        or not isinstance(definition.get("steps", []), list)
+        or len(definition.get("steps", [])) > 50
+    ):
         raise HTTPException(422, "Workflow steps must be a bounded list")
     for step in definition.get("steps", []):
         if not isinstance(step, dict):
@@ -65,17 +84,36 @@ def conditions_pass(step, context):
 
 
 def trigger_workflows(db, trigger, event_key, context, actor_user_id):
-    definitions = db.scalars(select(m.WorkflowDefinition).where(m.WorkflowDefinition.trigger == trigger, m.WorkflowDefinition.status == "ACTIVE")).all()
+    definitions = db.scalars(
+        select(m.WorkflowDefinition).where(
+            m.WorkflowDefinition.trigger == trigger, m.WorkflowDefinition.status == "ACTIVE"
+        )
+    ).all()
     executions = []
     for definition in definitions:
-        if definition.scope_type == "AGENCY" and definition.scope_id and context.get("agency_id") != definition.scope_id:
+        if (
+            definition.scope_type == "AGENCY"
+            and definition.scope_id
+            and context.get("agency_id") != definition.scope_id
+        ):
             continue
-        key = hashlib.sha256(json.dumps({"workflow": definition.id, "version": definition.version, "event": event_key}, sort_keys=True, default=str).encode()).hexdigest()
+        key = hashlib.sha256(
+            json.dumps(
+                {"workflow": definition.id, "version": definition.version, "event": event_key},
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
         existing = db.scalar(select(m.WorkflowExecution).where(m.WorkflowExecution.idempotency_key == key))
         if existing:
             executions.append(existing)
             continue
-        execution = m.WorkflowExecution(workflow_id=definition.id, idempotency_key=key, event_key=event_key, input={"context": context, "actor_user_id": actor_user_id})
+        execution = m.WorkflowExecution(
+            workflow_id=definition.id,
+            idempotency_key=key,
+            event_key=event_key,
+            input={"context": context, "actor_user_id": actor_user_id},
+        )
         db.add(execution)
         db.flush()
         db.add(m.Task(user_id=actor_user_id, kind="workflow", target_id=execution.id, max_attempts=3))
@@ -101,7 +139,14 @@ def execute_workflow(db, execution_id):
             for action in step.get("actions", []):
                 kind = action["type"]
                 if kind == "notify_user":
-                    notification = notify(db, context["user_id"], action.get("title", definition.name), action.get("body", "Workflow update"), action.get("href", "/dashboard"), action.get("category", "workflow"))
+                    notification = notify(
+                        db,
+                        context["user_id"],
+                        action.get("title", definition.name),
+                        action.get("body", "Workflow update"),
+                        action.get("href", "/dashboard"),
+                        action.get("category", "workflow"),
+                    )
                     results.append({"action": kind, "notification_id": notification.id if notification else None})
                 elif kind == "mark_application_status":
                     application = db.get(m.Application, context.get("application_id"))
@@ -118,9 +163,24 @@ def execute_workflow(db, execution_id):
                     session = authorize_first_round(db, application, execution.input.get("actor_user_id"))
                     results.append({"action": kind, "session_id": session.id if session else None})
                 elif kind == "audit":
-                    db.add(m.Audit(user_id=execution.input.get("actor_user_id"), action="workflow." + definition.name, target_id=str(context.get("application_id") or context.get("job_id") or execution.id), detail={"workflow_id": definition.id, "version": definition.version, "event_key": execution.event_key}))
+                    db.add(
+                        m.Audit(
+                            user_id=execution.input.get("actor_user_id"),
+                            action="workflow." + definition.name,
+                            target_id=str(context.get("application_id") or context.get("job_id") or execution.id),
+                            detail={
+                                "workflow_id": definition.id,
+                                "version": definition.version,
+                                "event_key": execution.event_key,
+                            },
+                        )
+                    )
                     results.append({"action": kind})
-        execution.status, execution.completed_at, execution.result = "COMPLETED", m.utcnow(), {"steps": results, "workflow_version": definition.version}
+        execution.status, execution.completed_at, execution.result = (
+            "COMPLETED",
+            m.utcnow(),
+            {"steps": results, "workflow_version": definition.version},
+        )
     except Exception as exc:
         execution.error = str(exc)[:500]
         execution.status = "RETRY" if execution.attempts < 3 else "FAILED"

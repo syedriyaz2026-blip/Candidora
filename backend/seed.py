@@ -9,9 +9,9 @@ from sqlalchemy import select
 from backend import models as m
 from backend.config import ROOT, settings
 from backend.db import SessionLocal
+from backend.rbac import assign_role_to_user, init_rbac
 from backend.schemas import DEFAULT_WEIGHTS, JobInput, ProfileInput, RoleConfig, SourceConfig
 from backend.security import encrypt, password_hasher
-from backend.rbac import assign_role_to_user, init_rbac
 from backend.services import create_application, event, import_job, match_job, prepare_application
 from scheduler.service import next_occurrence
 
@@ -58,8 +58,14 @@ def seed():
                 )
                 db.add(agency)
                 db.flush()
-            if not db.scalar(select(m.AgencyMember).where(m.AgencyMember.agency_id == agency.id, m.AgencyMember.user_id == agency_user.id)):
-                db.add(m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", role_id=None, active=True))
+            if not db.scalar(
+                select(m.AgencyMember).where(
+                    m.AgencyMember.agency_id == agency.id, m.AgencyMember.user_id == agency_user.id
+                )
+            ):
+                db.add(
+                    m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", role_id=None, active=True)
+                )
             db.commit()
             credentials = ROOT / ".runtime/demo-login.txt"
             credentials.parent.mkdir(exist_ok=True)
@@ -73,7 +79,10 @@ def seed():
             # The demo dataset is a candidate workspace. Administrative
             # access must be granted to an explicitly authorized account,
             # never implicitly through the candidate fixture.
-            email=DEMO_CANDIDATE_EMAIL, name="Alex Morgan", password_hash=password_hasher.hash(DEMO_CANDIDATE_PASSWORD), is_admin=False
+            email=DEMO_CANDIDATE_EMAIL,
+            name="Alex Morgan",
+            password_hash=password_hasher.hash(DEMO_CANDIDATE_PASSWORD),
+            is_admin=False,
         )
         db.add(user)
         db.flush()
@@ -345,7 +354,8 @@ def seed():
         credentials = ROOT / ".runtime/demo-login.txt"
         credentials.parent.mkdir(exist_ok=True)
         credentials.write_text(
-            f"Candidate email: {DEMO_CANDIDATE_EMAIL}\nCandidate password: {DEMO_CANDIDATE_PASSWORD}\n\nAgency email: {DEMO_AGENCY_EMAIL}\nAgency password: {DEMO_AGENCY_PASSWORD}\nDemo only; local development credentials.\n", encoding="utf-8"
+            f"Candidate email: {DEMO_CANDIDATE_EMAIL}\nCandidate password: {DEMO_CANDIDATE_PASSWORD}\n\nAgency email: {DEMO_AGENCY_EMAIL}\nAgency password: {DEMO_AGENCY_PASSWORD}\nDemo only; local development credentials.\n",
+            encoding="utf-8",
         )
         print("Demo seeded. Local login credentials: .runtime/demo-login.txt (not printed).")
 

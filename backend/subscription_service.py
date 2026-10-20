@@ -1,13 +1,13 @@
 """Unified subscription service for organizations, agencies, and users."""
 
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, List
-from sqlalchemy import select, func, and_
+from typing import Any, Dict, Optional
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend import models as m
-from backend.db import SessionLocal
-from backend.events import create_event, BillingEvents, event_bus
+from backend.events import BillingEvents, create_event
 
 
 class SubscriptionService:
@@ -44,8 +44,7 @@ class SubscriptionService:
     def get_default_plan(db: Session, subscriber_type: str) -> Optional[m.SubscriptionPlan]:
         """Get the default free plan for a subscriber type."""
         return db.scalar(
-            select(m.SubscriptionPlan)
-            .where(
+            select(m.SubscriptionPlan).where(
                 m.SubscriptionPlan.target_entity_type == subscriber_type,
                 m.SubscriptionPlan.is_default_for_entity.is_(True),
                 m.SubscriptionPlan.is_active.is_(True),
@@ -107,15 +106,17 @@ class SubscriptionService:
         # Initialize usage records
         for metric, limit in (plan.limits or {}).items():
             period = now.strftime("%Y-%m")
-            db.add(m.UsageRecord(
-                subscription_id=subscription.id,
-                subscriber_type=subscriber_type,
-                subscriber_id=subscriber_id,
-                metric=metric,
-                period=period,
-                used=0,
-                limit=limit,
-            ))
+            db.add(
+                m.UsageRecord(
+                    subscription_id=subscription.id,
+                    subscriber_type=subscriber_type,
+                    subscriber_id=subscriber_id,
+                    metric=metric,
+                    period=period,
+                    used=0,
+                    limit=limit,
+                )
+            )
 
         # Publish event
         event = create_event(
@@ -127,15 +128,17 @@ class SubscriptionService:
                 "subscriber_id": subscriber_id,
                 "plan_id": plan.id,
                 "plan_name": plan.name,
-            }
+            },
         )
         if subscriber_type == "user":
-            db.add(m.Task(
-                user_id=subscriber_id,
-                kind="publish_event",
-                target_id=event.event_id,
-                max_attempts=3,
-            ))
+            db.add(
+                m.Task(
+                    user_id=subscriber_id,
+                    kind="publish_event",
+                    target_id=event.event_id,
+                    max_attempts=3,
+                )
+            )
 
         return subscription
 
@@ -158,7 +161,6 @@ class SubscriptionService:
             raise ValueError("Plan not compatible with subscriber type")
 
         old_plan = db.get(m.SubscriptionPlan, subscription.plan_id)
-        old_limits = old_plan.limits if old_plan else {}
         new_limits = new_plan.limits if new_plan else {}
 
         # Update allotments
@@ -178,15 +180,17 @@ class SubscriptionService:
             if usage:
                 usage.limit = limit
             else:
-                db.add(m.UsageRecord(
-                    subscription_id=subscription.id,
-                    subscriber_type=subscription.subscriber_type,
-                    subscriber_id=subscription.subscriber_id,
-                    metric=metric,
-                    period=period,
-                    used=0,
-                    limit=limit,
-                ))
+                db.add(
+                    m.UsageRecord(
+                        subscription_id=subscription.id,
+                        subscriber_type=subscription.subscriber_type,
+                        subscriber_id=subscription.subscriber_id,
+                        metric=metric,
+                        period=period,
+                        used=0,
+                        limit=limit,
+                    )
+                )
 
         # Publish event
         event = create_event(
@@ -197,7 +201,7 @@ class SubscriptionService:
                 "old_plan_id": old_plan.id if old_plan else None,
                 "new_plan_id": new_plan.id,
                 "prorate": prorate,
-            }
+            },
         )
         db.add(m.Task(user_id=subscription.subscriber_id, kind="publish_event", target_id=event.event_id))
 
@@ -222,10 +226,7 @@ class SubscriptionService:
             subscription.cancelled_at = datetime.utcnow()
 
         event = create_event(
-            BillingEvents.SUBSCRIPTION_CANCELLED,
-            subscription.id,
-            "Subscription",
-            {"immediate": immediate}
+            BillingEvents.SUBSCRIPTION_CANCELLED, subscription.id, "Subscription", {"immediate": immediate}
         )
         db.add(m.Task(user_id=subscription.subscriber_id, kind="publish_event", target_id=event.event_id))
 
@@ -304,15 +305,17 @@ class SubscriptionService:
             # Get limit from plan
             plan = db.get(m.SubscriptionPlan, subscription.plan_id)
             limit = plan.limits.get(metric, 0) if plan else 0
-            db.add(m.UsageRecord(
-                subscription_id=subscription.id,
-                subscriber_type=subscriber_type,
-                subscriber_id=subscriber_id,
-                metric=metric,
-                period=period,
-                used=amount,
-                limit=limit,
-            ))
+            db.add(
+                m.UsageRecord(
+                    subscription_id=subscription.id,
+                    subscriber_type=subscriber_type,
+                    subscriber_id=subscriber_id,
+                    metric=metric,
+                    period=period,
+                    used=amount,
+                    limit=limit,
+                )
+            )
 
         db.commit()
         return True
@@ -359,7 +362,9 @@ class SubscriptionService:
                 "price_monthly": plan.price_monthly,
                 "price_yearly": plan.price_yearly,
                 "currency": plan.currency,
-            } if plan else None,
+            }
+            if plan
+            else None,
             "status": subscription.status,
             "billing_cycle": subscription.billing_cycle,
             "current_period_start": subscription.current_period_start.isoformat(),
@@ -397,7 +402,13 @@ class SubscriptionService:
                 "price_monthly": 2999,
                 "price_yearly": 29990,
                 "currency": "INR",
-                "features": {"resume_upload": True, "job_search": True, "advanced_matching": True, "ai_analysis": True, "workflow_automation": True},
+                "features": {
+                    "resume_upload": True,
+                    "job_search": True,
+                    "advanced_matching": True,
+                    "ai_analysis": True,
+                    "workflow_automation": True,
+                },
                 "limits": {"resumes": 10, "jobs": 500, "applications": 100, "ai_credits": 50, "team_members": 5},
                 "is_active": True,
                 "sort_order": 1,
@@ -411,7 +422,13 @@ class SubscriptionService:
                 "price_monthly": 9999,
                 "price_yearly": 99990,
                 "currency": "INR",
-                "features": {"unlimited_everything": True, "white_label": True, "sso": True, "dedicated_support": True, "custom_integrations": True},
+                "features": {
+                    "unlimited_everything": True,
+                    "white_label": True,
+                    "sso": True,
+                    "dedicated_support": True,
+                    "custom_integrations": True,
+                },
                 "limits": {"resumes": -1, "jobs": -1, "applications": -1, "ai_credits": -1, "team_members": 50},
                 "is_active": True,
                 "sort_order": 2,
@@ -440,7 +457,12 @@ class SubscriptionService:
                 "price_monthly": 4999,
                 "price_yearly": 49990,
                 "currency": "INR",
-                "features": {"job_posting": True, "candidate_management": True, "advanced_analytics": True, "branded_portal": True},
+                "features": {
+                    "job_posting": True,
+                    "candidate_management": True,
+                    "advanced_analytics": True,
+                    "branded_portal": True,
+                },
                 "limits": {"jobs": 25, "recruiters": 5, "placements": 50, "ai_credits": 100},
                 "is_active": True,
                 "sort_order": 11,
@@ -454,7 +476,13 @@ class SubscriptionService:
                 "price_monthly": 14999,
                 "price_yearly": 149990,
                 "currency": "INR",
-                "features": {"unlimited_jobs": True, "team_collaboration": True, "advanced_reporting": True, "api_access": True, "white_label": True},
+                "features": {
+                    "unlimited_jobs": True,
+                    "team_collaboration": True,
+                    "advanced_reporting": True,
+                    "api_access": True,
+                    "white_label": True,
+                },
                 "limits": {"jobs": -1, "recruiters": 20, "placements": -1, "ai_credits": 500},
                 "is_active": True,
                 "sort_order": 12,
@@ -469,7 +497,12 @@ class SubscriptionService:
                 "price_monthly": 0,
                 "price_yearly": 0,
                 "currency": "INR",
-                "features": {"resume_upload": True, "job_search": True, "basic_matching": True, "application_tracking": True},
+                "features": {
+                    "resume_upload": True,
+                    "job_search": True,
+                    "basic_matching": True,
+                    "application_tracking": True,
+                },
                 "limits": {"resumes": 2, "saved_jobs": 20, "applications": 10, "ai_credits": 5},
                 "is_active": True,
                 "sort_order": 20,
@@ -483,7 +516,13 @@ class SubscriptionService:
                 "price_monthly": 499,
                 "price_yearly": 4990,
                 "currency": "INR",
-                "features": {"unlimited_resumes": True, "advanced_matching": True, "ai_resume_analysis": True, "interview_prep": True, "salary_insights": True},
+                "features": {
+                    "unlimited_resumes": True,
+                    "advanced_matching": True,
+                    "ai_resume_analysis": True,
+                    "interview_prep": True,
+                    "salary_insights": True,
+                },
                 "limits": {"resumes": 10, "saved_jobs": -1, "applications": -1, "ai_credits": 50},
                 "is_active": True,
                 "sort_order": 21,
@@ -492,9 +531,7 @@ class SubscriptionService:
         ]
 
         for plan_data in plans:
-            existing = db.scalar(
-                select(m.SubscriptionPlan).where(m.SubscriptionPlan.name == plan_data["name"])
-            )
+            existing = db.scalar(select(m.SubscriptionPlan).where(m.SubscriptionPlan.name == plan_data["name"]))
             if not existing:
                 plan = m.SubscriptionPlan(**plan_data)
                 db.add(plan)

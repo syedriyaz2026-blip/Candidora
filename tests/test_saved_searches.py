@@ -11,7 +11,10 @@ def test_saved_searches_are_tenant_scoped_and_persisted(client, user):
     assert client.get("/api/saved-searches").json()["items"] == payload
 
     with TestClient(app) as other:
-        response = other.post("/api/auth/register", json={"email": "saved@example.com", "name": "Other User", "password": "Test-password-31415!"})
+        response = other.post(
+            "/api/auth/register",
+            json={"email": "saved@example.com", "name": "Other User", "password": "Test-password-31415!"},
+        )
         assert response.status_code == 201
         other.headers["X-CSRF-Token"] = response.json()["csrf"]
         assert other.get("/api/saved-searches").json()["items"] == []

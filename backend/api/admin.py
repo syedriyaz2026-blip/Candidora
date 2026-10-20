@@ -35,6 +35,7 @@ router = APIRouter(prefix="/api/admin", tags=["Administration"])
 @router.on_event("startup")
 def startup_init_rbac():
     from backend.db import SessionLocal
+
     with SessionLocal() as db:
         init_rbac(db)
 
@@ -88,11 +89,7 @@ def list_users(
         query = query.where(m.User.active == active)
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    users = db.scalars(
-        query.order_by(m.User.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+    users = db.scalars(query.order_by(m.User.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
 
     result = []
     for u in users:
@@ -144,7 +141,12 @@ def create_user(
         if agency_role:
             db.add(m.AgencyMember(agency_id=data.agency_id, user_id=new_user.id, role_id=agency_role.id, active=True))
 
-    db.add(m.Profile(user_id=new_user.id, data=s.ProfileInput(full_name=new_user.name, email=new_user.email).model_dump(mode="json")))
+    db.add(
+        m.Profile(
+            user_id=new_user.id,
+            data=s.ProfileInput(full_name=new_user.name, email=new_user.email).model_dump(mode="json"),
+        )
+    )
     db.add(m.MatchingConfig(user_id=new_user.id, weights=s.DEFAULT_WEIGHTS))
 
     audit(db, user.id, "admin.user.created", new_user.id)
@@ -239,9 +241,7 @@ def delete_user(user_id: str, user=Depends(require_permission("users.delete")), 
         raise HTTPException(403, "Cannot delete your own account")
 
     target.active = False
-    db.execute(
-        select(m.Session).where(m.Session.user_id == target.id).values(revoked=True)
-    )
+    db.execute(select(m.Session).where(m.Session.user_id == target.id).values(revoked=True))
     audit(db, user.id, "admin.user.deleted", target.id)
     db.commit()
     return {"ok": True, "deleted": True}
@@ -276,10 +276,16 @@ def add_user_role(
     if not target:
         raise HTTPException(404, "User not found")
 
-    user_role = assign_role_to_user(
-        db, target.id, data.role, data.scope_type, data.scope_id, data.is_primary
+    user_role = assign_role_to_user(db, target.id, data.role, data.scope_type, data.scope_id, data.is_primary)
+    audit(
+        db,
+        user.id,
+        "admin.user.role_added",
+        target.id,
+        role=data.role,
+        scope_type=data.scope_type,
+        scope_id=data.scope_id,
     )
-    audit(db, user.id, "admin.user.role_added", target.id, role=data.role, scope_type=data.scope_type, scope_id=data.scope_id)
     db.commit()
     return {"ok": True, "user_role_id": user_role.id}
 
@@ -319,7 +325,9 @@ def list_organizations(
         query = query.where(m.Organization.status == status)
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    orgs = db.scalars(query.order_by(m.Organization.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    orgs = db.scalars(
+        query.order_by(m.Organization.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
 
     return {"items": [public(o) for o in orgs], "total": total, "page": page, "page_size": page_size}
 
@@ -403,7 +411,9 @@ def list_agencies(
         query = query.where(m.Agency.status == status)
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    agencies = db.scalars(query.order_by(m.Agency.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    agencies = db.scalars(
+        query.order_by(m.Agency.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
 
     return {"items": [public(a) for a in agencies], "total": total, "page": page, "page_size": page_size}
 
@@ -524,7 +534,15 @@ def assign_admin_scope(
         raise HTTPException(404, "Target user is not an admin")
 
     scope = set_admin_scope(db, data.admin_user_id, data.scope_type, data.scope_id)
-    audit(db, user.id, "admin.scope.assigned", scope.id, admin_user_id=data.admin_user_id, scope_type=data.scope_type, scope_id=data.scope_id)
+    audit(
+        db,
+        user.id,
+        "admin.scope.assigned",
+        scope.id,
+        admin_user_id=data.admin_user_id,
+        scope_type=data.scope_type,
+        scope_id=data.scope_id,
+    )
     db.commit()
     return public(scope)
 
