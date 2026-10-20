@@ -60,7 +60,67 @@ def tick(db):
     publish_saved_search_alerts(db)
     publish_interview_reminders(db)
     enforce_product_event_retention(db)
+    handle_job_expiry(db, now)
     return runs
+
+
+def handle_job_expiry(db, now=None):
+    """Handle automatic job expiry, notifications, and archival."""
+    now = now or m.utcnow()
+    
+    # Find jobs that are about to expire (within 7 days) and haven't been notified
+    expiring_soon = db.scalars(
+        select(m.Job).where(
+            m.Job.auto_expire_enabled.is_(True),
+            (m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now + timedelta(days=7)) & (m.Job.expires_at > now)) | (m.Job.application_deadline.is_not(None) & (m.Job.application_deadline <= now + timedelta(days=7)) & (m.Job.application_deadline > now)),
+            m.Job.expiry_notified.is_(False),
+            m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED", "APPROVED"]),
+        )
+    ).all()
+    
+    for job in expiring_soon:
+        # Notify job owner
+        notify(
+            db,
+            job.user_id,
+            "Job posting expiring soon",
+            f"Your job '{job.title}' is approaching its closing date. Consider extending or closing it.",
+            f"/jobs/{job.id}",
+            "action",
+        )
+        job.expiry_notified = True
+    
+    # Find jobs that have expired and need to be auto-closed/archived
+    expired_jobs = db.scalars(
+        select(m.Job).where(
+            m.Job.auto_expire_enabled.is_(True),
+            ((m.Job.expires_at.is_not(None) & (m.Job.expires_at <= now)) | (m.Job.application_deadline.is_not(None) & (m.Job.application_deadline <= now))),
+            m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED", "APPROVED"]),
+        )
+    ).all()
+    
+    for job in expired_jobs:
+        job.lifecycle_status = "EXPIRED"
+        job.approval_status = "EXPIRED"
+        # Notify job owner
+        notify(
+            db,
+            job.user_id,
+            "Job posting expired",
+            f"Your job '{job.title}' has expired and has been automatically archived.",
+            f"/jobs/{job.id}",
+            "info",
+        )
+        if job.organization_id:
+            members = db.scalars(select(m.User).where(m.User.organization_id == job.organization_id, m.User.id != job.user_id)).all()
+            for member in members:
+                notify(db, member.id, "Job posting expired", f"The company job '{job.title}' has reached its closing date.", f"/company", "info")
+        audit(db, job.user_id, "job.auto_expired", job.id)
+    
+    if expiring_soon or expired_jobs:
+        db.commit()
+    
+    return {"expiring_notified": len(expiring_soon), "expired_archived": len(expired_jobs)}
 
 
 def enforce_product_event_retention(db, now=None):
@@ -97,14 +157,18 @@ def publish_interview_reminders(db, now=None):
     for session in sessions:
         round_row = db.get(m.InterviewRound, session.round_id)
         title = round_row.name if round_row else "Interview"
-        notify(
-            db,
-            session.user_id,
-            "Interview coming up",
-            f"{title} starts within the next 24 hours. Review your readiness and instructions.",
-            f"/applications/{session.application_id}",
-            "interview",
-        )
+        application = db.get(m.Application, session.application_id)
+        if not application:
+            continue
+        evidence = session.evidence or {}
+        hours = (session.scheduled_for - now).total_seconds() / 3600
+        reminder_key = "reminder_1h_sent" if hours <= 1 else "reminder_24h_sent"
+        if evidence.get(reminder_key):
+            continue
+        notify(db, application.user_id, "Interview coming up", f"{title} starts within the next {'hour' if hours <= 1 else '24 hours'}. Review your readiness and instructions.", f"/applications/{session.application_id}", "interview")
+        session.evidence = {**evidence, reminder_key: True}
+    if sessions:
+        db.commit()
 
 
 def publish_saved_search_alerts(db, now=None):

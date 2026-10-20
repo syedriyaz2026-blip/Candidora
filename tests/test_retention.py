@@ -11,7 +11,7 @@ def test_retention_report_uses_per_user_policy_and_is_read_only(db, user):
     resume = m.Resume(name="Old resume", user_id=user["id"], filename="old.pdf", storage_key="old.pdf")
     db.add(resume)
     db.flush()
-    db.query(m.Resume).filter_by(id=resume.id).update({"updated_at": now - timedelta(days=40)})
+    db.query(m.Resume).filter_by(id=resume.id).update({"deleted_at": now - timedelta(days=40)})
     db.commit()
     result = report(db, now=now)
     assert result["accounts"][0]["retention_days"] == 30
@@ -34,7 +34,7 @@ def test_purge_expired_resumes_deletes_row_and_keeps_cleanup_intent(db, user, mo
     resume = m.Resume(name="Expired", user_id=user["id"], filename="expired.pdf", storage_key="expired.pdf")
     db.add(resume)
     db.flush()
-    db.query(m.Resume).filter_by(id=resume.id).update({"updated_at": now - timedelta(days=40)})
+    db.query(m.Resume).filter_by(id=resume.id).update({"deleted_at": now - timedelta(days=40)})
     db.commit()
     monkeypatch.setattr("backend.storage.remove", lambda _key: None)
     deleted = purge_expired_resumes(db, now=now)

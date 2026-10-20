@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Activity,
   ArrowDownToLine,
@@ -13,6 +13,7 @@ import {
   Clock3,
   FileText,
   Globe2,
+  GripVertical,
   Info,
   Pause,
   Play,
@@ -29,7 +30,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, date, send } from "../api";
+import { api, date, send, isSuperAdmin } from "../api";
 import type { Row } from "../api";
 import {
   Badge,
@@ -45,6 +46,373 @@ import {
   useApp,
   useQuery,
 } from "../ui";
+
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+
+// ============================================
+// Workflow Builder Components
+// ============================================
+
+interface WorkflowStep {
+  id: string;
+  conditions: WorkflowCondition[];
+  actions: WorkflowAction[];
+}
+
+interface WorkflowCondition {
+  type: string;
+  value?: any;
+}
+
+interface WorkflowAction {
+  type: string;
+  [key: string]: any;
+}
+
+interface SortableItemProps {
+  step: WorkflowStep;
+  index: number;
+  onRemove: (index: number) => void;
+  onUpdate: (index: number, updates: Partial<WorkflowStep>) => void;
+}
+
+function SortableStep({ step, index, onRemove, onUpdate }: SortableItemProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: step.id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : 1,
+  };
+
+  const addCondition = () => {
+    onUpdate(index, {
+      conditions: [...step.conditions, { type: "application_status", value: "SHORTLISTED" }],
+    });
+  };
+
+  const removeCondition = (condIndex: number) => {
+    onUpdate(index, {
+      conditions: step.conditions.filter((_, i) => i !== condIndex),
+    });
+  };
+
+  const addAction = () => {
+    onUpdate(index, {
+      actions: [...step.actions, { type: "notify_user", title: "New Action", body: "Workflow action executed", category: "workflow" }],
+    });
+  };
+
+  const removeAction = (actionIndex: number) => {
+    onUpdate(index, {
+      actions: step.actions.filter((_, i) => i !== actionIndex),
+    });
+  };
+
+  const updateCondition = (condIndex: number, updates: Partial<WorkflowCondition>) => {
+    onUpdate(index, {
+      conditions: step.conditions.map((c, i) => (i === condIndex ? { ...c, ...updates } : c)),
+    });
+  };
+
+  const updateAction = (actionIndex: number, updates: Partial<WorkflowAction>) => {
+    onUpdate(index, {
+      actions: step.actions.map((a, i) => (i === actionIndex ? { ...a, ...updates } : a)),
+    });
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} className="workflow-step" {...attributes}>
+      <div className="step-header">
+        <button className="drag-handle" {...listeners} aria-label="Drag to reorder">
+          <GripVertical size={18} />
+        </button>
+        <span className="step-number">Step {index + 1}</span>
+        <button className="icon-button danger" onClick={() => onRemove(index)} aria-label="Remove step">
+          <Trash2 size={16} />
+        </button>
+      </div>
+
+      <div className="step-section">
+        <h4>Conditions (all must pass)</h4>
+        {step.conditions.length === 0 && <p className="muted small">No conditions - step always runs</p>}
+        {step.conditions.map((condition, cIndex) => (
+          <div key={cIndex} className="condition-row">
+            <select
+              value={condition.type}
+              onChange={(e) => updateCondition(cIndex, { type: e.target.value })}
+            >
+              <option value="agency_approved">Agency Approved</option>
+              <option value="job_published">Job Published</option>
+              <option value="application_status">Application Status</option>
+              <option value="interview_status">Interview Status</option>
+              <option value="match_score_at_least">Match Score At Least</option>
+              <option value="preference_enabled">Preference Enabled</option>
+            </select>
+            {condition.type === "application_status" && (
+              <select
+                value={condition.value || "SHORTLISTED"}
+                onChange={(e) => updateCondition(cIndex, { value: e.target.value })}
+              >
+                <option value="SHORTLISTED">SHORTLISTED</option>
+                <option value="SUBMITTED">SUBMITTED</option>
+                <option value="INFO_REQUESTED">INFO_REQUESTED</option>
+                <option value="ON_HOLD">ON_HOLD</option>
+                <option value="INTERVIEW_APPROVED">INTERVIEW_APPROVED</option>
+                <option value="OFFER">OFFER</option>
+                <option value="OFFER_ACCEPTED">OFFER_ACCEPTED</option>
+                <option value="OFFER_DECLINED">OFFER_DECLINED</option>
+                <option value="HIRED">HIRED</option>
+                <option value="REJECTED">REJECTED</option>
+                <option value="WITHDRAWN">WITHDRAWN</option>
+              </select>
+            )}
+            {condition.type === "interview_status" && (
+              <select
+                value={condition.value || "COMPLETED"}
+                onChange={(e) => updateCondition(cIndex, { value: e.target.value })}
+              >
+                <option value="AUTHORIZED">AUTHORIZED</option>
+                <option value="SCHEDULED">SCHEDULED</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="AWAITING_REVIEW">AWAITING_REVIEW</option>
+                <option value="EXPIRED">EXPIRED</option>
+                <option value="FAILED">FAILED</option>
+                <option value="CANCELLED">CANCELLED</option>
+              </select>
+            )}
+            {condition.type === "match_score_at_least" && (
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={condition.value || 70}
+                onChange={(e) => updateCondition(cIndex, { value: parseInt(e.target.value) })}
+              />
+            )}
+            {condition.type === "preference_enabled" && (
+              <input
+                type="text"
+                placeholder="Preference key"
+                value={condition.value || ""}
+                onChange={(e) => updateCondition(cIndex, { value: e.target.value })}
+              />
+            )}
+            <button className="icon-button danger" onClick={() => removeCondition(cIndex)}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="button secondary small" onClick={addCondition}>
+          <Plus size={14} /> Add Condition
+        </button>
+      </div>
+
+      <div className="step-section">
+        <h4>Actions (executed in order)</h4>
+        {step.actions.length === 0 && <p className="muted small">No actions defined</p>}
+        {step.actions.map((action, aIndex) => (
+          <div key={aIndex} className="action-row">
+            <select
+              value={action.type}
+              onChange={(e) => updateAction(aIndex, { type: e.target.value, ...(e.target.value === "notify_user" ? { title: "New Notification", body: "Workflow action", category: "workflow" } : e.target.value === "mark_application_status" ? { status: "SHORTLISTED" } : {}) })}
+            >
+              <option value="notify_user">Notify User</option>
+              <option value="mark_application_status">Mark Application Status</option>
+              <option value="create_interview_session">Create Interview Session</option>
+              <option value="audit">Audit Log</option>
+            </select>
+            {action.type === "notify_user" && (
+              <>
+                <input
+                  placeholder="Title"
+                  value={action.title || ""}
+                  onChange={(e) => updateAction(aIndex, { title: e.target.value })}
+                />
+                <input
+                  placeholder="Message"
+                  value={action.body || ""}
+                  onChange={(e) => updateAction(aIndex, { body: e.target.value })}
+                />
+                <select
+                  value={action.category || "workflow"}
+                  onChange={(e) => updateAction(aIndex, { category: e.target.value })}
+                >
+                  <option value="info">Info</option>
+                  <option value="action">Action Required</option>
+                  <option value="workflow">Workflow</option>
+                  <option value="application">Application</option>
+                  <option value="interview">Interview</option>
+                  <option value="error">Error</option>
+                </select>
+              </>
+            )}
+            {action.type === "mark_application_status" && (
+              <select
+                value={action.status || "SHORTLISTED"}
+                onChange={(e) => updateAction(aIndex, { status: e.target.value })}
+              >
+                <option value="SHORTLISTED">SHORTLISTED</option>
+                <option value="REJECTED">REJECTED</option>
+                <option value="INFO_REQUESTED">INFO_REQUESTED</option>
+                <option value="ON_HOLD">ON_HOLD</option>
+                <option value="INTERVIEW_APPROVED">INTERVIEW_APPROVED</option>
+              </select>
+            )}
+            <button className="icon-button danger" onClick={() => removeAction(aIndex)}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="button secondary small" onClick={addAction}>
+          <Plus size={14} /> Add Action
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function WorkflowBuilder({
+  workflow,
+  onSave,
+  onClose,
+}: {
+  workflow: { name: string; trigger: string; steps: WorkflowStep[]; policy: any };
+  onSave: (workflow: { name: string; trigger: string; steps: WorkflowStep[]; policy: any }) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(workflow.name);
+  const [trigger, setTrigger] = useState(workflow.trigger);
+  const [steps, setSteps] = useState(workflow.steps);
+  const policy = workflow.policy;
+  const { act, busy } = useAction();
+
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (active.id !== over?.id) {
+      setSteps((items) => {
+        const oldIndex = items.findIndex((item) => item.id === active.id);
+        const newIndex = items.findIndex((item) => item.id === over?.id);
+        return arrayMove(items, oldIndex, newIndex);
+      });
+    }
+  };
+
+  const addStep = () => {
+    setSteps([...steps, { id: crypto.randomUUID(), conditions: [], actions: [] }]);
+  };
+
+  const removeStep = (index: number) => {
+    setSteps(steps.filter((_, i) => i !== index));
+  };
+
+  const updateStep = (index: number, updates: Partial<WorkflowStep>) => {
+    setSteps(steps.map((s, i) => (i === index ? { ...s, ...updates } : s)));
+  };
+
+  const handleSave = async () => {
+    const workflowData = {
+      name,
+      trigger,
+      steps,
+      policy,
+    };
+    await act(async () => {
+      await send("/admin/workflows", workflowData);
+    }, "Workflow saved");
+    onSave(workflowData);
+    onClose();
+  };
+
+  return (
+    <Modal title="Workflow Builder" onClose={onClose} wide>
+      <div className="workflow-builder">
+        <div className="builder-header">
+          <div className="field-row">
+            <Field label="Workflow Name">
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Enter workflow name"
+              />
+            </Field>
+            <Field label="Trigger">
+              <select value={trigger} onChange={(e) => setTrigger(e.target.value)}>
+                <option value="agency_verified">Agency Verified</option>
+                <option value="job_published">Job Published</option>
+                <option value="application_created">Application Created</option>
+                <option value="application_submitted">Application Submitted</option>
+                <option value="interview_completed">Interview Completed</option>
+                <option value="interview_reviewed">Interview Reviewed</option>
+                <option value="notification_delivery_failed">Notification Delivery Failed</option>
+              </select>
+            </Field>
+          </div>
+        </div>
+
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+        >
+          <SortableContext items={steps.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+            <div className="steps-list">
+              {steps.map((step, index) => (
+                <SortableStep
+                  key={step.id}
+                  step={step}
+                  index={index}
+                  onRemove={removeStep}
+                  onUpdate={updateStep}
+                />
+              ))}
+            </div>
+          </SortableContext>
+        </DndContext>
+
+        <div className="builder-footer">
+          <button className="button secondary" onClick={addStep}>
+            <Plus size={16} /> Add Step
+          </button>
+          <div className="spacer" />
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button busy={busy} onClick={handleSave}>Save Workflow</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 function ScheduleEditor({
   row,
@@ -1028,41 +1396,73 @@ const MailIcon = Send;
 
 export function Admin() {
   const { user } = useApp();
-  const query = useQuery("/admin");
-  const metrics = useQuery<Row>("/admin/dashboard");
-  const workflows = useQuery<Row[]>("/admin/workflows");
-  const agencies = useQuery<Row[]>("/admin/agencies");
-  const marketplace = useQuery<{ items: Row[]; total: number }>("/admin/marketplace/jobs");
-  const productEvents = useQuery<{ events: Row[] }>("/admin/analytics/events");
-  const delivery = useQuery<{ statuses: Record<string, number>; oldest_pending_at: string | null; failed: number }>("/admin/analytics/notification-delivery");
-  const funnel = useQuery<{ counts: Record<string, number>; conversion: Record<string, number> }>("/admin/analytics/funnel");
-  const sources = useQuery<{ sources: Array<{ source: string; applications: number }> }>("/admin/analytics/sources");
-  const retention = useQuery<{ active_users: number; returning_users: number; returning_rate: number; events: number }>("/admin/analytics/retention");
-  const { act, busy } = useAction();
-  const [tab, setTab] = useState("audit");
-  if (!user.is_admin)
+  const navigate = useNavigate();
+  if (!isSuperAdmin(user))
     return (
       <Empty
-        title="Administrator access required"
+        title="Super administrator access required"
         text="Your personal workspace is available from the sidebar."
       />
     );
-  const rows = tab === "workflows" ? workflows.data || [] : tab === "agencies" ? agencies.data || [] : tab === "marketplace" ? marketplace.data?.items || [] : query.data?.[tab] || [];
+
+  const { act, busy } = useAction();
+  const [tab, setTab] = useState("users");
+  const usersQuery = useQuery("/admin/users");
+  const organizationsQuery = useQuery("/admin/organizations");
+  const agenciesQuery = useQuery("/admin/agencies");
+  const auditLogsQuery = useQuery("/admin/audit-logs");
+  const workflowsQuery = useQuery("/admin/workflows");
+
+  const queries: Record<string, any> = {
+    users: usersQuery,
+    organizations: organizationsQuery,
+    agencies: agenciesQuery,
+    "audit-logs": auditLogsQuery,
+    workflows: workflowsQuery,
+  };
+
+  const activeQuery = queries[tab];
+  const rows = activeQuery.data?.items || activeQuery.data || [];
+
+  const [editingWorkflow, setEditingWorkflow] = useState<{ id: string; name: string; trigger: string; steps: any[]; policy: any } | null>(null);
+
+  const handleEditWorkflow = (wf: any) => {
+    setEditingWorkflow({ ...wf, steps: wf.definition?.steps || [] });
+  };
+
+  const handleCloseWorkflowBuilder = () => {
+    setEditingWorkflow(null);
+  };
+
+  const handleSaveWorkflow = (workflowData: any) => {
+    if (editingWorkflow) {
+      act(async () => {
+        await api(`/admin/workflows/${editingWorkflow.id}`, { method: "PUT", body: JSON.stringify(workflowData) });
+        workflowsQuery.reload();
+      }, "Workflow updated");
+    } else {
+      workflowsQuery.reload();
+    }
+    setEditingWorkflow(null);
+  };
+
   return (
     <>
       <PageHeader
-        title="Your system, in view."
-        description="Review accounts, worker tasks, and audit activity across the instance."
+        title="Platform Administration"
+        description="Manage users, organizations, agencies, workflows, and view audit logs."
       >
-        <Link className="button secondary" to="/system-health">
-          <Activity size={16} /> System health
-        </Link>
-        <Button variant="secondary" onClick={query.reload}>
+        {tab === "workflows" && (
+          <Button onClick={() => setEditingWorkflow({ id: "", name: "", trigger: "application_created", steps: [], policy: {} })}>
+            <Plus size={16} /> Create Workflow
+          </Button>
+        )}
+        <Button variant="secondary" onClick={activeQuery.reload}>
           <RefreshCw size={16} /> Refresh
         </Button>
       </PageHeader>
       <div className="tabs">
-        {["audit", "users", "tasks", "runs", "workflows", "agencies", "marketplace"].map((v) => (
+        {["users", "organizations", "agencies", "audit-logs", "workflows"].map((v) => (
           <button
             key={v}
             className={tab === v ? "active capitalize" : "capitalize"}
@@ -1072,86 +1472,98 @@ export function Admin() {
           </button>
         ))}
       </div>
-      <div className="stats-grid">
-        <Panel title="Platform"><strong className="stat-value">{metrics.data?.users ?? "—"}</strong><p className="muted">Users · Agencies: {metrics.data?.agencies ?? "—"}</p></Panel>
-        <Panel title="Moderation"><strong className="stat-value">{metrics.data?.verification_requests ?? "—"}</strong><p className="muted">Verification requests · Jobs pending: {metrics.data?.jobs_pending_moderation ?? "—"}</p></Panel>
-        <Panel title="Pipeline"><strong className="stat-value">{metrics.data?.applications ?? "—"}</strong><p className="muted">Applications · Interviews: {metrics.data?.interviews ?? "—"} · Hired: {metrics.data?.hired ?? "—"}</p></Panel>
-        <Panel title="Offers"><strong className="stat-value">{metrics.data?.offers?.SENT ?? 0}</strong><p className="muted">Awaiting candidate response · Accepted: {metrics.data?.offers?.ACCEPTED ?? 0} · Declined: {metrics.data?.offers?.DECLINED ?? 0}</p></Panel>
-        <Panel title="Operations"><strong className="stat-value">{metrics.data?.failed_workflows ?? "—"}</strong><p className="muted">Failed workflows · Notification failures: {metrics.data?.notification_failures ?? "—"}</p></Panel>
-      </div>
-      <Panel title="Product activity" subtitle="Allowlisted events from users who have not opted out of analytics.">
-        {productEvents.data?.events?.length ? <div className="table-wrap"><table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody>{productEvents.data.events.slice(0, 8).map((event) => <tr key={event.event}><td>{event.event}</td><td>{event.count}</td></tr>)}</tbody></table></div> : <Empty title="No product events yet" text="Privacy-safe event activity will appear here." />}
-      </Panel>
-      <Panel title="Notification delivery" subtitle="Aggregate queue health without exposing message bodies or recipient addresses.">
-        <div className="stats-grid compact-grid"><div><strong className="stat-value">{delivery.data?.statuses?.PENDING ?? 0}</strong><p className="muted">Pending</p></div><div><strong className="stat-value">{delivery.data?.failed ?? 0}</strong><p className="muted">Failed or dead</p></div><div><strong className="stat-value">{delivery.data?.statuses?.DELIVERED ?? 0}</strong><p className="muted">Delivered</p></div></div>
-        {delivery.data?.oldest_pending_at && <p className="field-note">Oldest pending delivery: {date(delivery.data.oldest_pending_at, true)}</p>}
-      </Panel>
-      <Panel title="Recruitment funnel" subtitle="Current application outcomes for the last 90 days, aggregated across the platform.">
-        <div className="stats-grid compact-grid"><div><strong className="stat-value">{funnel.data?.counts?.SUBMITTED ?? 0}</strong><p className="muted">Submitted</p></div><div><strong className="stat-value">{funnel.data?.counts?.INTERVIEW_APPROVED ?? 0}</strong><p className="muted">Interviews</p></div><div><strong className="stat-value">{funnel.data?.counts?.HIRED ?? 0}</strong><p className="muted">Hired</p></div></div>
-        <p className="field-note">Hired from submitted: {funnel.data?.conversion?.hired_from_submitted ?? 0}% · Shortlisted: {funnel.data?.conversion?.shortlisted_from_submitted ?? 0}%</p>
-      </Panel>
-      <Panel title="Application sources" subtitle="Distinct applications attributed to configured job-source adapters.">
-        {sources.data?.sources?.length ? <div className="table-wrap"><table><thead><tr><th>Source</th><th>Applications</th></tr></thead><tbody>{sources.data.sources.slice(0, 8).map((item) => <tr key={item.source}><td>{item.source}</td><td>{item.applications}</td></tr>)}</tbody></table></div> : <Empty title="No source attribution yet" text="Applications will be attributed when imported jobs have source mappings." />}
-      </Panel>
-      <Panel title="Product retention" subtitle="Aggregate activity over the last 30 days from privacy-safe product events.">
-        <div className="stats-grid compact-grid"><div><strong className="stat-value">{retention.data?.active_users ?? 0}</strong><p className="muted">Active users</p></div><div><strong className="stat-value">{retention.data?.returning_users ?? 0}</strong><p className="muted">Returning users</p></div><div><strong className="stat-value">{retention.data?.returning_rate ?? 0}%</strong><p className="muted">Returning rate</p></div></div>
-      </Panel>
       <Panel>
         <LoadState
-          loading={tab === "agencies" ? agencies.loading : tab === "marketplace" ? marketplace.loading : tab === "workflows" ? workflows.loading : query.loading}
-          error={tab === "agencies" ? agencies.error : tab === "marketplace" ? marketplace.error : tab === "workflows" ? workflows.error : query.error}
-          retry={tab === "agencies" ? agencies.reload : tab === "marketplace" ? marketplace.reload : tab === "workflows" ? workflows.reload : query.reload}
+          loading={activeQuery.loading}
+          error={activeQuery.error}
+          retry={activeQuery.reload}
         >
           {rows.length ? (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Record</th>
-                    <th>Detail</th>
-                    <th>Status / action</th>
-                    <th>Created</th>
-                    <th>Controls</th>
+                    {tab === "users" && <><th>Name</th><th>Email</th><th>Role</th><th>Organization</th><th>Status</th><th>Created</th><th>Actions</th></>}
+                    {tab === "organizations" && <><th>Name</th><th>Industry</th><th>Location</th><th>Status</th><th>Created</th><th>Actions</th></>}
+                    {tab === "agencies" && <><th>Name</th><th>Owner</th><th>Status</th><th>Created</th><th>Actions</th></>}
+                    {tab === "audit-logs" && <><th>Action</th><th>Actor</th><th>Target</th><th>Details</th><th>Created</th></>}
+                    {tab === "workflows" && <><th>Name</th><th>Trigger</th><th>Version</th><th>Status</th><th>Steps</th><th>Created</th><th>Actions</th></>}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row: Row) => (
                     <tr key={row.id}>
-                      <td>
-                        {row.name ||
-                          row.kind ||
-                          row.action ||
-                          row.id.slice(0, 8)}
-                      </td>
-                      <td>
-                        {row.email ||
-                          row.error ||
-                          row.target_id ||
-                          row.role_id ||
-                          "—"}
-                      </td>
-                      <td>
-                        <Badge>
-                          {row.status || row.lifecycle_status || row.approval_status ||
-                            (row.is_admin
-                              ? "Administrator"
-                              : row.active
-                                ? "Active"
-                                : row.action)}
-                        </Badge>
-                      </td>
-                      <td>{date(row.created_at, true)}</td>
-                      <td>
-                        {tab === "agencies" && <div className="inline-actions">
-                          {!(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/decision`, { decision: "VERIFIED", note: "Agency approved through admin review." }); agencies.reload(); }, "Agency approved")}>Approve</Button>}
-                          {row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/decision`, { decision: "SUSPENDED", note: "Agency suspended through admin review." }); agencies.reload(); }, "Agency suspended")}>Suspend</Button>}
-                        </div>}
-                        {tab === "marketplace" && row.lifecycle_status === "PENDING_REVIEW" && <div className="inline-actions">
-                          <Button busy={busy} onClick={() => act(async () => { await send(`/admin/marketplace/jobs/${row.id}/decision`, { decision: "PUBLISHED", note: "Job approved through admin moderation." }); marketplace.reload(); }, "Job published")}>Publish</Button>
-                          <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/marketplace/jobs/${row.id}/decision`, { decision: "REJECTED", note: "Job rejected through admin moderation." }); marketplace.reload(); }, "Job rejected")}>Reject</Button>
-                        </div>}
-                        {tab === "users" && row.active === false && <Button busy={busy} onClick={() => act(async () => { await send(`/admin/users/${row.id}/role`, { account_type: row.account_type || "candidate", active: true, note: "Account reactivated by platform administrator." }); query.reload(); }, "Account reactivated")}>Reactivate</Button>}
-                      </td>
+                      {tab === "users" && (
+                        <>
+                          <td>{row.name}</td>
+                          <td>{row.email}</td>
+                          <td>{row.primary_role || "—"}</td>
+                          <td>{row.organization_id ? row.organization_id.slice(0, 8) : "—"}</td>
+                          <td><Badge>{row.active ? "Active" : "Inactive"}</Badge></td>
+                          <td>{date(row.created_at, true)}</td>
+                          <td>
+                            <div className="inline-actions">
+                              <Button variant="ghost" onClick={() => navigate(`/admin/users/${row.id}`)}>View</Button>
+                              {!row.active && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/users/${row.id}`, { active: true }); usersQuery.reload(); }, "User reactivated")}>Activate</Button>}
+                            </div>
+                          </td>
+                        </>
+                      )}
+                      {tab === "organizations" && (
+                        <>
+                          <td>{row.name}</td>
+                          <td>{row.industry || "—"}</td>
+                          <td>{row.location || "—"}</td>
+                          <td><Badge>{row.status}</Badge></td>
+                          <td>{date(row.created_at, true)}</td>
+                          <td>
+                            <div className="inline-actions">
+                              <Button variant="ghost" onClick={() => navigate(`/admin/organizations/${row.id}`)}>View</Button>
+                            </div>
+                          </td>
+                        </>
+                      )}
+                      {tab === "agencies" && (
+                        <>
+                          <td>{row.name}</td>
+                          <td>{row.owner_user_id ? row.owner_user_id.slice(0, 8) : "—"}</td>
+                          <td><Badge>{row.status}</Badge></td>
+                          <td>{date(row.created_at, true)}</td>
+                          <td>
+                            <div className="inline-actions">
+                              {!(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/verify`, { status: "VERIFIED", verification_info: {} }); agenciesQuery.reload(); }, "Agency approved")}>Approve</Button>}
+                              {row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/verify`, { status: "SUSPENDED", verification_info: {} }); agenciesQuery.reload(); }, "Agency suspended")}>Suspend</Button>}
+                            </div>
+                          </td>
+                        </>
+                      )}
+                      {tab === "audit-logs" && (
+                        <>
+                          <td>{row.action}</td>
+                          <td>{row.actor?.name || row.user_id?.slice(0, 8) || "—"}</td>
+                          <td>{row.target_id?.slice(0, 8) || "—"}</td>
+                          <td>{JSON.stringify(row.detail).slice(0, 100)}</td>
+                          <td>{date(row.created_at, true)}</td>
+                        </>
+                      )}
+                      {tab === "workflows" && (
+                        <>
+                          <td>{row.name}</td>
+                          <td>{row.trigger}</td>
+                          <td>{row.version}</td>
+                          <td><Badge>{row.status}</Badge></td>
+                          <td>{row.definition?.steps?.length || 0}</td>
+                          <td>{date(row.created_at, true)}</td>
+                          <td>
+                            <div className="inline-actions">
+                              <Button variant="ghost" onClick={() => handleEditWorkflow(row)}>Edit</Button>
+                              <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/workflows/${row.id}/decision`, { decision: row.status === "ACTIVE" ? "PAUSE" : "ACTIVATE" }); workflowsQuery.reload(); }, row.status === "ACTIVE" ? "Workflow paused" : "Workflow activated")}>
+                                {row.status === "ACTIVE" ? "Pause" : "Activate"}
+                              </Button>
+                            </div>
+                          </td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -1159,12 +1571,19 @@ export function Admin() {
             </div>
           ) : (
             <Empty
-              title="No records yet"
+title="No records yet"
               text="New activity will appear here as your instance is used."
             />
           )}
         </LoadState>
       </Panel>
+      {editingWorkflow && (
+        <WorkflowBuilder
+          workflow={editingWorkflow}
+          onSave={handleSaveWorkflow}
+          onClose={handleCloseWorkflowBuilder}
+        />
+      )}
     </>
   );
-}
+ }

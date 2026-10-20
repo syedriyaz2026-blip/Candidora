@@ -10,6 +10,10 @@ export type User = {
   email: string;
   is_admin: boolean;
   account_type?: "candidate" | "agency" | "super_admin";
+  role?: string;
+  primary_role?: string;
+  organization_id?: string;
+  permissions?: string[];
 };
 let csrf = "";
 export function setCsrf(value: string) {
@@ -101,3 +105,97 @@ export function money(value?: number | null, currency = "INR") {
     maximumFractionDigits: 1,
   }).format(value);
 }
+
+export const adminApi = {
+  listUsers: (params?: { role?: string; organization_id?: string; agency_id?: string; active?: boolean; page?: number; page_size?: number }) =>
+    api(`/admin/users`, { method: "POST", body: JSON.stringify(params) }),
+  getUser: (userId: string) => api(`/admin/users/${userId}`),
+  createUser: (data: any) => send("/admin/users", data),
+  updateUser: (userId: string, data: any) => api(`/admin/users/${userId}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteUser: (userId: string) => api(`/admin/users/${userId}`, { method: "DELETE" }),
+  resetPassword: (userId: string, newPassword: string) => send(`/admin/users/${userId}/reset-password`, { new_password: newPassword }),
+  addUserRole: (userId: string, data: any) => send(`/admin/users/${userId}/roles`, data),
+  removeUserRole: (userId: string, roleName: string, scopeType?: string, scopeId?: string) =>
+    api(`/admin/users/${userId}/roles/${roleName}`, { method: "DELETE", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeId }) }),
+
+  listOrganizations: (params?: { status?: string; page?: number; page_size?: number }) =>
+    api(`/admin/organizations`, { method: "POST", body: JSON.stringify(params) }),
+  getOrganization: (orgId: string) => api(`/admin/organizations/${orgId}`),
+  createOrganization: (data: any) => send("/admin/organizations", data),
+  updateOrganization: (orgId: string, data: any) => api(`/admin/organizations/${orgId}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteOrganization: (orgId: string) => api(`/admin/organizations/${orgId}`, { method: "DELETE" }),
+
+  listAgencies: (params?: { status?: string; page?: number; page_size?: number }) =>
+    api(`/admin/agencies`, { method: "POST", body: JSON.stringify(params) }),
+  createAgency: (data: any) => send("/admin/agencies", data),
+  verifyAgency: (agencyId: string, data: any) => send(`/admin/agencies/${agencyId}/verify`, data),
+
+  getAuditLogs: (params?: { user_id?: string; action?: string; page?: number; page_size?: number }) =>
+    api(`/admin/audit-logs`, { method: "POST", body: JSON.stringify(params) }),
+
+  listAdminScopes: (adminUserId?: string) => api(`/admin/admin-scopes`, { method: "POST", body: JSON.stringify({ admin_user_id: adminUserId }) }),
+  assignAdminScope: (data: any) => send("/admin/admin-scopes", data),
+  removeAdminScope: (scopeId: string) => api(`/admin/admin-scopes/${scopeId}`, { method: "DELETE" }),
+
+  getRbacConfig: () => api("/admin/rbac-config"),
+  listRoles: () => api("/admin/roles"),
+  listPermissions: () => api("/admin/permissions"),
+};
+
+export function hasPermission(user: User | null, permission: string): boolean {
+  if (!user) return false;
+  if (user.permissions && user.permissions.includes(permission)) return true;
+  if (user.primary_role === "super_admin") return true;
+  return false;
+}
+
+export function hasAnyPermission(user: User | null, permissions: string[]): boolean {
+  if (!user) return false;
+  if (user.primary_role === "super_admin") return true;
+  if (user.permissions) {
+    return permissions.some(p => user.permissions!.includes(p));
+  }
+  return false;
+}
+
+export function hasRole(user: User | null, role: string): boolean {
+  if (!user) return false;
+  if (user.primary_role === role) return true;
+  return false;
+}
+
+export function isSuperAdmin(user: User | null): boolean {
+  return hasRole(user, "super_admin");
+}
+
+export function isAdmin(user: User | null): boolean {
+  return hasRole(user, "admin") || isSuperAdmin(user);
+}
+
+export function isCompanyUser(user: User | null): boolean {
+  return hasRole(user, "company_user") || isAdmin(user);
+}
+
+export function isAgencyUser(user: User | null): boolean {
+  return hasRole(user, "agency_user") || isAdmin(user);
+}
+
+export const aiApi = {
+  analyzeResume: (resumeId: string) => api("/ai/resume/analyze", { method: "POST", body: JSON.stringify({ resume_id: resumeId }) }),
+  analyzeJobMatch: (jobId: string, roleId: string) => api("/ai/jobs/" + jobId + "/match", { method: "POST", body: JSON.stringify({ role_id: roleId }) }),
+  prepareInterview: (jobId: string, roleId: string) => api("/ai/interview/prepare", { method: "POST", body: JSON.stringify({ job_id: jobId, role_id: roleId }) }),
+  getCareerAdvice: (data: { target_roles: string[]; resume_id?: string }) => api("/ai/career/advice", { method: "POST", body: JSON.stringify(data) }),
+  compareResumes: (resumeIds: string[]) => api("/ai/resume/compare?resume_ids=" + encodeURIComponent(resumeIds.join(","))),
+};
+
+export const billingApi = {
+  getSubscription: () => api("/billing/subscription"),
+  getPlans: (entityType?: string) => api("/billing/plans" + (entityType ? "?entity_type=" + entityType : "")),
+  createSubscription: (planId: string, billingCycle?: string) => api("/billing/subscription", { method: "POST", body: JSON.stringify({ plan_id: planId, billing_cycle: billingCycle || "monthly" }) }),
+  cancelSubscription: (immediate: boolean = false) => api("/billing/subscription/cancel", { method: "POST", body: JSON.stringify({ immediate }) }),
+  changePlan: (planId: string, prorate: boolean = true) => api("/billing/subscription/change-plan", { method: "POST", body: JSON.stringify({ new_plan_id: planId, prorate }) }),
+  listInvoices: (params?: { status?: string; page?: number; page_size?: number }) => api("/billing/invoices", { method: "POST", body: JSON.stringify(params || {}) }),
+  getInvoice: (invoiceId: string) => api("/billing/invoices/" + invoiceId),
+  payInvoice: (invoiceId: string, data: { amount: number; currency: string; payment_method: string; transaction_id?: string }) => api("/billing/invoices/" + invoiceId + "/pay", { method: "POST", body: JSON.stringify(data) }),
+  getUsage: () => api("/billing/usage"),
+};

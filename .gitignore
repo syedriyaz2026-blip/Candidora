@@ -3,6 +3,7 @@
 .venv/
 .runtime/
 .cache/
+.deepeval/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -14,3 +15,16 @@ test-results/
 playwright-report/
 *.egg-info/
 *.tsbuildinfo
+.DS_Store
+Thumbs.db
+.coverage
+htmlcov/
+.mypy_cache/
+.pyright/
+.vscode/*.log
+.runtime/**/*.db
+.runtime/**/*.sqlite
+.runtime/**/*.sqlite3
+.runtime/**/*.png
+.runtime/**/*.xml
+.runtime/**/*.json

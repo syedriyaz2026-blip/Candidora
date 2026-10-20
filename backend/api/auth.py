@@ -12,6 +12,8 @@ from backend import models as m
 from backend import schemas as s
 from backend.config import settings
 from backend.db import get_db
+from backend.rbac import assign_role_to_user, init_rbac
+from backend.api_gateway import limiter
 from backend.security import (
     DUMMY_HASH,
     audit,
@@ -49,16 +51,25 @@ def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
     return True
 
 
+def get_default_role_for_registration(account_type: str) -> str:
+    if account_type == "agency":
+        return "agency_user"
+    return "company_user"
+
+
 @router.post("/register", status_code=201)
 def register(data: s.Register, request: Request, response: Response, db=Depends(get_db)):
     if not settings().allow_registration:
         raise HTTPException(403, "Registration is disabled")
     check_auth_rate(db, request)
+
+    init_rbac(db)
+
+    default_role = get_default_role_for_registration(data.account_type)
     user = m.User(
         email=str(data.email).lower(),
         name=data.name,
         account_type=data.account_type,
-        agency_status="PENDING" if data.account_type == "agency" else "NOT_APPLICABLE",
         password_hash=password_hasher.hash(data.password),
     )
     db.add(user)
@@ -67,7 +78,10 @@ def register(data: s.Register, request: Request, response: Response, db=Depends(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Unable to create account with this email") from None
-    if user.account_type == "agency":
+
+    assign_role_to_user(db, user.id, default_role, is_primary=True)
+
+    if data.account_type == "agency":
         agency = m.Agency(
             owner_user_id=user.id,
             name=data.organization_name or user.name,
@@ -79,7 +93,21 @@ def register(data: s.Register, request: Request, response: Response, db=Depends(
         )
         db.add(agency)
         db.flush()
-        db.add(m.AgencyMember(agency_id=agency.id, user_id=user.id, role="OWNER", active=True))
+        db.add(m.AgencyMember(agency_id=agency.id, user_id=user.id, role="OWNER", role_id=None, active=True))
+    elif data.account_type == "company":
+        organization = m.Organization(
+            name=data.organization_name or user.name,
+            normalized_name=(data.organization_name or user.name).strip().casefold(),
+            status="PENDING",
+            contact_email=str(data.organization_contact_email or data.email).lower(),
+            contact_phone=data.organization_phone,
+            website=str(data.organization_website or ""),
+            org_metadata={"verification_information": data.verification_information},
+        )
+        db.add(organization)
+        db.flush()
+        user.organization_id = organization.id
+
     db.add(
         m.Profile(user_id=user.id, data=s.ProfileInput(full_name=user.name, email=user.email).model_dump(mode="json"))
     )
@@ -106,6 +134,7 @@ def register(data: s.Register, request: Request, response: Response, db=Depends(
     return {"user": public(user), "csrf": session.csrf}
 
 
+@limiter.limit("10/minute")
 @router.post("/login")
 def login(data: s.Login, request: Request, response: Response, db=Depends(get_db)):
     check_auth_rate(db, request)

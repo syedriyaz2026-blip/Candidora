@@ -43,7 +43,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
             "skills": ["Python", "FastAPI"],
         },
     )
-    assert posting.status_code == 201
+    assert posting.status_code == 201, posting.text
     job_id = posting.json()["id"]
     client.post("/api/auth/logout")
     login = client.post("/api/auth/login", json={"email": admin.email, "password": admin_password})

@@ -21,6 +21,7 @@ import {
   ChevronDown,
   CircleHelp,
   Command,
+  CreditCard,
   FileText,
   Globe2,
   LayoutDashboard,
@@ -44,6 +45,7 @@ import {
 import { api, send, setCsrf } from "./api";
 import type { User } from "./api";
 import { AppContext, Button, Field } from "./ui";
+import { WebSocketProvider } from "./context/WebSocketContext";
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const RoleEditor = lazy(() => import("./pages/Roles").then((m) => ({ default: m.RoleEditor })));
 const Roles = lazy(() => import("./pages/Roles").then((m) => ({ default: m.Roles })));
@@ -55,6 +57,7 @@ const Profile = lazy(() => import("./pages/Workspace").then((m) => ({ default: m
 const Resumes = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Resumes })));
 const Sources = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Sources })));
 const Connections = lazy(() => import("./pages/Workspace").then((m) => ({ default: m.Connections })));
+const Billing = lazy(() => import("./pages/Billing").then((m) => ({ default: m.Billing })));
 const Contacts = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.Contacts })));
 const EmailTemplates = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.EmailTemplates })));
 const AnswerBank = lazy(() => import("./pages/Outreach").then((m) => ({ default: m.AnswerBank })));
@@ -68,6 +71,7 @@ const Scheduler = lazy(() => import("./pages/Operations").then((m) => ({ default
 const Settings = lazy(() => import("./pages/Operations").then((m) => ({ default: m.Settings })));
 const AgencyDashboard = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyDashboard })));
 const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyInvitation })));
+const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ default: m.CompanyDashboard })));
 
 const navigation = [
   {
@@ -95,6 +99,7 @@ const navigation = [
     items: [
       ["/profile", "My profile", UserRound],
       ["/connections", "Connections", Link2],
+      ["/billing", "Billing & Subscription", CreditCard],
       ["/settings", "Settings", Settings2],
     ],
   },
@@ -200,8 +205,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
                     value={form.account_type}
                     onChange={(e) => setForm({ ...form, account_type: e.target.value })}
                   >
-                    <option value="candidate">Candidate — find and apply for jobs</option>
-                    <option value="agency">Agency — publish jobs and manage applicants</option>
+                    <option value="candidate">Company User — find and apply for jobs</option>
+                    <option value="agency">Agency User — publish jobs and manage applicants</option>
                   </select>
                 </Field>
               </>
@@ -279,12 +284,13 @@ function VerifyEmail({ onComplete }: { onComplete: () => void }) {
   return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>Continue to sign in <ArrowUpRight size={17} /></Button></div></section></main>;
 }
 
-function CommandPalette({ onClose }: { onClose: () => void }) {
+function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const items = [
+
+  const baseItems = [
     { label: "Overview", hint: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
     { label: "Discover jobs", hint: "Search opportunities", path: "/jobs", icon: Search },
     { label: "Applications", hint: "Review your pipeline", path: "/applications", icon: BriefcaseBusiness },
@@ -293,7 +299,32 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
     { label: "Notifications", hint: "See what needs attention", path: "/notifications", icon: Bell },
     { label: "Profile", hint: "Keep your story current", path: "/profile", icon: UserRound },
   ];
-  const filtered = items.filter((item) =>
+
+  const adminItems = [
+    { label: "User Management", hint: "Manage users and roles", path: "/admin/users", icon: UsersRound },
+    { label: "Organizations", hint: "Manage organizations", path: "/admin/organizations", icon: Building2 },
+    { label: "Agencies", hint: "Manage agencies", path: "/admin/agencies", icon: BriefcaseBusiness },
+    { label: "Audit Logs", hint: "View system audit logs", path: "/admin/audit-logs", icon: FileText },
+    { label: "System Health", hint: "Monitor system health", path: "/system-health", icon: Activity },
+  ];
+
+  const agencyItems = [
+    { label: "Agency Workspace", hint: "Agency dashboard", path: "/agency", icon: Building2 },
+    { label: "Agency Jobs", hint: "Manage agency jobs", path: "/agency/jobs", icon: BriefcaseBusiness },
+    { label: "Agency Applications", hint: "Review applications", path: "/agency/applications", icon: UsersRound },
+  ];
+
+  const isSuperAdminUser = isSuperAdmin(user);
+  const isAdminUser = isAdmin(user);
+  const isAgency = isAgencyUser(user);
+
+  const allItems = [
+    ...baseItems,
+    ...(isSuperAdminUser || isAdminUser ? adminItems : []),
+    ...(isAgency ? agencyItems : []),
+  ];
+
+  const filtered = allItems.filter((item) =>
     `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
   );
   useEffect(() => setActiveIndex(0), [query]);
@@ -368,9 +399,22 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   );
 }
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"candidate" | "agency" | "super_admin">; children: ReactNode }) {
-  const role = user.is_admin ? "super_admin" : (user.account_type || "candidate");
-  return allowed.includes(role as "candidate" | "agency" | "super_admin") ? <>{children}</> : <Navigate to={role === "agency" ? "/agency" : role === "super_admin" ? "/admin" : "/dashboard"} replace />;
+import { hasRole, isSuperAdmin, isAdmin, isCompanyUser, isAgencyUser } from "./api";
+
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "agency_user">; children: ReactNode }) {
+  const hasAccess = allowed.some(r => {
+    if (r === "super_admin") return isSuperAdmin(user);
+    if (r === "admin") return isAdmin(user);
+    if (r === "company_user") return isCompanyUser(user);
+    if (r === "agency_user") return isAgencyUser(user);
+    return hasRole(user, r);
+  });
+  if (!hasAccess) {
+    if (isAgencyUser(user)) return <Navigate to="/agency" replace />;
+    if (isAdmin(user)) return <Navigate to="/admin" replace />;
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <>{children}</>;
 }
 
 export default function App() {
@@ -452,36 +496,55 @@ export default function App() {
         }}
       />
     );
-  const role = user.is_admin ? "super_admin" : (user.account_type || "candidate");
-  const visibleNavigation = role === "agency"
-    ? [{ section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/settings", "Settings", Settings2]] as const }]
-    : role === "super_admin"
-      ? [{ section: "PLATFORM", items: [["/admin", "Super Admin", ShieldCheck], ["/system-health", "System health", Activity]] as const }]
-      : navigation;
+  const isSuperAdminUser = isSuperAdmin(user);
+  const isAdminUser = isAdmin(user);
+  const isCompany = isCompanyUser(user);
+  const isAgency = isAgencyUser(user);
+
+  const visibleNavigation = isSuperAdminUser
+    ? [
+        { section: "PLATFORM", items: [["/admin", "Super Admin", ShieldCheck], ["/system-health", "System health", Activity]] as const },
+        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
+      ]
+    : isAdminUser
+    ? [
+        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
+        { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
+      ]
+    : isAgency
+    ? [
+        { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
+        { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
+      ]
+    : isCompany
+    ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound]] as const }, ...navigation]
+    : navigation;
+
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
   const title =
     allNav.find(([path]) => location.pathname.startsWith(path))?.[1] ||
     "Workspace";
-  return (
-    <AppContext.Provider
-      value={{
-        user,
-        toast: (text, error = false) => setToast({ text, error }),
-        refreshUser,
-      }}
-    >
-      <div className="app-shell">
-        <a className="skip-link" href="#main-content">
-          Skip to main content
-        </a>
-        {mobile && (
-          <button
-            aria-label="Close menu"
-            className="sidebar-scrim"
-            onClick={() => setMobile(false)}
-          />
-        )}
-        <aside className={`sidebar ${mobile ? "open" : ""}`}>
+return (
+    <WebSocketProvider>
+      <AppContext.Provider
+        value={{
+          user,
+          toast: (text, error = false) => setToast({ text, error }),
+          refreshUser,
+        }}
+      >
+        <div className="app-shell">
+          <a className="skip-link" href="#main-content">
+            Skip to main content
+          </a>
+          {mobile && (
+            <button
+              aria-label="Close menu"
+              className="sidebar-scrim"
+              onClick={() => setMobile(false)}
+            />
+          )}
+          <aside className={`sidebar ${mobile ? "open" : ""}`}>
           <NavLink to="/dashboard" className="brand">
             <span className="brand-symbol">
               <Zap size={21} fill="currentColor" />
@@ -629,33 +692,43 @@ export default function App() {
                 path="/login"
                 element={<Navigate to="/dashboard" replace />}
               />
-              <Route path="/dashboard" element={<RoleGate user={user} allowed={["candidate"]}><Dashboard /></RoleGate>} />
-              <Route path="/roles" element={<RoleGate user={user} allowed={["candidate"]}><Roles /></RoleGate>} />
-              <Route path="/roles/new" element={<RoleGate user={user} allowed={["candidate"]}><RoleEditor /></RoleGate>} />
-              <Route path="/roles/:id" element={<RoleGate user={user} allowed={["candidate"]}><RoleEditor /></RoleGate>} />
-              <Route path="/jobs" element={<RoleGate user={user} allowed={["candidate"]}><Jobs /></RoleGate>} />
-              <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["candidate"]}><JobDetail /></RoleGate>} />
-              <Route path="/applications" element={<RoleGate user={user} allowed={["candidate"]}><Applications /></RoleGate>} />
-              <Route path="/applications/:id" element={<RoleGate user={user} allowed={["candidate", "agency", "super_admin"]}><ApplicationDetail /></RoleGate>} />
-              <Route path="/profile" element={<RoleGate user={user} allowed={["candidate"]}><Profile /></RoleGate>} />
-              <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate"]}><Resumes /></RoleGate>} />
-              <Route path="/sources" element={<RoleGate user={user} allowed={["candidate"]}><Sources /></RoleGate>} />
-              <Route path="/connections" element={<RoleGate user={user} allowed={["candidate"]}><Connections /></RoleGate>} />
-              <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate"]}><Contacts /></RoleGate>} />
-              <Route path="/emails" element={<RoleGate user={user} allowed={["candidate"]}><Emails /></RoleGate>} />
-              <Route path="/email-templates" element={<RoleGate user={user} allowed={["candidate"]}><EmailTemplates /></RoleGate>} />
-              <Route path="/answer-bank" element={<RoleGate user={user} allowed={["candidate"]}><AnswerBank /></RoleGate>} />
-              <Route path="/scheduler" element={<RoleGate user={user} allowed={["candidate"]}><Scheduler /></RoleGate>} />
-              <Route path="/automation" element={<RoleGate user={user} allowed={["candidate"]}><Automation /></RoleGate>} />
-              <Route path="/companies" element={<RoleGate user={user} allowed={["candidate"]}><Companies /></RoleGate>} />
-              <Route path="/notifications" element={<RoleGate user={user} allowed={["candidate", "agency", "super_admin"]}><Notifications /></RoleGate>} />
-              <Route path="/agency" element={<RoleGate user={user} allowed={["agency"]}><AgencyDashboard /></RoleGate>} />
-              <Route path="/agency/invitations/:token" element={<RoleGate user={user} allowed={["agency"]}><AgencyInvitation /></RoleGate>} />
+              <Route path="/dashboard" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><Dashboard /></RoleGate>} />
+              <Route path="/roles" element={<RoleGate user={user} allowed={["company_user"]}><Roles /></RoleGate>} />
+              <Route path="/roles/new" element={<RoleGate user={user} allowed={["company_user"]}><RoleEditor /></RoleGate>} />
+              <Route path="/roles/:id" element={<RoleGate user={user} allowed={["company_user"]}><RoleEditor /></RoleGate>} />
+              <Route path="/jobs" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
+              <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><JobDetail /></RoleGate>} />
+              <Route path="/applications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
+              <Route path="/applications/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
+              <Route path="/profile" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
+              <Route path="/resumes" element={<RoleGate user={user} allowed={["company_user"]}><Resumes /></RoleGate>} />
+              <Route path="/sources" element={<RoleGate user={user} allowed={["company_user"]}><Sources /></RoleGate>} />
+              <Route path="/connections" element={<RoleGate user={user} allowed={["company_user"]}><Connections /></RoleGate>} />
+              <Route path="/billing" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><Billing /></RoleGate>} />
+              <Route path="/contacts" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
+              <Route path="/emails" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
+              <Route path="/email-templates" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><EmailTemplates /></RoleGate>} />
+              <Route path="/answer-bank" element={<RoleGate user={user} allowed={["company_user"]}><AnswerBank /></RoleGate>} />
+              <Route path="/scheduler" element={<RoleGate user={user} allowed={["company_user"]}><Scheduler /></RoleGate>} />
+              <Route path="/automation" element={<RoleGate user={user} allowed={["company_user"]}><Automation /></RoleGate>} />
+              <Route path="/companies" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Companies /></RoleGate>} />
+              <Route path="/notifications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Notifications /></RoleGate>} />
+              <Route path="/agency" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard /></RoleGate>} />
+              <Route path="/agency/jobs" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
+              <Route path="/agency/applications" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
+              <Route path="/agency/invitations/:token" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyInvitation /></RoleGate>} />
+              <Route path="/company" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
+              <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
+              <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}
               />
               <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/users" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/organizations" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/agencies" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin"]}><Health /></RoleGate>} />
               <Route
                 path="*"
@@ -678,7 +751,7 @@ export default function App() {
                 <NavLink to="/companies">
                   <Building2 size={13} /> Companies
                 </NavLink>
-                {user.is_admin && (
+                {isAdmin(user) && (
                   <NavLink to="/admin">
                     <ShieldCheck size={13} /> Admin
                   </NavLink>
@@ -703,7 +776,8 @@ export default function App() {
           </button>
         </div>
       )}
-      {commandOpen && <CommandPalette onClose={() => setCommandOpen(false)} />}
+      {commandOpen && <CommandPalette onClose={() => setCommandOpen(false)} user={user} />}
     </AppContext.Provider>
+    </WebSocketProvider>
   );
 }

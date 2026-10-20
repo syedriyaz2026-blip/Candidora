@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 from datetime import timedelta
+from typing import Optional, Set
 
 import jwt
 from cryptography.fernet import Fernet
@@ -12,7 +13,14 @@ from sqlalchemy.orm import Session as DBSession
 
 from backend.config import settings
 from backend.db import get_db
-from backend.models import Agency, AgencyMember, Audit, AuthAttempt, Session, User, utcnow
+from backend.models import Agency, AgencyMember, Audit, AuthAttempt, Session, SystemRole, User, utcnow
+from backend.rbac import (
+    can_access_agency,
+    can_access_organization,
+    get_user_permissions,
+    user_has_permission,
+    user_has_role,
+)
 
 password_hasher = PasswordHash.recommended()
 DUMMY_HASH = password_hasher.hash("not-a-real-user-password")
@@ -92,32 +100,56 @@ def current_user(request: Request, db: DBSession = Depends(get_db)) -> User:
     return user
 
 
-def admin_user(user: User = Depends(current_user)):
-    if not user.is_admin:
-        raise HTTPException(403, "Administrator access required")
-    return user
+def require_permission(permission: str):
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not user_has_permission(db, user.id, permission):
+            raise HTTPException(403, f"Permission required: {permission}")
+        return user
+    return dependency
 
 
-def super_admin_user(user: User = Depends(current_user)):
-    if not user.is_admin:
+def require_any_permission(permissions: list[str]):
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not any(user_has_permission(db, user.id, p) for p in permissions):
+            raise HTTPException(403, f"One of these permissions required: {', '.join(permissions)}")
+        return user
+    return dependency
+
+
+def require_role(role_name: str):
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not user_has_role(db, user.id, role_name):
+            raise HTTPException(403, f"Role required: {role_name}")
+        return user
+    return dependency
+
+
+def super_admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if not (user.is_admin or user_has_role(db, user.id, "super_admin")):
         raise HTTPException(403, "Super administrator access required")
     return user
 
 
-def candidate_user(user: User = Depends(current_user)):
-    if user.is_admin or user.account_type != "candidate":
-        raise HTTPException(403, "Candidate access required")
+def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if not (user.is_admin or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+        raise HTTPException(403, "Administrator access required")
     return user
 
 
-def agency_user(user: User = Depends(current_user)):
-    if user.is_admin or user.account_type != "agency":
-        raise HTTPException(403, "Agency access required")
+def company_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if not (user_has_role(db, user.id, "company_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+        raise HTTPException(403, "Company user access required")
+    return user
+
+
+def agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if not (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+        raise HTTPException(403, "Agency user access required")
     return user
 
 
 def verified_agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if user.is_admin or user.account_type != "agency":
+    if not (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
         raise HTTPException(403, "Agency access required")
     membership = db.scalar(
         select(AgencyMember).where(
@@ -126,7 +158,7 @@ def verified_agency_user(user: User = Depends(current_user), db: DBSession = Dep
         ).order_by(AgencyMember.created_at, AgencyMember.id)
     )
     if not membership:
-        raise HTTPException(403, "Agency verification is required for this action")
+        raise HTTPException(403, "Agency membership required for this action")
     agency = db.get(Agency, membership.agency_id)
     if not agency or agency.status not in {"VERIFIED", "APPROVED"}:
         raise HTTPException(403, "Agency verification is required for this action")
@@ -134,7 +166,6 @@ def verified_agency_user(user: User = Depends(current_user), db: DBSession = Dep
 
 
 def agency_membership(db, user: User, agency_id: str | None = None, roles: set[str] | None = None):
-    """Return an active membership, limited to the requested agency/roles."""
     statement = select(AgencyMember).where(AgencyMember.user_id == user.id, AgencyMember.active.is_(True))
     if agency_id:
         statement = statement.where(AgencyMember.agency_id == agency_id)
@@ -145,6 +176,22 @@ def agency_membership(db, user: User, agency_id: str | None = None, roles: set[s
     if not agency or agency.status not in {"VERIFIED", "APPROVED"}:
         raise HTTPException(403, "Agency verification is required for this action")
     return membership
+
+
+def require_organization_access(organization_id: str):
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not can_access_organization(db, user.id, organization_id):
+            raise HTTPException(403, "Access denied to this organization")
+        return user
+    return dependency
+
+
+def require_agency_access(agency_id: str):
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not can_access_agency(db, user.id, agency_id):
+            raise HTTPException(403, "Access denied to this agency")
+        return user
+    return dependency
 
 
 def owned(db, model, object_id, user_id):
@@ -163,5 +210,20 @@ def public(record):
         column.name: getattr(record, column.name) for column in record.__table__.columns if column.name not in hidden
     }
     if isinstance(record, User):
-        result["account_type"] = "super_admin" if record.is_admin else record.account_type
+        role_name = "candidate"
+        if record.primary_role_id:
+            role = db_get_role(record.primary_role_id)
+            if role:
+                role_name = role.name
+        result["role"] = role_name
     return result
+
+
+def db_get_role(role_id: str) -> Optional[SystemRole]:
+    from backend.db import SessionLocal
+    with SessionLocal() as db:
+        return db.get(SystemRole, role_id)
+
+
+def get_user_effective_permissions(user: User, db: DBSession) -> Set[str]:
+    return get_user_permissions(db, user.id)

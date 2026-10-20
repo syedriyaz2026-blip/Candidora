@@ -41,6 +41,7 @@ import {
   useAction,
   useQuery,
 } from "../ui";
+import { AIResumeAnalyzer, AIJobMatchAnalyzer } from "../components/AIResumeAnalyzer";
 
 function ImportJob({
   onClose,
@@ -584,6 +585,7 @@ export function JobDetail() {
   const similar = useQuery<Row[]>(id ? "/jobs/" + id + "/similar" : "");
   const savedJobs = useQuery<{ items: string[] }>("/saved-jobs");
   const [shortlist, setShortlist] = useState(false);
+  const [aiAnalyzer, setAIAnalyzer] = useState<{ type: "resume"; resumeId: string } | { type: "jobmatch"; roleId: string } | null>(null);
   const { act } = useAction();
   const job = query.data;
   const isSaved = Boolean(id && savedJobs.data?.items.includes(id));
@@ -625,6 +627,14 @@ export function JobDetail() {
                 <div className="inline-actions">
                   <Button variant="secondary" onClick={toggleSaved}><BookmarkPlus size={16} /> {isSaved ? "Saved" : "Save for later"}</Button>
                   <Button onClick={() => setShortlist(true)}><BookmarkPlus size={16} /> Shortlist</Button>
+                  {job.matches?.length && (
+                    <Button variant="ghost" onClick={() => {
+                      const roleId = job.matches[0]?.role_id;
+                      if (roleId) setAIAnalyzer({ type: "jobmatch", roleId });
+                    }}>
+                      <Sparkles size={16} /> AI Match Analysis
+                    </Button>
+                  )}
                 </div>
               )}
             </PageHeader>
@@ -746,7 +756,7 @@ export function JobDetail() {
                 </Panel>
               </div>
             </div>
-            {similar.data?.length ? <Panel title="Similar opportunities" subtitle="Other roles with a related focus and work mode."><div className="top-jobs">{similar.data.map((item) => <Link to={`/jobs/${item.id}`} className="top-job" key={item.id}><div className="top-job-main"><strong>{item.title}</strong><span>{item.company} · {item.location || "Location not listed"}</span></div><ChevronRight size={17} className="muted" /></Link>)}</div></Panel> : null}
+{similar.data?.length ? <Panel title="Similar opportunities" subtitle="Other roles with a related focus and work mode."><div className="top-jobs">{similar.data.map((item) => <Link to={`/jobs/${item.id}`} className="top-job" key={item.id}><div className="top-job-main"><strong>{item.title}</strong><span>{item.company} · {item.location || "Location not listed"}</span></div><ChevronRight size={17} className="muted" /></Link>)}</div></Panel> : null}
             {shortlist && (
               <Shortlist
                 job={job}
@@ -754,12 +764,25 @@ export function JobDetail() {
                 onSaved={query.reload}
               />
             )}
+            {aiAnalyzer && aiAnalyzer.type === "resume" && (
+              <AIResumeAnalyzer
+                resumeId={aiAnalyzer.resumeId}
+                onClose={() => setAIAnalyzer(null)}
+              />
+            )}
+            {aiAnalyzer && aiAnalyzer.type === "jobmatch" && (
+              <AIJobMatchAnalyzer
+                jobId={job.id}
+                roleId={aiAnalyzer.roleId}
+                onClose={() => setAIAnalyzer(null)}
+              />
+            )}
           </>
         )}
       </LoadState>
     </>
   );
-}
+ }
 
 const statuses = [
   "SHORTLISTED",
@@ -1054,7 +1077,7 @@ export function ApplicationDetail() {
                               setInterviewError("");
                               const readiness = await checkBrowserReadiness(session.round?.config || {});
                               const { readiness: confirmed, streams } = await requestInterviewPermissions(session.round?.config || {}, readiness);
-                              await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, readiness: confirmed }, "POST");
+                              await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, ai_disclosure_consent: true, readiness: confirmed }, "POST");
                               stopInterviewStreams(streams);
                               interviews.reload();
                             } catch (error) {
@@ -1076,6 +1099,8 @@ export function ApplicationDetail() {
                             interviews.reload();
                           }, "Interview submitted for review")}>Submit completion</Button>
                         </div>
+                      ) : session.round?.interview_type === "AI" && ["FAILED", "COMPLETED", "AWAITING_REVIEW"].includes(session.status) && !session.evidence?.candidate_human_review_requested ? (
+                        <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/human-review`, { reason: "I am requesting human review of this AI screening outcome." }, "POST"); interviews.reload(); }, "Human review requested")}>Request human review</Button>
                       ) : null}
                     </div>
                   ))}

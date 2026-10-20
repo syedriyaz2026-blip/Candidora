@@ -11,6 +11,7 @@ from backend.config import ROOT, settings
 from backend.db import SessionLocal
 from backend.schemas import DEFAULT_WEIGHTS, JobInput, ProfileInput, RoleConfig, SourceConfig
 from backend.security import encrypt, password_hasher
+from backend.rbac import assign_role_to_user, init_rbac
 from backend.services import create_application, event, import_job, match_job, prepare_application
 from scheduler.service import next_occurrence
 
@@ -24,6 +25,7 @@ def seed():
     if settings().app_env == "production":
         raise SystemExit("Demo seed is disabled in production")
     with SessionLocal() as db:
+        init_rbac(db)
         existing = db.scalar(select(m.User).where(m.User.email == DEMO_CANDIDATE_EMAIL))
         if existing:
             # Local-only convenience: make the documented demo credentials stable
@@ -35,13 +37,16 @@ def seed():
                     email=DEMO_AGENCY_EMAIL,
                     name="Candidora Demo Agency",
                     account_type="agency",
+                    agency_status="PENDING",
                     password_hash=password_hasher.hash(DEMO_AGENCY_PASSWORD),
                 )
                 db.add(agency_user)
                 db.flush()
+                assign_role_to_user(db, agency_user.id, "agency_user", is_primary=True)
             else:
                 agency_user.password_hash = password_hasher.hash(DEMO_AGENCY_PASSWORD)
                 agency_user.account_type = "agency"
+                agency_user.agency_status = "VERIFIED"
             agency = db.scalar(select(m.Agency).where(m.Agency.owner_user_id == agency_user.id))
             if not agency:
                 agency = m.Agency(
@@ -54,7 +59,7 @@ def seed():
                 db.add(agency)
                 db.flush()
             if not db.scalar(select(m.AgencyMember).where(m.AgencyMember.agency_id == agency.id, m.AgencyMember.user_id == agency_user.id)):
-                db.add(m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", active=True))
+                db.add(m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", role_id=None, active=True))
             db.commit()
             credentials = ROOT / ".runtime/demo-login.txt"
             credentials.parent.mkdir(exist_ok=True)
@@ -76,10 +81,12 @@ def seed():
             email=DEMO_AGENCY_EMAIL,
             name="Candidora Demo Agency",
             account_type="agency",
+            agency_status="VERIFIED",
             password_hash=password_hasher.hash(DEMO_AGENCY_PASSWORD),
         )
         db.add(agency_user)
         db.flush()
+        assign_role_to_user(db, agency_user.id, "agency_user", is_primary=True)
         agency = m.Agency(
             owner_user_id=agency_user.id,
             name="Candidora Demo Agency",
@@ -89,7 +96,7 @@ def seed():
         )
         db.add(agency)
         db.flush()
-        db.add(m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", active=True))
+        db.add(m.AgencyMember(agency_id=agency.id, user_id=agency_user.id, role="OWNER", role_id=None, active=True))
         second = m.User(
             email="casey@example.com",
             name="Casey Rivera",

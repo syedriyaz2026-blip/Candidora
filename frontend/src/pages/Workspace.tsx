@@ -1045,3 +1045,6 @@ export function Connections() {
     </>
   );
 }
+
+
+// Billing component moved to separate file

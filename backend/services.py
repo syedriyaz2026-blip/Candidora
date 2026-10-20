@@ -15,6 +15,7 @@ from backend.matching import ENGINE_VERSION, analyze_job_description, estimate
 from backend.resume_parser import contains
 from backend.schemas import DEFAULT_WEIGHTS, JobInput
 from backend.security import audit, owned
+from backend.recruitment_policy import score_decision
 
 
 def normalize(value):
@@ -169,6 +170,12 @@ def match_job(db, user_id, job, role):
         match = m.Match(user_id=user_id, job_id=job.id, role_id=role.id)
         db.add(match)
     match.score, match.explanation = result["score"], result
+    result["eligibility_decision"] = score_decision(
+        match.score,
+        has_evidence=bool((profile and (profile.data.get("skills") or profile.data.get("experience"))) or (resume and resume.parsed)),
+        excluded=bool(result.get("excluded")),
+    )
+    match.explanation = result
     resume_version = None
     if role.resume_id:
         resume_version = db.scalar(
@@ -179,7 +186,7 @@ def match_job(db, user_id, job, role):
     match.engine_version = ENGINE_VERSION
     match.input_hash = hashlib.sha256(json.dumps({"job": job.requirements, "resume": resume_version.id if resume_version else None, "role": role.config}, sort_keys=True, default=str).encode()).hexdigest()
     db.flush()
-    if job.posting_type == "AGENCY" and match.score >= role.config.get("minimum_match", 70):
+    if job.posting_type in {"AGENCY", "COMPANY"} and match.score >= role.config.get("minimum_match", 70):
         notify(db, user_id, "Relevant agency job found", f"A job matched your {role.name} role at {match.score:.0f}%.", f"/jobs/{job.id}", "match")
     return match
 
@@ -190,7 +197,7 @@ def rematch_candidate(db, user_id):
     jobs = db.scalars(
         select(m.Job).where(
             (m.Job.user_id == user_id)
-            | ((m.Job.posting_type == "AGENCY") & (m.Job.lifecycle_status == "PUBLISHED") & (m.Job.approval_status == "APPROVED"))
+            | (m.Job.posting_type.in_(["AGENCY", "COMPANY"]) & (m.Job.lifecycle_status.in_(["ACTIVE", "PUBLISHED"])) & (m.Job.approval_status == "APPROVED"))
         )
     ).all()
     for role in roles:
@@ -227,9 +234,9 @@ def create_application(db, user_id, job_id, role_id):
     if not job or not (
         job.user_id == user_id
         or (
-            job.posting_type == "AGENCY"
+            job.posting_type in {"AGENCY", "COMPANY"}
             and job.approval_status == "APPROVED"
-            and job.lifecycle_status == "PUBLISHED"
+            and job.lifecycle_status in {"ACTIVE", "PUBLISHED"}
             and not job.ignored
         )
     ):
@@ -241,6 +248,10 @@ def create_application(db, user_id, job_id, role_id):
         select(m.Application).where(m.Application.user_id == user_id, m.Application.job_id == job.id)
     )
     if application:
+        # Preparing an application is idempotent, but a terminal decision must
+        # not be silently resurrected by clicking Apply again.
+        if application.status in {"REJECTED", "WITHDRAWN", "HIRED", "OFFER_DECLINED"}:
+            raise HTTPException(409, "You already have a closed application for this job")
         return application
     first_stage = db.scalar(
         select(m.RecruitmentStage)

@@ -73,7 +73,7 @@ class ConsentInput(Input):
 
 class Register(Login):
     name: str = Field(min_length=2, max_length=120)
-    account_type: Literal["candidate", "agency"] = "candidate"
+    account_type: Literal["candidate", "agency", "company"] = "candidate"
     organization_name: str | None = Field(default=None, min_length=2, max_length=160)
     organization_contact_email: EmailStr | None = None
     organization_phone: str = Field(default="", max_length=40)
@@ -293,6 +293,10 @@ class ApplicationDecisionInput(Input):
     reason: str = Field(default="", max_length=2000)
 
 
+class ManualReviewRequest(Input):
+    reason: str = Field(min_length=5, max_length=2000)
+
+
 class ApplicationStageInput(Input):
     stage_id: str
     note: str = Field(min_length=3, max_length=2000)
@@ -425,6 +429,9 @@ class InterviewFailureInput(Input):
 
 class InterviewStartInput(Input):
     consent: bool = False
+    ai_disclosure_consent: bool = False
+    accessibility_request: str = Field(default="", max_length=1000)
+    language: str = Field(default="", max_length=80)
     readiness: dict = Field(default_factory=dict)
 
 
@@ -470,6 +477,7 @@ class AgencyJobInput(Input):
     vacancies: int | None = Field(default=None, ge=1, le=100000)
     recruiter_contact: EmailStr | None = None
     submit_for_review: bool = False
+    client_organization_id: str | None = None
 
     @model_validator(mode="after")
     def ranges(self):
@@ -484,9 +492,38 @@ class AgencyJobInput(Input):
         return self
 
 
+class ClientContractInput(Input):
+    client_organization_id: str
+    title: str = Field(min_length=2, max_length=200)
+    contract_type: Literal["retainer", "contingency", "exclusive", "non_exclusive"] = "contingency"
+    start_date: datetime
+    end_date: datetime | None = None
+    value: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    terms: str = Field(default="", max_length=20000)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date.tzinfo is None or (self.end_date and self.end_date.tzinfo is None):
+            raise ValueError("Contract dates must include a timezone")
+        if self.end_date and self.end_date <= self.start_date:
+            raise ValueError("Contract end must be after its start")
+        return self
+
+
 class AgencyJobDecision(Input):
     decision: Literal["PUBLISHED", "REJECTED", "PAUSED", "CLOSED"]
     note: str = Field(min_length=3, max_length=2000)
+
+
+class JobApprovalInput(Input):
+    action: Literal["SUBMIT_FOR_REVIEW", "APPROVE", "REJECT", "PUBLISH", "CLOSE", "REOPEN"]
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class JobExpiryConfig(Input):
+    auto_expire_enabled: bool = True
+    expires_at: datetime | None = None
 
 
 class AgencyDecision(Input):
@@ -638,3 +675,142 @@ class ResumeUpdate(Input):
     is_default: bool | None = None
     archived: bool | None = None
     parsed: ResumeParsedUpdate | None = None
+
+
+class AdminUserCreate(Input):
+    email: EmailStr
+    name: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=10, max_length=128)
+    role: str = Field(pattern=r"^(super_admin|admin|company_user|agency_user)$")
+    organization_id: str | None = None
+    agency_id: str | None = None
+    active: bool = True
+
+
+class AdminUserUpdate(Input):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    email: EmailStr | None = None
+    active: bool | None = None
+    organization_id: str | None = None
+    role: str | None = Field(default=None, pattern=r"^(super_admin|admin|company_user|agency_user)$")
+
+
+class AdminPasswordReset(Input):
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+class AdminUserRoleAssign(Input):
+    role: str = Field(pattern=r"^(super_admin|admin|company_user|agency_user)$")
+    scope_type: str | None = Field(default=None, pattern=r"^(organization|agency)$")
+    scope_id: str | None = None
+    is_primary: bool = False
+
+
+class OrganizationCreate(Input):
+    name: str = Field(min_length=2, max_length=160)
+    industry: str = Field(default="", max_length=100)
+    location: str = Field(default="", max_length=160)
+    contact_email: EmailStr
+    contact_phone: str = Field(default="", max_length=40)
+    website: HttpUrl | None = None
+    metadata: dict = Field(default_factory=dict)
+
+
+class OrganizationUpdate(Input):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    industry: str | None = Field(default=None, max_length=100)
+    location: str | None = Field(default=None, max_length=160)
+    contact_email: EmailStr | None = None
+    contact_phone: str | None = Field(default=None, max_length=40)
+    website: HttpUrl | None = None
+    status: str | None = Field(default=None, pattern=r"^(PENDING|ACTIVE|APPROVED|VERIFIED|REJECTED|INACTIVE|DELETED)$")
+    metadata: dict | None = None
+
+
+class AgencyCreate(Input):
+    owner_user_id: str
+    name: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=10000)
+    contact_email: EmailStr
+    contact_phone: str = Field(default="", max_length=40)
+    website: HttpUrl | None = None
+
+
+class AgencyVerify(Input):
+    status: str = Field(pattern=r"^(VERIFIED|APPROVED|SUSPENDED|REJECTED|REACTIVATION_PENDING)$")
+    verification_info: dict = Field(default_factory=dict)
+
+
+class AdminScopeAssign(Input):
+    admin_user_id: str
+    scope_type: str = Field(pattern=r"^(organization|agency)$")
+    scope_id: str
+
+
+class CareerAdviceInput(Input):
+    target_roles: list[str] = Field(min_length=1, max_length=5)
+    resume_id: str | None = None
+
+
+class InternalMessageCreate(Input):
+    recipient_id: str
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=10000)
+    thread_id: str | None = None
+    related_job_id: str | None = None
+    related_application_id: str | None = None
+
+
+class SubscriptionPlanCreate(Input):
+    name: str = Field(min_length=2, max_length=50, pattern=r"^[a-z_]+$")
+    display_name: str = Field(min_length=2, max_length=100)
+    description: str = Field(default="", max_length=1000)
+    target_entity_type: Literal["organization", "agency", "user"]
+    price_monthly: float = Field(default=0, ge=0)
+    price_yearly: float = Field(default=0, ge=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    features: dict = Field(default_factory=dict)
+    limits: dict = Field(default_factory=dict)
+    is_active: bool = True
+    sort_order: int = Field(default=0, ge=0)
+    is_default_for_entity: bool = False
+
+
+class SubscriptionPlanUpdate(Input):
+    display_name: str | None = Field(default=None, min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    price_monthly: float | None = Field(default=None, ge=0)
+    price_yearly: float | None = Field(default=None, ge=0)
+    features: dict | None = None
+    limits: dict | None = None
+    is_active: bool | None = None
+    sort_order: int | None = Field(default=None, ge=0)
+    is_default_for_entity: bool | None = None
+
+
+class SubscriptionCreate(Input):
+    plan_id: str
+    billing_cycle: Literal["monthly", "yearly"] = "monthly"
+
+
+class SubscriptionCancel(Input):
+    immediate: bool = False
+
+
+class SubscriptionPlanChange(Input):
+    new_plan_id: str
+    prorate: bool = True
+
+
+class AdminUsageConsume(Input):
+    subscriber_type: Literal["organization", "agency", "user"]
+    subscriber_id: str
+    metric: str
+    amount: int = Field(default=1, ge=1)
+
+
+class PaymentCreate(Input):
+    amount: float = Field(gt=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    payment_method: str = Field(min_length=2, max_length=50)
+    transaction_id: str | None = None

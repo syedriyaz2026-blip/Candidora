@@ -10,7 +10,7 @@ from backend import privacy, retention, storage, storage_cleanup
 from backend import schemas as s
 from backend.config import settings
 from backend.db import Base, get_db
-from backend.security import admin_user, audit, current_user, owned, password_hasher, public
+from backend.security import admin_user, audit, current_user, owned, password_hasher, public, require_permission, require_role, company_user
 from backend.workflow_engine import validate_definition
 from scheduler.service import next_occurrence
 
@@ -459,7 +459,7 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
             ).all()
         ]
     profile = db.scalar(select(m.Profile).where(m.Profile.user_id == user.id))
-    resumes = db.scalars(select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.archived.is_(False)).order_by(m.Resume.created_at.desc())).all()
+    resumes = db.scalars(select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.archived.is_(False), m.Resume.deleted_at.is_(None)).order_by(m.Resume.created_at.desc())).all()
     sessions = db.scalars(select(m.InterviewSession).join(m.Application, m.Application.id == m.InterviewSession.application_id).where(m.Application.user_id == user.id).order_by(m.InterviewSession.scheduled_for, m.InterviewSession.created_at.desc()).limit(20)).all()
     applications = db.scalars(select(m.Application).where(m.Application.user_id == user.id).order_by(m.Application.updated_at.desc()).limit(20)).all()
     return {
@@ -592,6 +592,43 @@ def admin_workflows(user=Depends(admin_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.WorkflowDefinition).where(m.WorkflowDefinition.scope_type == "PLATFORM").order_by(m.WorkflowDefinition.name, m.WorkflowDefinition.version.desc())).all()]
 
 
+@router.get("/admin/workflows/meta")
+def admin_workflows_meta(user=Depends(admin_user)):
+    from backend.workflow_engine import ALLOWED_TRIGGERS, ALLOWED_CONDITIONS, ALLOWED_ACTIONS
+    return {
+        "triggers": [
+            {"value": "agency_verified", "label": "Agency Verified", "description": "When an agency is verified/approved"},
+            {"value": "job_published", "label": "Job Published", "description": "When a job is published"},
+            {"value": "application_created", "label": "Application Created", "description": "When a candidate creates an application"},
+            {"value": "application_submitted", "label": "Application Submitted", "description": "When a candidate submits an application"},
+            {"value": "interview_completed", "label": "Interview Completed", "description": "When an interview session is completed"},
+            {"value": "interview_reviewed", "label": "Interview Reviewed", "description": "When an interview is reviewed by a recruiter"},
+            {"value": "notification_delivery_failed", "label": "Notification Delivery Failed", "description": "When a notification fails to deliver"},
+        ],
+        "conditions": [
+            {"value": "agency_approved", "label": "Agency Approved", "description": "Check if agency is approved/verified"},
+            {"value": "job_published", "label": "Job Published", "description": "Check if job is published"},
+            {"value": "application_status", "label": "Application Status", "description": "Check application status", "params": [{"name": "value", "label": "Status", "type": "select", "options": ["SHORTLISTED", "SUBMITTED", "INFO_REQUESTED", "ON_HOLD", "INTERVIEW_APPROVED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED", "HIRED", "REJECTED", "WITHDRAWN"]}]},
+            {"value": "interview_status", "label": "Interview Status", "description": "Check interview session status", "params": [{"name": "value", "label": "Status", "type": "select", "options": ["AUTHORIZED", "SCHEDULED", "IN_PROGRESS", "COMPLETED", "AWAITING_REVIEW", "EXPIRED", "FAILED", "CANCELLED"]}]},
+            {"value": "match_score_at_least", "label": "Match Score At Least", "description": "Check if match score meets threshold", "params": [{"name": "value", "label": "Minimum Score", "type": "number", "min": 0, "max": 100}]},
+            {"value": "preference_enabled", "label": "Preference Enabled", "description": "Check if a user preference is enabled", "params": [{"name": "value", "label": "Preference Key", "type": "string"}]},
+        ],
+        "actions": [
+            {"value": "notify_user", "label": "Notify User", "description": "Send a notification to the user", "params": [
+                {"name": "title", "label": "Title", "type": "string"},
+                {"name": "body", "label": "Message", "type": "string"},
+                {"name": "href", "label": "Link", "type": "string"},
+                {"name": "category", "label": "Category", "type": "select", "options": ["info", "action", "workflow", "application", "interview", "error"]}
+            ]},
+            {"value": "mark_application_status", "label": "Mark Application Status", "description": "Change application status", "params": [
+                {"name": "status", "label": "Status", "type": "select", "options": ["SHORTLISTED", "REJECTED", "INFO_REQUESTED", "ON_HOLD", "INTERVIEW_APPROVED"]}
+            ]},
+            {"value": "create_interview_session", "label": "Create Interview Session", "description": "Authorize first interview round for application", "params": []},
+            {"value": "audit", "label": "Audit Log", "description": "Create an audit log entry", "params": []},
+        ],
+    }
+
+
 @router.post("/admin/workflows", status_code=201)
 def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
     validate_definition(data.trigger, data.definition, data.policy)
@@ -599,6 +636,28 @@ def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_us
     row = m.WorkflowDefinition(scope_type="PLATFORM", name=data.name, version=version, trigger=data.trigger, definition=data.definition, policy=data.policy)
     db.add(row)
     audit(db, user.id, "workflow.created", data.name, version=version)
+    db.commit()
+    return public(row)
+
+
+@router.get("/admin/workflows/{workflow_id}")
+def get_admin_workflow(workflow_id: str, user=Depends(admin_user), db=Depends(get_db)):
+    row = db.get(m.WorkflowDefinition, workflow_id)
+    if not row or row.scope_type != "PLATFORM":
+        raise HTTPException(404, "Workflow not found")
+    return public(row)
+
+
+@router.put("/admin/workflows/{workflow_id}")
+def update_admin_workflow(workflow_id: str, data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
+    row = db.get(m.WorkflowDefinition, workflow_id)
+    if not row or row.scope_type != "PLATFORM":
+        raise HTTPException(404, "Workflow not found")
+    validate_definition(data.trigger, data.definition, data.policy)
+    row.trigger = data.trigger
+    row.definition = data.definition
+    row.policy = data.policy
+    audit(db, user.id, "workflow.updated", row.id, version=row.version)
     db.commit()
     return public(row)
 
@@ -835,3 +894,37 @@ def delete_account(data: DeleteAccount, response: Response, user=Depends(current
         storage_cleanup.process(db, cleanup.id)
     response.delete_cookie("jobagent_session", path="/api")
     return {"ok": True}
+
+
+@router.get("/dashboard/executive")
+def get_executive_dashboard(
+    days: int = Query(30, ge=1, le=365),
+    user=Depends(require_role("super_admin")),
+    db=Depends(get_db),
+):
+    from backend.summary import executive_dashboard
+    return executive_dashboard(db, days)
+
+
+@router.get("/dashboard/agency/{agency_id}")
+def get_agency_dashboard(
+    agency_id: str,
+    days: int = Query(30, ge=1, le=365),
+    user=Depends(require_permission("agencies.read")),
+    db=Depends(get_db),
+):
+    from backend.summary import agency_dashboard
+    result = agency_dashboard(db, agency_id, days)
+    if not result:
+        raise HTTPException(404, "Agency not found")
+    return result
+
+
+@router.get("/dashboard/candidate")
+def get_candidate_dashboard(
+    days: int = Query(30, ge=1, le=365),
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    from backend.summary import candidate_dashboard
+    return candidate_dashboard(db, user.id, days)

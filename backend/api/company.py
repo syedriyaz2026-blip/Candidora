@@ -1,0 +1,105 @@
+"""Verified company employer job posting and ownership boundaries."""
+
+import hashlib
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+
+from backend import models as m
+from backend import schemas as s
+from backend.api.agency import agency_job_view, clean_url, job_values
+from backend.db import get_db
+from backend.matching import analyze_job_description
+from backend.security import audit, company_user, current_user
+from backend.recruitment_policy import enforce_posting_limit
+
+router = APIRouter(prefix="/api/company", tags=["Company hiring"])
+
+
+@router.get("/client-contracts")
+def company_client_contracts(user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    rows = db.scalars(select(m.ClientContract).where(m.ClientContract.client_organization_id == user.organization_id).order_by(m.ClientContract.created_at.desc())).all()
+    return [public_contract(row) for row in rows]
+
+
+def public_contract(row):
+    return {"id": row.id, "agency_id": row.agency_id, "client_organization_id": row.client_organization_id, "title": row.title, "contract_type": row.contract_type, "status": row.status, "start_date": row.start_date, "end_date": row.end_date, "terms": row.terms}
+
+
+@router.post("/client-contracts/{contract_id}/approve")
+def approve_client_contract(contract_id: str, user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    contract = db.scalar(select(m.ClientContract).where(m.ClientContract.id == contract_id, m.ClientContract.client_organization_id == user.organization_id))
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    if contract.status != "DRAFT":
+        raise HTTPException(409, "Only draft contracts can be approved")
+    contract.status = "ACTIVE"
+    audit(db, user.id, "company.client_contract.approved", contract.id)
+    db.commit()
+    return public_contract(contract)
+
+
+def current_company(db, user):
+    if user.account_type != "company" or not user.organization_id:
+        raise HTTPException(403, "A verified company account is required")
+    organization = db.get(m.Organization, user.organization_id)
+    if not organization:
+        raise HTTPException(403, "Company organization not found")
+    return organization
+
+
+@router.post("/jobs", status_code=201)
+def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    if organization.status not in {"APPROVED", "VERIFIED", "ACTIVE"}:
+        raise HTTPException(403, "Company verification is required before posting jobs")
+    enforce_posting_limit(db, "organization", organization.id)
+    values, url = job_values(data), clean_url(data.url)
+    fingerprint = hashlib.sha256((organization.id + "|" + url).encode()).hexdigest()
+    company = db.scalar(select(m.Company).where(m.Company.user_id == user.id, m.Company.normalized_name == organization.normalized_name))
+    if not company:
+        company = m.Company(user_id=user.id, name=organization.name, normalized_name=organization.normalized_name, location=data.location)
+        db.add(company)
+        db.flush()
+    if db.scalar(select(m.Job).where(m.Job.company_id == company.id, m.Job.fingerprint == fingerprint)):
+        raise HTTPException(409, "Your company already has a job with this URL")
+    job = m.Job(
+        user_id=user.id,
+        company_id=company.id,
+        organization_id=organization.id,
+        url=url,
+        fingerprint=fingerprint,
+        posting_type="COMPANY",
+        approval_status="PENDING_REVIEW" if data.submit_for_review else "DRAFT",
+        lifecycle_status="PENDING_REVIEW" if data.submit_for_review else "DRAFT",
+        posted_at=m.utcnow(),
+        **{key: value for key, value in values.items() if key != "details"},
+        details=values["details"],
+    )
+    job.requirements = analyze_job_description(job)
+    db.add(job)
+    db.flush()
+    audit(db, user.id, "company.job.created", job.id, organization_id=organization.id)
+    db.commit()
+    return agency_job_view(db, job)
+
+
+@router.get("/jobs")
+def company_jobs(user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    rows = db.scalars(select(m.Job).where((m.Job.user_id == user.id) | (m.Job.organization_id == user.organization_id), m.Job.posting_type.in_(["COMPANY", "AGENCY"])).order_by(m.Job.updated_at.desc())).all()
+    return {"items": [agency_job_view(db, row) for row in rows], "total": len(rows)}
+
+
+@router.get("/applications")
+def company_applications(user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    rows = db.scalars(
+        select(m.Application)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Job.organization_id == user.organization_id)
+        .order_by(m.Application.updated_at.desc())
+    ).all()
+    return [{"id": row.id, "job_id": row.job_id, "candidate_user_id": row.user_id, "status": row.status, "applied_at": row.applied_at} for row in rows]

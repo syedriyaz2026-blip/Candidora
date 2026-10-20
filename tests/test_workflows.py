@@ -54,8 +54,8 @@ def test_workflow_rejects_arbitrary_actions_and_unsafe_application_states():
 
 def test_admin_workflow_configuration_is_role_protected(client, db, user):
     assert client.get("/api/admin/workflows").status_code == 403
-    admin = db.get(m.User, user["id"])
-    admin.is_admin = True
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
     created = client.post("/api/admin/workflows", json={"name": "Moderation reminder", "trigger": "job_published", "definition": {"steps": []}, "policy": {}})
     assert created.status_code == 201

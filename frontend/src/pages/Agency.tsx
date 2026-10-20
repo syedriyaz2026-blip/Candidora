@@ -24,7 +24,7 @@ export function AgencyDashboard() {
   }, [pipeline.data]);
   const { act, busy } = useAction();
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ title: "", company: "", location: "", description: "", url: "", skills: "" });
+  const [form, setForm] = useState({ title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "" });
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
   const [inviteEmail, setInviteEmail] = useState("");
@@ -57,17 +57,24 @@ export function AgencyDashboard() {
       {creating && (
         <Panel title="Create a job posting" subtitle="New postings enter Super Admin review before candidates can discover them.">
           <form className="form-grid" onSubmit={(event) => { event.preventDefault(); act(async () => {
-            await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean) });
-            setForm({ title: "", company: "", location: "", description: "", url: "", skills: "" });
+            const verified = profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED";
+            await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean), salary_min: form.salary_min === "" ? null : Number(form.salary_min), salary_max: form.salary_max === "" ? null : Number(form.salary_max), experience_min: form.experience_min === "" ? null : Number(form.experience_min), experience_max: form.experience_max === "" ? null : Number(form.experience_max), vacancies: form.vacancies === "" ? null : Number(form.vacancies), application_deadline: form.application_deadline ? new Date(form.application_deadline).toISOString() : null, submit_for_review: verified });
+            setForm({ title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "" });
             setCreating(false); jobs.reload();
           }, "Job submitted for review"); }}>
             <Field label="Job title"><input required minLength={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
             <Field label="Company"><input required minLength={2} value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} /></Field>
             <Field label="Location"><input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
+            <Field label="Work mode"><select value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })}><option>Unknown</option><option>Remote</option><option>Hybrid</option><option>Onsite</option></select></Field>
+            <Field label="Employment type"><input value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} /></Field>
             <Field label="Job URL"><input required type="url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></Field>
             <Field label="Skills" hint="Comma-separated"><input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} /></Field>
+            <Field label="Salary range"><div className="inline-actions"><input aria-label="Minimum salary" type="number" min="0" placeholder="Min" value={form.salary_min} onChange={(e) => setForm({ ...form, salary_min: e.target.value })} /><input aria-label="Maximum salary" type="number" min="0" placeholder="Max" value={form.salary_max} onChange={(e) => setForm({ ...form, salary_max: e.target.value })} /></div></Field>
+            <Field label="Experience years"><div className="inline-actions"><input aria-label="Minimum experience" type="number" min="0" max="70" step="0.5" placeholder="Min" value={form.experience_min} onChange={(e) => setForm({ ...form, experience_min: e.target.value })} /><input aria-label="Maximum experience" type="number" min="0" max="70" step="0.5" placeholder="Max" value={form.experience_max} onChange={(e) => setForm({ ...form, experience_max: e.target.value })} /></div></Field>
+            <Field label="Openings"><input type="number" min="1" value={form.vacancies} onChange={(e) => setForm({ ...form, vacancies: e.target.value })} /></Field>
+            <Field label="Application deadline" hint="Your local time"><input type="datetime-local" value={form.application_deadline} onChange={(e) => setForm({ ...form, application_deadline: e.target.value })} /></Field>
             <Field label="Description"><textarea required minLength={20} rows={6} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-            <Button type="submit" busy={busy}>Submit for review</Button>
+            <Button type="submit" busy={busy}>{profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED" ? "Submit for review" : "Save draft"}</Button>
           </form>
         </Panel>
       )}

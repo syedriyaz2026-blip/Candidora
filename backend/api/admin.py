@@ -1,0 +1,559 @@
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+
+from backend import models as m
+from backend import schemas as s
+from backend.db import get_db
+from backend.rbac import (
+    ROLE_PERMISSIONS,
+    SYSTEM_ROLES,
+    assign_role_to_user,
+    can_access_agency,
+    can_access_organization,
+    get_admin_scopes,
+    get_user_permissions,
+    init_rbac,
+    remove_admin_scope,
+    remove_role_from_user,
+    set_admin_scope,
+    user_has_role,
+)
+from backend.security import (
+    audit,
+    password_hasher,
+    public,
+    require_permission,
+    require_role,
+    super_admin_user,
+)
+
+router = APIRouter(prefix="/api/admin", tags=["Administration"])
+
+
+@router.on_event("startup")
+def startup_init_rbac():
+    from backend.db import SessionLocal
+    with SessionLocal() as db:
+        init_rbac(db)
+
+
+@router.get("/roles")
+def list_roles(user=Depends(super_admin_user), db=Depends(get_db)):
+    roles = db.scalars(select(m.SystemRole).order_by(m.SystemRole.name)).all()
+    return [
+        {
+            **public(role),
+            "permissions": ROLE_PERMISSIONS.get(role.name, []),
+            "is_system": role.is_system,
+        }
+        for role in roles
+    ]
+
+
+@router.get("/permissions")
+def list_permissions(user=Depends(super_admin_user), db=Depends(get_db)):
+    permissions = db.scalars(select(m.Permission).order_by(m.Permission.module, m.Permission.name)).all()
+    return [public(p) for p in permissions]
+
+
+@router.get("/users")
+def list_users(
+    role: Optional[str] = None,
+    organization_id: Optional[str] = None,
+    agency_id: Optional[str] = None,
+    active: Optional[bool] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user=Depends(require_permission("users.read")),
+    db=Depends(get_db),
+):
+    query = select(m.User)
+
+    if role:
+        role_obj = db.scalar(select(m.SystemRole).where(m.SystemRole.name == role))
+        if role_obj:
+            user_ids = select(m.UserRole.user_id).where(m.UserRole.role_id == role_obj.id)
+            query = query.where(m.User.id.in_(user_ids))
+
+    if organization_id:
+        query = query.where(m.User.organization_id == organization_id)
+
+    if agency_id:
+        member_user_ids = select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == agency_id)
+        query = query.where(m.User.id.in_(member_user_ids))
+
+    if active is not None:
+        query = query.where(m.User.active == active)
+
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    users = db.scalars(
+        query.order_by(m.User.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    result = []
+    for u in users:
+        user_data = public(u)
+        primary_role = None
+        if u.primary_role_id:
+            role_obj = db.get(m.SystemRole, u.primary_role_id)
+            if role_obj:
+                primary_role = role_obj.name
+        user_data["primary_role"] = primary_role
+        user_data["organization_id"] = u.organization_id
+        result.append(user_data)
+
+    return {"items": result, "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/users", status_code=201)
+def create_user(
+    data: s.AdminUserCreate,
+    user=Depends(require_permission("users.create")),
+    db=Depends(get_db),
+):
+    init_rbac(db)
+
+    if db.scalar(select(m.User).where(m.User.email == str(data.email).lower())):
+        raise HTTPException(409, "Email already registered")
+
+    new_user = m.User(
+        email=str(data.email).lower(),
+        name=data.name,
+        password_hash=password_hasher.hash(data.password),
+        organization_id=data.organization_id,
+        active=data.active,
+    )
+    db.add(new_user)
+    db.flush()
+
+    if data.role:
+        assign_role_to_user(db, new_user.id, data.role, is_primary=True)
+
+    if data.organization_id:
+        if not can_access_organization(db, user.id, data.organization_id):
+            raise HTTPException(403, "Cannot assign user to this organization")
+
+    if data.agency_id:
+        if not can_access_agency(db, user.id, data.agency_id):
+            raise HTTPException(403, "Cannot assign user to this agency")
+        agency_role = db.scalar(select(m.SystemRole).where(m.SystemRole.name == "agency_user"))
+        if agency_role:
+            db.add(m.AgencyMember(agency_id=data.agency_id, user_id=new_user.id, role_id=agency_role.id, active=True))
+
+    db.add(m.Profile(user_id=new_user.id, data=s.ProfileInput(full_name=new_user.name, email=new_user.email).model_dump(mode="json")))
+    db.add(m.MatchingConfig(user_id=new_user.id, weights=s.DEFAULT_WEIGHTS))
+
+    audit(db, user.id, "admin.user.created", new_user.id)
+    db.commit()
+    return public(new_user)
+
+
+@router.get("/users/{user_id}")
+def get_user(user_id: str, user=Depends(require_permission("users.read")), db=Depends(get_db)):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    user_data = public(target)
+    primary_role = None
+    if target.primary_role_id:
+        role_obj = db.get(m.SystemRole, target.primary_role_id)
+        if role_obj:
+            primary_role = role_obj.name
+    user_data["primary_role"] = primary_role
+    user_data["organization_id"] = target.organization_id
+
+    user_roles = db.scalars(select(m.UserRole).where(m.UserRole.user_id == target.id)).all()
+    user_data["roles"] = [
+        {
+            "role": db.get(m.SystemRole, ur.role_id).name if db.get(m.SystemRole, ur.role_id) else None,
+            "scope_type": ur.scope_type,
+            "scope_id": ur.scope_id,
+            "is_primary": ur.is_primary,
+        }
+        for ur in user_roles
+    ]
+
+    permissions = get_user_permissions(db, target.id)
+    user_data["permissions"] = list(permissions)
+
+    if target.organization_id:
+        org = db.get(m.Organization, target.organization_id)
+        user_data["organization"] = public(org) if org else None
+
+    agency_memberships = db.scalars(select(m.AgencyMember).where(m.AgencyMember.user_id == target.id)).all()
+    user_data["agencies"] = [
+        public(db.get(m.Agency, am.agency_id)) for am in agency_memberships if db.get(m.Agency, am.agency_id)
+    ]
+
+    return user_data
+
+
+@router.put("/users/{user_id}")
+def update_user(
+    user_id: str,
+    data: s.AdminUserUpdate,
+    user=Depends(require_permission("users.update")),
+    db=Depends(get_db),
+):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    if data.name is not None:
+        target.name = data.name
+    if data.email is not None:
+        if db.scalar(select(m.User).where(m.User.email == str(data.email).lower(), m.User.id != user_id)):
+            raise HTTPException(409, "Email already in use")
+        target.email = str(data.email).lower()
+    if data.active is not None:
+        target.active = data.active
+    if data.organization_id is not None:
+        if not can_access_organization(db, user.id, data.organization_id):
+            raise HTTPException(403, "Cannot assign user to this organization")
+        target.organization_id = data.organization_id
+
+    if data.role is not None:
+        current_primary = target.primary_role_id
+        if current_primary:
+            current_role = db.get(m.SystemRole, current_primary)
+            if current_role:
+                remove_role_from_user(db, target.id, current_role.name)
+        assign_role_to_user(db, target.id, data.role, is_primary=True)
+
+    audit(db, user.id, "admin.user.updated", target.id)
+    db.commit()
+    return public(target)
+
+
+@router.delete("/users/{user_id}")
+def delete_user(user_id: str, user=Depends(require_permission("users.delete")), db=Depends(get_db)):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(403, "Cannot delete your own account")
+
+    target.active = False
+    db.execute(
+        select(m.Session).where(m.Session.user_id == target.id).values(revoked=True)
+    )
+    audit(db, user.id, "admin.user.deleted", target.id)
+    db.commit()
+    return {"ok": True, "deleted": True}
+
+
+@router.post("/users/{user_id}/reset-password")
+def reset_user_password(
+    user_id: str,
+    data: s.AdminPasswordReset,
+    user=Depends(require_permission("users.reset_password")),
+    db=Depends(get_db),
+):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    target.password_hash = password_hasher.hash(data.new_password)
+    db.execute(select(m.Session).where(m.Session.user_id == target.id).values(revoked=True))
+    audit(db, user.id, "admin.user.password_reset", target.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/users/{user_id}/roles")
+def add_user_role(
+    user_id: str,
+    data: s.AdminUserRoleAssign,
+    user=Depends(require_permission("users.manage_roles")),
+    db=Depends(get_db),
+):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    user_role = assign_role_to_user(
+        db, target.id, data.role, data.scope_type, data.scope_id, data.is_primary
+    )
+    audit(db, user.id, "admin.user.role_added", target.id, role=data.role, scope_type=data.scope_type, scope_id=data.scope_id)
+    db.commit()
+    return {"ok": True, "user_role_id": user_role.id}
+
+
+@router.delete("/users/{user_id}/roles/{role_name}")
+def remove_user_role(
+    user_id: str,
+    role_name: str,
+    scope_type: Optional[str] = None,
+    scope_id: Optional[str] = None,
+    user=Depends(require_permission("users.manage_roles")),
+    db=Depends(get_db),
+):
+    target = db.get(m.User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    removed = remove_role_from_user(db, target.id, role_name, scope_type, scope_id)
+    if not removed:
+        raise HTTPException(404, "Role assignment not found")
+
+    audit(db, user.id, "admin.user.role_removed", target.id, role=role_name)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/organizations")
+def list_organizations(
+    status: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user=Depends(require_permission("organizations.read")),
+    db=Depends(get_db),
+):
+    query = select(m.Organization)
+    if status:
+        query = query.where(m.Organization.status == status)
+
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    orgs = db.scalars(query.order_by(m.Organization.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+
+    return {"items": [public(o) for o in orgs], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/organizations", status_code=201)
+def create_organization(
+    data: s.OrganizationCreate,
+    user=Depends(require_permission("organizations.create")),
+    db=Depends(get_db),
+):
+    org = m.Organization(
+        name=data.name,
+        normalized_name=data.name.lower().strip(),
+        industry=data.industry,
+        location=data.location,
+        contact_email=data.contact_email,
+        contact_phone=data.contact_phone,
+        website=str(data.website) if data.website else "",
+        metadata=data.metadata or {},
+        status="ACTIVE",
+    )
+    db.add(org)
+    db.flush()
+    audit(db, user.id, "admin.organization.created", org.id)
+    db.commit()
+    return public(org)
+
+
+@router.get("/organizations/{org_id}")
+def get_organization(org_id: str, user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    return public(org)
+
+
+@router.put("/organizations/{org_id}")
+def update_organization(
+    org_id: str,
+    data: s.OrganizationUpdate,
+    user=Depends(require_permission("organizations.update")),
+    db=Depends(get_db),
+):
+    org = db.get(m.Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+
+    for field, value in data.model_dump(exclude_unset=True).items():
+        if field == "name" and value:
+            org.name = value
+            org.normalized_name = value.lower().strip()
+        elif value is not None:
+            setattr(org, field, value)
+
+    audit(db, user.id, "admin.organization.updated", org.id)
+    db.commit()
+    return public(org)
+
+
+@router.delete("/organizations/{org_id}")
+def delete_organization(org_id: str, user=Depends(require_permission("organizations.delete")), db=Depends(get_db)):
+    org = db.get(m.Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    org.status = "DELETED"
+    audit(db, user.id, "admin.organization.deleted", org.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/agencies")
+def list_agencies(
+    status: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user=Depends(require_permission("agencies.read")),
+    db=Depends(get_db),
+):
+    query = select(m.Agency)
+    if status:
+        query = query.where(m.Agency.status == status)
+
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    agencies = db.scalars(query.order_by(m.Agency.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+
+    return {"items": [public(a) for a in agencies], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/agencies", status_code=201)
+def create_agency(
+    data: s.AgencyCreate,
+    user=Depends(require_permission("agencies.create")),
+    db=Depends(get_db),
+):
+    agency = m.Agency(
+        owner_user_id=data.owner_user_id,
+        name=data.name,
+        description=data.description,
+        status="PENDING",
+        contact_email=data.contact_email,
+        contact_phone=data.contact_phone,
+        website=str(data.website) if data.website else "",
+        verification_info={},
+    )
+    db.add(agency)
+    db.flush()
+    audit(db, user.id, "admin.agency.created", agency.id)
+    db.commit()
+    return public(agency)
+
+
+@router.put("/agencies/{agency_id}/verify")
+def verify_agency(
+    agency_id: str,
+    data: s.AgencyVerify,
+    user=Depends(require_permission("agencies.verify")),
+    db=Depends(get_db),
+):
+    agency = db.get(m.Agency, agency_id)
+    if not agency:
+        raise HTTPException(404, "Agency not found")
+
+    agency.status = data.status
+    agency.verification_info = data.verification_info or {}
+    audit(db, user.id, "admin.agency.verified", agency.id, status=data.status)
+    db.commit()
+    return public(agency)
+
+
+@router.get("/audit-logs")
+def get_audit_logs(
+    user_id: Optional[str] = None,
+    action: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    user=Depends(require_permission("audit.read")),
+    db=Depends(get_db),
+):
+    query = select(m.Audit)
+    if user_id:
+        query = query.where(m.Audit.user_id == user_id)
+    if action:
+        query = query.where(m.Audit.action.ilike(f"%{action}%"))
+
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    logs = db.scalars(query.order_by(m.Audit.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+
+    return {
+        "items": [
+            {
+                **public(log),
+                "actor": public(db.get(m.User, log.user_id)) if db.get(m.User, log.user_id) else None,
+            }
+            for log in logs
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/admin-scopes")
+def list_admin_scopes(
+    admin_user_id: Optional[str] = None,
+    user=Depends(require_role("admin")),
+    db=Depends(get_db),
+):
+    if admin_user_id:
+        if not user_has_role(db, user.id, "super_admin") and admin_user_id != user.id:
+            raise HTTPException(403, "Can only view your own scopes")
+    else:
+        if not user_has_role(db, user.id, "super_admin"):
+            admin_user_id = user.id
+
+    scopes = get_admin_scopes(db, admin_user_id or user.id)
+    return [
+        {
+            **public(scope),
+            "target": (
+                public(db.get(m.Organization, scope.scope_id))
+                if scope.scope_type == "organization" and db.get(m.Organization, scope.scope_id)
+                else public(db.get(m.Agency, scope.scope_id))
+                if scope.scope_type == "agency" and db.get(m.Agency, scope.scope_id)
+                else None
+            ),
+        }
+        for scope in scopes
+    ]
+
+
+@router.post("/admin-scopes")
+def assign_admin_scope(
+    data: s.AdminScopeAssign,
+    user=Depends(require_role("admin")),
+    db=Depends(get_db),
+):
+    if not user_has_role(db, user.id, "super_admin") and data.admin_user_id != user.id:
+        raise HTTPException(403, "Can only assign scopes to yourself")
+
+    target_admin = db.get(m.User, data.admin_user_id)
+    if not target_admin or not user_has_role(db, target_admin.id, "admin"):
+        raise HTTPException(404, "Target user is not an admin")
+
+    scope = set_admin_scope(db, data.admin_user_id, data.scope_type, data.scope_id)
+    audit(db, user.id, "admin.scope.assigned", scope.id, admin_user_id=data.admin_user_id, scope_type=data.scope_type, scope_id=data.scope_id)
+    db.commit()
+    return public(scope)
+
+
+@router.delete("/admin-scopes/{scope_id}")
+def remove_admin_scope_endpoint(
+    scope_id: str,
+    user=Depends(require_role("admin")),
+    db=Depends(get_db),
+):
+    scope = db.get(m.AdminScope, scope_id)
+    if not scope:
+        raise HTTPException(404, "Scope not found")
+
+    if not user_has_role(db, user.id, "super_admin") and scope.admin_user_id != user.id:
+        raise HTTPException(403, "Can only remove your own scopes")
+
+    removed = remove_admin_scope(db, scope.admin_user_id, scope.scope_type, scope.scope_id)
+    if not removed:
+        raise HTTPException(404, "Scope not found")
+
+    audit(db, user.id, "admin.scope.removed", scope_id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/rbac-config")
+def get_rbac_config(user=Depends(super_admin_user)):
+    return {
+        "roles": SYSTEM_ROLES,
+        "role_permissions": ROLE_PERMISSIONS,
+    }

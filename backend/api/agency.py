@@ -24,10 +24,28 @@ from backend.security import (
     verified_agency_user,
 )
 from backend.services import notify, record_application_decision, rematch_candidate
+from backend.recruitment_policy import PUBLIC_JOB_STATES, enforce_posting_limit
 from backend.workflow_engine import validate_definition
 
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
 APPROVED_AGENCY_STATES = {"APPROVED", "VERIFIED"}
+
+
+@router.post("/agency/client-contracts", status_code=201)
+def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        raise HTTPException(403, "Only agency managers can create client contracts")
+    organization = db.get(m.Organization, data.client_organization_id)
+    if not organization or organization.status in {"DELETED", "INACTIVE"}:
+        raise HTTPException(404, "Client organization not found")
+    start = data.start_date.astimezone(timezone.utc).replace(tzinfo=None)
+    end = data.end_date.astimezone(timezone.utc).replace(tzinfo=None) if data.end_date else None
+    contract = m.ClientContract(client_organization_id=organization.id, agency_id=agency.id, title=data.title, contract_type=data.contract_type, status="DRAFT", start_date=start, end_date=end, value=data.value, currency=data.currency, terms=data.terms)
+    db.add(contract)
+    audit(db, user.id, "agency.client_contract.created", contract.id, organization_id=organization.id)
+    db.commit()
+    return public(contract)
 
 
 def clean_url(value):
@@ -85,7 +103,7 @@ def agency_job_query(agency_id, q="", status=None):
 
 @router.get("/public/jobs")
 def public_jobs(q: str = "", location: str = "", page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db=Depends(get_db)):
-    statement = select(m.Job).where(m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED", m.Job.ignored.is_(False))
+    statement = select(m.Job).where(m.Job.posting_type.in_(["AGENCY", "COMPANY"]), m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES), m.Job.approval_status == "APPROVED", m.Job.ignored.is_(False), (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow())), (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow())))
     if q:
         text = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
         statement = statement.where(m.Job.title.ilike(text, escape="\\") | m.Job.company.ilike(text, escape="\\") | m.Job.description.ilike(text, escape="\\"))
@@ -98,7 +116,7 @@ def public_jobs(q: str = "", location: str = "", page: int = Query(1, ge=1), pag
 
 @router.get("/public/jobs/{job_id}")
 def public_job(job_id: str, db=Depends(get_db)):
-    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY", m.Job.lifecycle_status == "PUBLISHED", m.Job.approval_status == "APPROVED"))
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type.in_(["AGENCY", "COMPANY"]), m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES), m.Job.approval_status == "APPROVED", (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow()))))
     if not job:
         raise HTTPException(404, "Job not found")
     return agency_job_view(db, job)
@@ -205,7 +223,18 @@ def create_agency_job(data: s.AgencyJobInput, user=Depends(agency_user), db=Depe
     agency, membership = current_agency(db, user)
     if membership.role not in {"OWNER", "MANAGER", "RECRUITER"}:
         raise HTTPException(403, "You cannot create jobs for this agency")
+    enforce_posting_limit(db, "agency", agency.id)
     values, url = job_values(data), clean_url(data.url)
+    client_organization = None
+    if data.client_organization_id:
+        client_organization = db.get(m.Organization, data.client_organization_id)
+        contract = db.scalar(select(m.ClientContract).where(
+            m.ClientContract.client_organization_id == data.client_organization_id,
+            m.ClientContract.agency_id == agency.id,
+            m.ClientContract.status == "ACTIVE",
+        ))
+        if not client_organization or not contract:
+            raise HTTPException(403, "An active agency-company contract is required to post for this company")
     fingerprint = hashlib.sha256((agency.id + "|" + url).encode()).hexdigest()
     if db.scalar(select(m.Job).where(m.Job.agency_id == agency.id, m.Job.fingerprint == fingerprint)):
         raise HTTPException(409, "Your agency already has a job with this URL")
@@ -215,7 +244,7 @@ def create_agency_job(data: s.AgencyJobInput, user=Depends(agency_user), db=Depe
         company = m.Company(user_id=user.id, name=data.company, normalized_name=normalized, location=data.location)
         db.add(company)
         db.flush()
-    job = m.Job(user_id=user.id, agency_id=agency.id, company_id=company.id, url=url, fingerprint=fingerprint, posting_type="AGENCY", approval_status="DRAFT", lifecycle_status="DRAFT", posted_at=m.utcnow(), **{key: value for key, value in values.items() if key != "details"}, details=values["details"])
+    job = m.Job(user_id=user.id, agency_id=agency.id, organization_id=client_organization.id if client_organization else None, company_id=company.id, url=url, fingerprint=fingerprint, posting_type="AGENCY", approval_status="DRAFT", lifecycle_status="DRAFT", posted_at=m.utcnow(), **{key: value for key, value in values.items() if key != "details"}, details=values["details"])
     job.requirements = analyze_job_description(job)
     db.add(job)
     db.flush()
@@ -569,6 +598,27 @@ def schedule_agency_interview(session_id: str, data: s.InterviewScheduleInput, u
     return {"session": public(session), "round": public(db.get(m.InterviewRound, session.round_id))}
 
 
+@router.post("/agency/interviews/{session_id}/no-show")
+def mark_agency_interview_no_show(session_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    """Record a missed session for an agency-owned posting after its time."""
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    if not session or not application or not job or not job.agency_id:
+        raise HTTPException(404, "Interview session not found")
+    agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if session.status != "SCHEDULED":
+        raise HTTPException(409, "Only scheduled interviews can be marked as no-show")
+    if not session.scheduled_for or session.scheduled_for > m.utcnow():
+        raise HTTPException(409, "An interview can only be marked no-show after its scheduled time")
+    session.status = "NO_SHOW"
+    add_event(db, session, "NO_SHOW", user.id, {"marked_by": user.id})
+    db.add(m.Notification(user_id=application.user_id, title="Interview marked as missed", body="The scheduled interview was marked as a no-show. Contact the hiring team if this was a technical or accessibility issue.", href=f"/applications/{application.id}", category="interview"))
+    audit(db, user.id, "agency.interview.no_show", session.id, application_id=application.id)
+    db.commit()
+    return {"session": public(session), "application_id": application.id}
+
+
 @router.get("/agency/interviews/{session_id}")
 def get_agency_interview(session_id: str, user=Depends(agency_user), db=Depends(get_db)):
     session = db.get(m.InterviewSession, session_id)
@@ -667,7 +717,7 @@ def decide_agency(agency_id: str, data: s.AgencyDecision, user=Depends(super_adm
 
 @router.get("/admin/marketplace/jobs")
 def moderation_queue(status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(super_admin_user), db=Depends(get_db)):
-    statement = select(m.Job).where(m.Job.posting_type == "AGENCY")
+    statement = select(m.Job).where(m.Job.posting_type.in_(["AGENCY", "COMPANY"]))
     if status:
         statement = statement.where(m.Job.lifecycle_status == status)
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
@@ -677,14 +727,14 @@ def moderation_queue(status: str | None = None, page: int = Query(1, ge=1), page
 
 @router.post("/admin/marketplace/jobs/{job_id}/decision")
 def decide_job(job_id: str, data: s.AgencyJobDecision, user=Depends(super_admin_user), db=Depends(get_db)):
-    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "AGENCY"))
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type.in_(["AGENCY", "COMPANY"])))
     if not job:
         raise HTTPException(404, "Job not found")
     agency = db.get(m.Agency, job.agency_id) if job.agency_id else None
     if data.decision == "PUBLISHED":
         if job.lifecycle_status != "PENDING_REVIEW":
             raise HTTPException(409, "Only jobs submitted for review can be published")
-        if not agency or agency.status not in APPROVED_AGENCY_STATES:
+        if job.posting_type == "AGENCY" and (not agency or agency.status not in APPROVED_AGENCY_STATES):
             raise HTTPException(409, "The agency must be approved before publishing this job")
         job.approval_status, job.lifecycle_status, job.published_at = "APPROVED", "PUBLISHED", m.utcnow()
         for candidate_id in db.scalars(select(m.User.id).where(m.User.account_type == "candidate", m.User.active.is_(True))).all():

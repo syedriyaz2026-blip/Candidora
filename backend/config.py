@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
     microsoft_tenant: str = "common"
+    rate_limit_enabled: bool = True
+    rate_limit_default: int = 100
+    rate_limit_window: int = 60
+    rate_limit_burst: int = 20
+    api_gateway_enabled: bool = False
+    api_gateway_host: str = ""
+    api_gateway_port: int = 8080
 
     @model_validator(mode="after")
     def secure_config(self):

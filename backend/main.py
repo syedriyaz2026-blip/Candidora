@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+import asyncio
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -10,11 +11,35 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.gzip import GZipMiddleware
 
-from backend.api import agency, auth, jobs, operations, outreach, resources
+from backend.api import admin, agency, ai, auth, billing, company, jobs, messages, operations, outreach, resources, webhooks
+from backend.api_gateway import limiter, rate_limit_exceeded_handler, APIGateway
 from backend.config import settings
+from backend.db import SessionLocal
 from backend.oauth import router as oauth_router
+from backend.rbac import init_rbac
+from backend.websocket_server import socket_app
+from backend.semantic_search import setup_semantic_api_routes
+
+from slowapi import Limiter
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.errors import RateLimitExceeded
+from backend.api_gateway import limiter, rate_limit_exceeded_handler
 
 app = FastAPI(title="Candidora API", version="0.1.0", description="Traceable job discovery and application workspace")
+app.state.limiter = limiter
+app.add_middleware(SlowAPIMiddleware)
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+@app.on_event("startup")
+async def startup_init():
+    with SessionLocal() as db:
+        init_rbac(db)
+    # Register event handler for broadcasting
+    from backend.events import event_bus
+    from backend.websocket_server import broadcast_event
+    event_bus.subscribe("*", broadcast_event)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings().frontend_origin],
@@ -24,9 +49,16 @@ app.add_middleware(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
-for router in (auth.router, resources.router, jobs.router, agency.router, outreach.router, operations.router):
+for router in (auth.router, resources.router, jobs.router, agency.router, company.router, outreach.router, operations.router, admin.router, ai.router, messages.router, billing.router, webhooks.router):
     app.include_router(router)
 app.include_router(oauth_router)
+
+# Setup semantic search API routes
+semantic_router = setup_semantic_api_routes()
+app.include_router(semantic_router)
+
+# Mount WebSocket server
+app.mount("/ws", socket_app)
 
 logger = logging.getLogger("jobagent.api")
 

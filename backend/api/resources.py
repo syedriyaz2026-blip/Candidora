@@ -10,11 +10,11 @@ from sqlalchemy import select, update
 
 from backend import models as m
 from backend import schemas as s
-from backend import storage, storage_cleanup
+from backend import storage
 from backend.config import settings
 from backend.db import get_db
 from backend.resume_parser import PARSER_VERSION, parse_resume
-from backend.security import audit, candidate_user, owned, public
+from backend.security import audit, company_user, owned, public
 from backend.services import enqueue_run, rematch_candidate
 from backend.upload_security import scan_upload
 
@@ -36,12 +36,12 @@ def utc_naive(value):
 
 
 @router.get("/profile")
-def get_profile(user=Depends(candidate_user), db=Depends(get_db)):
+def get_profile(user=Depends(company_user), db=Depends(get_db)):
     return db.scalar(select(m.Profile).where(m.Profile.user_id == user.id)).data
 
 
 @router.put("/profile")
-def save_profile(data: s.ProfileInput, user=Depends(candidate_user), db=Depends(get_db)):
+def save_profile(data: s.ProfileInput, user=Depends(company_user), db=Depends(get_db)):
     row = db.scalar(select(m.Profile).where(m.Profile.user_id == user.id))
     row.data = data.model_dump(mode="json")
     audit(db, user.id, "profile.updated", row.id)
@@ -51,17 +51,17 @@ def save_profile(data: s.ProfileInput, user=Depends(candidate_user), db=Depends(
 
 
 @router.get("/resumes")
-def resumes(user=Depends(candidate_user), db=Depends(get_db)):
+def resumes(user=Depends(company_user), db=Depends(get_db)):
     return [
         public(row)
         for row in db.scalars(
-            select(m.Resume).where(m.Resume.user_id == user.id).order_by(m.Resume.created_at.desc())
+        select(m.Resume).where(m.Resume.user_id == user.id, m.Resume.deleted_at.is_(None)).order_by(m.Resume.created_at.desc())
         ).all()
     ]
 
 
 @router.post("/resumes", status_code=201)
-def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db=Depends(get_db)):
+def upload_resume(file: UploadFile = File(...), user=Depends(company_user), db=Depends(get_db)):
     filename = Path((file.filename or "resume.txt").replace("\\", "/")).name[:255]
     attempt = m.ResumeParseAttempt(user_id=user.id, filename=filename, status="RUNNING", parser_version=PARSER_VERSION)
     db.add(attempt)
@@ -87,7 +87,7 @@ def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db
     key = uuid4().hex
     storage.put(key, content)
     try:
-        first = db.scalar(select(m.Resume.id).where(m.Resume.user_id == user.id)) is None
+        first = db.scalar(select(m.Resume.id).where(m.Resume.user_id == user.id, m.Resume.deleted_at.is_(None))) is None
         row = m.Resume(
             user_id=user.id,
             name=Path(filename).stem,
@@ -110,7 +110,7 @@ def upload_resume(file: UploadFile = File(...), user=Depends(candidate_user), db
 
 
 @router.patch("/resumes/{resume_id}")
-def update_resume(resume_id: str, data: s.ResumeUpdate, user=Depends(candidate_user), db=Depends(get_db)):
+def update_resume(resume_id: str, data: s.ResumeUpdate, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
     if data.is_default:
         db.execute(update(m.Resume).where(m.Resume.user_id == user.id).values(is_default=False))
@@ -130,7 +130,7 @@ def update_resume(resume_id: str, data: s.ResumeUpdate, user=Depends(candidate_u
 
 
 @router.post("/resumes/{resume_id}/reparse")
-def reparse_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def reparse_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
     if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
@@ -156,7 +156,7 @@ def reparse_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_
 
 
 @router.get("/resumes/{resume_id}/download")
-def download_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def download_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
     if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
@@ -170,7 +170,7 @@ def download_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get
 
 
 @router.post("/resumes/{resume_id}/download-link")
-def resume_download_link(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def resume_download_link(resume_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
     if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
@@ -189,22 +189,34 @@ def download_resume_by_token(token: str, db=Depends(get_db)):
     except (jwt.PyJWTError, ValueError, TypeError):
         raise HTTPException(404, "Download link is invalid or expired") from None
     row = db.scalar(select(m.Resume).where(m.Resume.id == payload.get("resume"), m.Resume.user_id == payload.get("sub")))
-    if not row or not storage.exists(row.storage_key):
+    if not row or row.deleted_at or not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is unavailable")
     from urllib.parse import quote
     return Response(storage.get(row.storage_key), media_type="application/octet-stream", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}"})
 
 
 @router.delete("/resumes/{resume_id}")
-def delete_resume(resume_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def delete_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Resume, resume_id, user.id)
-    key = row.storage_key
-    cleanup = storage_cleanup.enqueue(db, key, "resume_deleted")
+    if row.deleted_at:
+        return {"ok": True}
     audit(db, user.id, "resume.deleted", row.id)
-    db.delete(row)
+    row.deleted_at = m.utcnow()
+    row.archived = True
     db.commit()
-    storage_cleanup.process(db, cleanup.id)
     return {"ok": True}
+
+
+@router.post("/resumes/{resume_id}/restore")
+def restore_resume(resume_id: str, user=Depends(company_user), db=Depends(get_db)):
+    row = owned(db, m.Resume, resume_id, user.id)
+    if not row.deleted_at:
+        return {"ok": True, "restored": False}
+    row.deleted_at = None
+    row.archived = False
+    audit(db, user.id, "resume.restored", row.id)
+    db.commit()
+    return {"ok": True, "restored": True}
 
 
 def validate_role_links(db, user_id, data):
@@ -219,7 +231,7 @@ def validate_role_links(db, user_id, data):
 
 
 @router.get("/roles")
-def roles(user=Depends(candidate_user), db=Depends(get_db)):
+def roles(user=Depends(company_user), db=Depends(get_db)):
     return [
         public(row)
         for row in db.scalars(select(m.Role).where(m.Role.user_id == user.id).order_by(m.Role.created_at)).all()
@@ -227,12 +239,12 @@ def roles(user=Depends(candidate_user), db=Depends(get_db)):
 
 
 @router.get("/roles/{role_id}")
-def get_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def get_role(role_id: str, user=Depends(company_user), db=Depends(get_db)):
     return public(owned(db, m.Role, role_id, user.id))
 
 
 @router.get("/roles/{role_id}/skills-gap")
-def role_skills_gap(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def role_skills_gap(role_id: str, user=Depends(company_user), db=Depends(get_db)):
     role = owned(db, m.Role, role_id, user.id)
     resume = db.get(m.Resume, role.resume_id) if role.resume_id else None
     required = role.config.get("required_skills", []) or role.config.get("keywords", [])
@@ -244,7 +256,7 @@ def role_skills_gap(role_id: str, user=Depends(candidate_user), db=Depends(get_d
 
 
 @router.post("/roles", status_code=201)
-def create_role(data: s.RoleInput, user=Depends(candidate_user), db=Depends(get_db)):
+def create_role(data: s.RoleInput, user=Depends(company_user), db=Depends(get_db)):
     validate_role_links(db, user.id, data)
     row = m.Role(user_id=user.id, **data.model_dump())
     db.add(row)
@@ -255,7 +267,7 @@ def create_role(data: s.RoleInput, user=Depends(candidate_user), db=Depends(get_
 
 
 @router.put("/roles/{role_id}")
-def update_role(role_id: str, data: s.RoleInput, user=Depends(candidate_user), db=Depends(get_db)):
+def update_role(role_id: str, data: s.RoleInput, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Role, role_id, user.id)
     validate_role_links(db, user.id, data)
     for key, value in data.model_dump().items():
@@ -266,7 +278,7 @@ def update_role(role_id: str, data: s.RoleInput, user=Depends(candidate_user), d
 
 
 @router.post("/roles/{role_id}/duplicate", status_code=201)
-def duplicate_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def duplicate_role(role_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Role, role_id, user.id)
     duplicate = m.Role(
         user_id=user.id,
@@ -281,14 +293,14 @@ def duplicate_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db
 
 
 @router.post("/roles/{role_id}/run", status_code=202)
-def run_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def run_role(role_id: str, user=Depends(company_user), db=Depends(get_db)):
     run = enqueue_run(db, user.id, role_id)
     db.commit()
     return public(run)
 
 
 @router.delete("/roles/{role_id}")
-def delete_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def delete_role(role_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Role, role_id, user.id)
     audit(db, user.id, "role.deleted", row.id)
     # Pending jobs belonging to deleted runs must be cancelled before cascading the role.
@@ -300,12 +312,12 @@ def delete_role(role_id: str, user=Depends(candidate_user), db=Depends(get_db)):
 
 
 @router.get("/sources")
-def sources(user=Depends(candidate_user), db=Depends(get_db)):
+def sources(user=Depends(company_user), db=Depends(get_db)):
     return [public(row) for row in db.scalars(select(m.Source).where(m.Source.user_id == user.id)).all()]
 
 
 @router.post("/sources", status_code=201)
-def create_source(data: s.SourceInput, user=Depends(candidate_user), db=Depends(get_db)):
+def create_source(data: s.SourceInput, user=Depends(company_user), db=Depends(get_db)):
     row = m.Source(
         user_id=user.id, status="UNTESTED" if data.adapter in {"greenhouse", "lever"} else "MANUAL", **data.model_dump()
     )
@@ -317,7 +329,7 @@ def create_source(data: s.SourceInput, user=Depends(candidate_user), db=Depends(
 
 
 @router.put("/sources/{source_id}")
-def update_source(source_id: str, data: s.SourceInput, user=Depends(candidate_user), db=Depends(get_db)):
+def update_source(source_id: str, data: s.SourceInput, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Source, source_id, user.id)
     for key, value in data.model_dump().items():
         setattr(row, key, value)
@@ -328,7 +340,7 @@ def update_source(source_id: str, data: s.SourceInput, user=Depends(candidate_us
 
 
 @router.post("/sources/{source_id}/test")
-def test_source(source_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def test_source(source_id: str, user=Depends(company_user), db=Depends(get_db)):
     from backend.adapters import SourceUnavailable, adapter_for
     from backend.services import quota
 
@@ -348,7 +360,7 @@ def test_source(source_id: str, user=Depends(candidate_user), db=Depends(get_db)
 
 
 @router.delete("/sources/{source_id}")
-def delete_source(source_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+def delete_source(source_id: str, user=Depends(company_user), db=Depends(get_db)):
     row = owned(db, m.Source, source_id, user.id)
     for role in db.scalars(select(m.Role).where(m.Role.user_id == user.id)).all():
         role.config = {
@@ -361,13 +373,13 @@ def delete_source(source_id: str, user=Depends(candidate_user), db=Depends(get_d
 
 
 @router.get("/matching")
-def matching_config(user=Depends(candidate_user), db=Depends(get_db)):
+def matching_config(user=Depends(company_user), db=Depends(get_db)):
     row = db.scalar(select(m.MatchingConfig).where(m.MatchingConfig.user_id == user.id))
     return {"weights": row.weights}
 
 
 @router.put("/matching")
-def save_matching(data: s.Weights, user=Depends(candidate_user), db=Depends(get_db)):
+def save_matching(data: s.Weights, user=Depends(company_user), db=Depends(get_db)):
     row = db.scalar(select(m.MatchingConfig).where(m.MatchingConfig.user_id == user.id))
     row.weights = data.weights
     audit(db, user.id, "matching.updated", row.id)
@@ -376,7 +388,7 @@ def save_matching(data: s.Weights, user=Depends(candidate_user), db=Depends(get_
 
 
 def register_resource(path, model, schema):
-    def list_items(user=Depends(candidate_user), db=Depends(get_db)):
+    def list_items(user=Depends(company_user), db=Depends(get_db)):
         return [
             public(row)
             for row in db.scalars(
@@ -384,7 +396,7 @@ def register_resource(path, model, schema):
             ).all()
         ]
 
-    def create_item(data, user=Depends(candidate_user), db=Depends(get_db)):
+    def create_item(data, user=Depends(company_user), db=Depends(get_db)):
         values = data.model_dump()
         if model is m.Contact and "follow_up_at" in values:
             values["follow_up_at"] = utc_naive(values["follow_up_at"])
@@ -397,7 +409,7 @@ def register_resource(path, model, schema):
         db.commit()
         return public(row)
 
-    def update_item(object_id: str, data, user=Depends(candidate_user), db=Depends(get_db)):
+    def update_item(object_id: str, data, user=Depends(company_user), db=Depends(get_db)):
         row = owned(db, model, object_id, user.id)
         values = data.model_dump()
         if model is m.Contact and "follow_up_at" in values:
@@ -410,7 +422,7 @@ def register_resource(path, model, schema):
         db.commit()
         return public(row)
 
-    def delete_item(object_id: str, user=Depends(candidate_user), db=Depends(get_db)):
+    def delete_item(object_id: str, user=Depends(company_user), db=Depends(get_db)):
         row = owned(db, model, object_id, user.id)
         audit(db, user.id, path + ".deleted", row.id)
         db.delete(row)

@@ -171,8 +171,10 @@ def test_consent_history_is_tenant_isolated(client, user):
 
 def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db):
     assert client.get("/api/admin/analytics/retention").status_code == 403
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
+    db.commit()
     account = db.get(m.User, user["id"])
-    account.is_admin = True
     db.add(m.Audit(user_id=account.id, action="product.dashboard.viewed", target_id=account.id, detail={}, created_at=m.utcnow() - timedelta(days=1)))
     db.add(m.Audit(user_id=account.id, action="product.jobs.search", target_id=account.id, detail={}, created_at=m.utcnow()))
     db.commit()
@@ -183,8 +185,8 @@ def test_admin_retention_analytics_is_aggregate_and_admin_only(client, user, db)
 
 def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, db):
     assert client.get("/api/admin/privacy/retention-eligibility").status_code == 403
-    account = db.get(m.User, user["id"])
-    account.is_admin = True
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
     result = client.get("/api/admin/privacy/retention-eligibility")
     assert result.status_code == 200
@@ -194,8 +196,8 @@ def test_admin_retention_eligibility_is_read_only_and_admin_only(client, user, d
 
 def test_admin_legal_hold_lifecycle(client, user, db):
     assert client.get("/api/admin/privacy/legal-holds").status_code == 403
-    account = db.get(m.User, user["id"])
-    account.is_admin = True
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "super_admin", is_primary=True)
     db.commit()
     created = client.post("/api/admin/privacy/legal-holds", json={"subject_type": "USER", "subject_id": user["id"], "reason": "Open investigation"})
     assert created.status_code == 201
@@ -344,7 +346,9 @@ def test_resume_upload_encrypted_corrected_and_download(client, user, db):
     response = client.patch(f"/api/resumes/{data['id']}", json={"parsed": {"years_experience": 5}})
     assert response.json()["parsed"]["years_experience"] == 5
     assert client.delete(f"/api/resumes/{data['id']}").status_code == 200
-    assert not (settings().storage_path / resume.storage_key).exists()
+    db.refresh(resume)
+    assert resume.deleted_at is not None
+    assert resume.archived is True
 
 
 def test_signed_resume_download_link_is_short_lived_and_authorized(client, user):
