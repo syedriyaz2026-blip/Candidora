@@ -24,7 +24,8 @@ export function AgencyDashboard() {
   }, [pipeline.data]);
   const { act, busy } = useAction();
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "" });
+  const emptyForm = { title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "", round1_mode: "VIRTUAL" };
+  const [form, setForm] = useState(emptyForm);
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
   const [inviteEmail, setInviteEmail] = useState("");
@@ -59,7 +60,7 @@ export function AgencyDashboard() {
           <form className="form-grid" onSubmit={(event) => { event.preventDefault(); act(async () => {
             const verified = profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED";
             await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean), salary_min: form.salary_min === "" ? null : Number(form.salary_min), salary_max: form.salary_max === "" ? null : Number(form.salary_max), experience_min: form.experience_min === "" ? null : Number(form.experience_min), experience_max: form.experience_max === "" ? null : Number(form.experience_max), vacancies: form.vacancies === "" ? null : Number(form.vacancies), application_deadline: form.application_deadline ? new Date(form.application_deadline).toISOString() : null, submit_for_review: verified });
-            setForm({ title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "" });
+            setForm(emptyForm);
             setCreating(false); jobs.reload();
           }, "Job submitted for review"); }}>
             <Field label="Job title"><input required minLength={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
@@ -73,6 +74,7 @@ export function AgencyDashboard() {
             <Field label="Experience years"><div className="inline-actions"><input aria-label="Minimum experience" type="number" min="0" max="70" step="0.5" placeholder="Min" value={form.experience_min} onChange={(e) => setForm({ ...form, experience_min: e.target.value })} /><input aria-label="Maximum experience" type="number" min="0" max="70" step="0.5" placeholder="Max" value={form.experience_max} onChange={(e) => setForm({ ...form, experience_max: e.target.value })} /></div></Field>
             <Field label="Openings"><input type="number" min="1" value={form.vacancies} onChange={(e) => setForm({ ...form, vacancies: e.target.value })} /></Field>
             <Field label="Application deadline" hint="Your local time"><input type="datetime-local" value={form.application_deadline} onChange={(e) => setForm({ ...form, application_deadline: e.target.value })} /></Field>
+            <Field label="Round 1 format" hint="This is shown to candidates before scheduling"><select value={form.round1_mode} onChange={(e) => setForm({ ...form, round1_mode: e.target.value })}><option value="VIRTUAL">Virtual interview</option><option value="AI">AI screening</option></select></Field>
             <Field label="Description"><textarea required minLength={20} rows={6} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
             <Button type="submit" busy={busy}>{profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED" ? "Submit for review" : "Save draft"}</Button>
           </form>
