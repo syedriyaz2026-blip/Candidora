@@ -88,6 +88,20 @@ def current_agency(db, user, require_approved=False):
     return agency, membership
 
 
+def ensure_agency_job_authorized(db, job, agency_id):
+    """Enforce client authorization before an agency sees company candidate data."""
+    if job.organization_id and not db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.client_organization_id == job.organization_id,
+            m.ClientContract.agency_id == agency_id,
+            m.ClientContract.status == "ACTIVE",
+            (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
+        )
+    ):
+        raise HTTPException(403, "An active agency-company authorization is required for this job")
+    return job
+
+
 def job_values(data: s.AgencyJobInput):
     deadline = data.application_deadline
     if deadline and deadline.tzinfo:
@@ -463,6 +477,7 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         .where(m.Job.agency_id == agency.id)
         .order_by(m.Application.updated_at.desc())
     ).all()
+    rows = [row for row in rows if ensure_agency_job_authorized(db, db.get(m.Job, row.job_id), agency.id)]
     result = []
     for row in rows:
         match = db.scalar(
@@ -514,6 +529,7 @@ def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
     )
     if not job:
         raise HTTPException(404, "Job not found")
+    ensure_agency_job_authorized(db, job, agency.id)
     applications = db.scalars(
         select(m.Application).where(m.Application.job_id == job.id).order_by(m.Application.updated_at.desc())
     ).all()
@@ -619,6 +635,7 @@ def move_application_stage(
     job = db.get(m.Job, application.job_id) if application else None
     if not application or not job or not job.agency_id:
         raise HTTPException(404, "Application not found")
+    ensure_agency_job_authorized(db, job, job.agency_id)
     agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
     if application.status in {"REJECTED", "WITHDRAWN", "HIRED"}:
         raise HTTPException(409, "Terminal applications cannot move to another recruitment stage")
@@ -669,6 +686,7 @@ def decide_application(
     job = db.get(m.Job, application.job_id)
     if not job or not job.agency_id:
         raise HTTPException(404, "Application not found")
+    ensure_agency_job_authorized(db, job, job.agency_id)
     agency_membership(db, user, job.agency_id)
     if (
         data.status in {"REJECTED", "INTERVIEW_APPROVED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED", "HIRED"}
