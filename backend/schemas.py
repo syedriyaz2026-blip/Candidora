@@ -471,6 +471,12 @@ class AgencyJobInput(Input):
     required_qualifications: str = Field(default="", max_length=20000)
     mandatory_skills: list[str] = Field(default_factory=list, max_length=100)
     preferred_skills: list[str] = Field(default_factory=list, max_length=100)
+    mandatory_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(
+        default_factory=dict, max_length=100
+    )
+    preferred_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(
+        default_factory=dict, max_length=100
+    )
     education: str = Field(default="", max_length=5000)
     certifications: list[str] = Field(default_factory=list, max_length=100)
     vacancies: int | None = Field(default=None, ge=1, le=100000)

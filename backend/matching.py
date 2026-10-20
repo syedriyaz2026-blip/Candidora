@@ -2,6 +2,16 @@ from backend.resume_parser import contains, extract_skills
 
 ENGINE_VERSION = "rules-v2"
 
+_PROFICIENCY_RANK = {"beginner": 1, "intermediate": 2, "advanced": 3, "expert": 4}
+
+
+def _candidate_skill_evidence(value):
+    if isinstance(value, dict):
+        name = str(value.get("name") or value.get("skill") or "").strip()
+        level = str(value.get("proficiency") or value.get("level") or "").casefold()
+        return name, _PROFICIENCY_RANK.get(level, 2)
+    return str(value).strip(), 2
+
 
 def analyze_job_description(job):
     """Normalize job requirements without inferring facts that are not in the posting."""
@@ -25,6 +35,8 @@ def analyze_job_description(job):
         "responsibilities": getattr(job, "responsibilities", "") or "",
         "education": education,
         "certifications": certifications,
+        "mandatory_skill_proficiency": details.get("mandatory_skill_proficiency", {}),
+        "preferred_skill_proficiency": details.get("preferred_skill_proficiency", {}),
         "experience_min": details.get("experience_min"),
         "experience_max": details.get("experience_max"),
         "work_mode": details.get("work_mode"),
@@ -38,7 +50,12 @@ def estimate(job, profile, resume, config, weights):
     """Unknown criteria do not earn points; weights are renormalized across known criteria."""
     text = f"{job.title}\n{job.description}"
     candidate_values = profile.get("skills", []) + resume.get("skills", []) + resume.get("tools", [])
-    candidate = {s.casefold() for s in candidate_values}
+    candidate = {}
+    for value in candidate_values:
+        name, level = _candidate_skill_evidence(value)
+        if name:
+            candidate[name.casefold()] = max(level, candidate.get(name.casefold(), 0))
+    details = job.details or {}
     requirements = getattr(job, "requirements", None) or analyze_job_description(job)
     required = list(
         dict.fromkeys(
@@ -48,13 +65,25 @@ def estimate(job, profile, resume, config, weights):
         )
     )
     preferred = list(dict.fromkeys(requirements.get("preferred_skills", [])))
+    mandatory_levels = requirements.get("mandatory_skill_proficiency", {}) or details.get(
+        "mandatory_skill_proficiency", {}
+    )
+    preferred_levels = requirements.get("preferred_skill_proficiency", {}) or details.get(
+        "preferred_skill_proficiency", {}
+    )
     matched = [s for s in required if s.casefold() in candidate]
     missing = [s for s in required if s.casefold() not in candidate]
     preferred_matched = [s for s in preferred if s.casefold() in candidate]
-    details = job.details or {}
     concerns, components = [], dict.fromkeys(weights)
     if required:
-        components["skills"] = round(100 * len(matched) / len(required), 1)
+        skill_points = 0.0
+        for skill in required:
+            actual = candidate.get(skill.casefold())
+            if actual is None:
+                continue
+            requested = _PROFICIENCY_RANK.get(str(mandatory_levels.get(skill, "")).casefold(), 2)
+            skill_points += min(1.0, actual / requested)
+        components["skills"] = round(100 * skill_points / len(required), 1)
     years = resume.get("years_experience")
     years = profile.get("experience") if years is None else years
     minimum = details.get("experience_min")
@@ -94,6 +123,9 @@ def estimate(job, profile, resume, config, weights):
         evidence.append("Matched mandatory skills: " + ", ".join(matched))
     if preferred_matched:
         evidence.append("Matched preferred skills: " + ", ".join(preferred_matched))
+    proficiency_requirements = {**mandatory_levels, **preferred_levels}
+    if proficiency_requirements:
+        evidence.append("Proficiency requirements recorded for: " + ", ".join(sorted(proficiency_requirements)))
     if years is not None and minimum is not None:
         evidence.append(f"Experience evidence: {years:g} years reported against {minimum:g} requested")
     return {
