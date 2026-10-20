@@ -319,6 +319,7 @@ class Application(Owned, Base):
     match_decision: Mapped[str | None] = mapped_column(String(40), index=True)
     match_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     matched_job_version: Mapped[int | None] = mapped_column(Integer)
+    review_due_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
     applied_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 

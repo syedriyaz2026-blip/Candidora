@@ -62,7 +62,37 @@ def tick(db):
     publish_interview_reminders(db)
     enforce_product_event_retention(db)
     handle_job_expiry(db, now)
+    expire_application_review_sla(db, now)
     return runs
+
+
+def expire_application_review_sla(db, now=None):
+    """Close mid-match applications that exceeded the transparent review SLA."""
+    now = now or m.utcnow()
+    rows = db.scalars(
+        select(m.Application).where(
+            m.Application.review_due_at.is_not(None),
+            m.Application.review_due_at <= now,
+            m.Application.status == "SHORTLISTED",
+            m.Application.match_decision == "ELIGIBLE_FOR_REVIEW",
+        )
+    ).all()
+    if not rows:
+        return 0
+    from backend.services import event, notify
+
+    for application in rows:
+        event(db, application, "REJECTED", "Recruiter review SLA expired without a decision.")
+        notify(
+            db,
+            application.user_id,
+            "Application review closed",
+            "The recruiter review window expired before a decision was recorded.",
+            f"/applications/{application.id}",
+            "application",
+        )
+    db.commit()
+    return len(rows)
 
 
 def handle_job_expiry(db, now=None):

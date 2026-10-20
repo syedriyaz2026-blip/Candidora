@@ -334,6 +334,8 @@ def create_application(db, user_id, job_id, role_id):
     application.match_decision = (match.explanation or {}).get("eligibility_decision")
     application.match_snapshot = dict(match.explanation or {})
     application.matched_job_version = job.requirements_version
+    if application.match_decision == "ELIGIBLE_FOR_REVIEW":
+        application.review_due_at = m.utcnow() + timedelta(days=3)
     event(
         db,
         application,
