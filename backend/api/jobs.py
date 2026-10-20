@@ -260,10 +260,11 @@ def application_view(db, row, detailed=False):
     result["job"] = public(db.get(m.Job, row.job_id))
     result["role"] = public(db.get(m.Role, row.role_id))
     match = db.scalar(select(m.Match).where(m.Match.job_id == row.job_id, m.Match.role_id == row.role_id))
-    result["score"] = match.score if match else None
-    result["match"] = public(match) if match else None
-    if match and isinstance(match.explanation, dict):
-        result["eligibility_decision"] = match.explanation.get("eligibility_decision", "MANUAL_REVIEW")
+    snapshot = row.match_snapshot if row.match_snapshot else (match.explanation if match else None)
+    result["score"] = row.match_score if row.match_score is not None else (match.score if match else None)
+    result["match"] = {**public(match), "score": row.match_score, "explanation": snapshot} if match else None
+    if isinstance(snapshot, dict):
+        result["eligibility_decision"] = row.match_decision or snapshot.get("eligibility_decision", "MANUAL_REVIEW")
     else:
         result["eligibility_decision"] = "MANUAL_REVIEW"
     stage = db.get(m.RecruitmentStage, row.stage_id) if row.stage_id else None

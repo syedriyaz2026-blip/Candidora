@@ -334,7 +334,16 @@ def create_application(db, user_id, job_id, role_id):
     application.match_decision = (match.explanation or {}).get("eligibility_decision")
     application.match_snapshot = dict(match.explanation or {})
     application.matched_job_version = job.requirements_version
-    event(db, application, "SHORTLISTED", "Added to the application center. No external submission made.")
+    decision = application.match_decision
+    initial_status = "SHORTLISTED" if decision in {"ELIGIBLE_FOR_REVIEW", "AUTO_SHORTLIST_RECOMMENDATION"} else decision
+    event(
+        db,
+        application,
+        initial_status,
+        "Added to the application center. No external submission made."
+        if initial_status == "SHORTLISTED"
+        else "Matching requires human review before submission.",
+    )
     from backend.workflow_engine import trigger_workflows
 
     trigger_workflows(
