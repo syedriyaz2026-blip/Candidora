@@ -1,6 +1,7 @@
 from sqlalchemy import select
 
 from backend import models as m
+from backend import schemas as s
 
 
 def register_company(client, db):
@@ -78,3 +79,17 @@ def test_performance_cycle_rejects_timezone_naive_dates(client, db):
         "ends_at": "2026-12-31T00:00:00",
     })
     assert response.status_code == 422
+
+
+def test_hr_temporal_inputs_require_timezone():
+    invalid = [
+        lambda: s.ExitCaseInput(last_working_day="2026-12-01T00:00:00"),
+        lambda: s.EmployeeDocumentInput(document_type="ID", storage_key="private/id", expires_at="2026-12-01T00:00:00"),
+        lambda: s.AttendanceInput(work_date="2026-12-01T00:00:00"),
+    ]
+    for factory in invalid:
+        try:
+            factory()
+        except ValueError:
+            continue
+        raise AssertionError("Expected timezone validation to reject naive HR timestamp")

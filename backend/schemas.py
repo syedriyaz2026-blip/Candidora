@@ -121,6 +121,12 @@ class ExitCaseInput(Input):
     last_working_day: datetime | None = None
     checklist: dict = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_last_working_day(self):
+        if self.last_working_day is not None and self.last_working_day.tzinfo is None:
+            raise ValueError("Last working day must include a timezone")
+        return self
+
 
 class EmployeeDocumentInput(Input):
     document_type: str = Field(min_length=2, max_length=50)
@@ -128,12 +134,24 @@ class EmployeeDocumentInput(Input):
     expires_at: datetime | None = None
     metadata_json: dict = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_expiry(self):
+        if self.expires_at is not None and self.expires_at.tzinfo is None:
+            raise ValueError("Document expiry must include a timezone")
+        return self
+
 
 class AttendanceInput(Input):
     work_date: datetime
     status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"] = "PRESENT"
     hours: float = Field(default=0, ge=0, le=24)
     note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def validate_work_date(self):
+        if self.work_date.tzinfo is None:
+            raise ValueError("Attendance date must include a timezone")
+        return self
 
 
 class StatusDecisionInput(Input):
