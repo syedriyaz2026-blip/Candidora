@@ -76,6 +76,8 @@ def test_approval_requester_cannot_decide_own_request(client, db):
     assert approval.status == "PENDING"
 
 
+
+
 def test_payroll_period_rejects_invalid_range(client, db):
     register_company(client, db)
     response = client.post("/api/people/payroll/runs", json={

@@ -706,6 +706,8 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(require_
         raise HTTPException(422, "A cancellation reason is required")
     if case.status in {"COMPLETED", "CANCELLED"}:
         raise HTTPException(409, "Exit case is already closed")
+    if data.decision == "COMPLETED" and case.status != "SETTLEMENT_READY":
+        raise HTTPException(409, "Exit settlement must be calculated before completion")
     case.status = data.decision
     if data.decision == "COMPLETED":
         employee.status = "EXITED"
