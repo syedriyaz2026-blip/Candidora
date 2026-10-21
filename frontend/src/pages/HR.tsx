@@ -9,6 +9,7 @@ import { PerformanceReviewQueue } from "../components/PerformanceReviewQueue";
 import { SelfServiceExitRequest } from "../components/SelfServiceExitRequest";
 import { AttendanceReport } from "../components/AttendanceReport";
 import { EmployeeDirectory } from "../components/EmployeeDirectory";
+import { EmployeeProfileEditor } from "../components/EmployeeProfileEditor";
 import { SelfServiceLeaveBalances } from "../components/SelfServiceLeaveBalances";
 import { LeaveBalanceReport } from "../components/LeaveBalanceReport";
 import { SelfServiceSettlement } from "../components/SelfServiceSettlement";
@@ -80,6 +81,7 @@ export function HRWorkspace() {
     <PerformanceReviewQueue visible={tab === "performance"} />
     <AttendanceReport visible={tab === "reports"} />
     <EmployeeDirectory visible={tab === "people"} />
+    <EmployeeProfileEditor visible={tab === "people"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />
     <SelfServiceSettlement visible={tab === "self"} />
