@@ -93,3 +93,16 @@ def test_hr_temporal_inputs_require_timezone():
         except ValueError:
             continue
         raise AssertionError("Expected timezone validation to reject naive HR timestamp")
+
+
+def test_leave_days_cannot_exceed_date_range():
+    try:
+        s.LeaveRequestInput(
+            policy_id="policy",
+            start_date="2026-12-01T00:00:00+05:30",
+            end_date="2026-12-01T00:00:00+05:30",
+            days=2,
+        )
+    except ValueError:
+        return
+    raise AssertionError("Expected leave day count validation to reject an oversized request")

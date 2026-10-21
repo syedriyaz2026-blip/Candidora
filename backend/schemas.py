@@ -67,6 +67,9 @@ class LeaveRequestInput(Input):
             raise ValueError("Leave dates must include a timezone")
         if self.end_date < self.start_date:
             raise ValueError("Leave end date must be on or after its start date")
+        available_days = (self.end_date.date() - self.start_date.date()).days + 1
+        if self.days > available_days:
+            raise ValueError("Leave days cannot exceed the selected date range")
         return self
 
 
