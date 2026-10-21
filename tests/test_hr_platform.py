@@ -123,3 +123,11 @@ def test_onboarding_requires_completed_checklist():
         except ValueError:
             continue
         raise AssertionError("Expected onboarding completion to require a complete checklist")
+
+
+def test_salary_effective_date_requires_timezone():
+    try:
+        s.SalaryInput(components={"basic": 1}, effective_from="2026-12-01T00:00:00")
+    except ValueError:
+        return
+    raise AssertionError("Expected salary effective date validation to reject naive timestamps")

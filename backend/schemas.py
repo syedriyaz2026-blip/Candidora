@@ -98,6 +98,12 @@ class SalaryInput(Input):
     components: dict[str, float] = Field(default_factory=dict)
     effective_from: datetime
 
+    @model_validator(mode="after")
+    def validate_effective_date(self):
+        if self.effective_from.tzinfo is None:
+            raise ValueError("Salary effective date must include a timezone")
+        return self
+
 
 class PerformanceReviewInput(Input):
     goals: dict = Field(default_factory=dict)
