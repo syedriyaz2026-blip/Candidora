@@ -60,7 +60,10 @@ def workforce_report(user=Depends(require_permission("reports.read")), db=Depend
     status_rows = db.execute(select(m.Employee.status, func.count()).where(m.Employee.organization_id == organization_id).group_by(m.Employee.status)).all()
     leave_rows = db.execute(select(m.LeaveRequest.status, func.count()).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).where(m.Employee.organization_id == organization_id).group_by(m.LeaveRequest.status)).all()
     payroll_rows = db.execute(select(m.PayrollRun.status, func.count()).where(m.PayrollRun.organization_id == organization_id).group_by(m.PayrollRun.status)).all()
-    return {"employee_status": {status: count for status, count in status_rows}, "leave_status": {status: count for status, count in leave_rows}, "payroll_status": {status: count for status, count in payroll_rows}}
+    job_rows = db.execute(select(m.Job.lifecycle_status, func.count()).where(m.Job.organization_id == organization_id).group_by(m.Job.lifecycle_status)).all()
+    application_rows = db.execute(select(m.Application.status, func.count()).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id).group_by(m.Application.status)).all()
+    offer_rows = db.execute(select(m.Offer.status, func.count()).join(m.Application, m.Application.id == m.Offer.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id).group_by(m.Offer.status)).all()
+    return {"employee_status": {status: count for status, count in status_rows}, "leave_status": {status: count for status, count in leave_rows}, "payroll_status": {status: count for status, count in payroll_rows}, "job_lifecycle": {status: count for status, count in job_rows}, "application_status": {status: count for status, count in application_rows}, "offer_status": {status: count for status, count in offer_rows}}
 
 @router.get("/launch-readiness")
 def launch_readiness(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
