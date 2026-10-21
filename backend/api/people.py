@@ -133,7 +133,7 @@ def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=D
     values = data.model_dump(exclude_unset=True)
     requested_status = values.get("status")
     if requested_status and requested_status != row.status:
-        allowed = {"ONBOARDING": {"ACTIVE", "EXIT_PENDING"}, "ACTIVE": {"EXIT_PENDING"}, "EXIT_PENDING": {"ACTIVE", "EXITED"}, "EXITED": set()}
+        allowed = {"ONBOARDING": {"EXIT_PENDING"}, "ACTIVE": {"EXIT_PENDING"}, "EXIT_PENDING": {"ACTIVE", "EXITED"}, "EXITED": set()}
         if requested_status not in allowed.get(row.status, set()):
             raise HTTPException(409, f"Invalid employee status transition: {row.status} to {requested_status}")
         if requested_status == "EXITED" and not db.scalar(select(m.ExitCase.id).where(m.ExitCase.employee_id == row.id, m.ExitCase.status == "COMPLETED")):
