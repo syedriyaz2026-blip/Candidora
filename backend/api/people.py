@@ -40,7 +40,8 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
     hires = db.scalar(select(func.count()).select_from(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id, m.Application.status == "OFFER_ACCEPTED")) or 0
     payroll_records = bool(db.scalar(select(func.count()).select_from(m.PayrollRun).where(m.PayrollRun.organization_id == organization_id)) or 0)
     compliance_records = bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) or 0)
-    return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs, "active_jobs": active_jobs, "applications": applications, "offers": offers, "hires": hires}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": employee_count > 0, "payroll_records": payroll_records, "compliance_records": compliance_records}}
+    retention_policies = bool(db.scalar(select(func.count()).select_from(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id)) or 0)
+    return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs, "active_jobs": active_jobs, "applications": applications, "offers": offers, "hires": hires}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": employee_count > 0, "payroll_records": payroll_records, "compliance_records": compliance_records, "retention_policies": retention_policies}}
 
 @router.get("/audit")
 def hr_audit(limit: int = Query(default=200, ge=1, le=1000), offset: int = Query(default=0, ge=0), action: str | None = Query(default=None, min_length=1, max_length=100), user=Depends(require_permission("audit.read")), db=Depends(get_db)):
@@ -156,6 +157,7 @@ def launch_readiness(user=Depends(require_permission("reports.read")), db=Depend
         "rbac_and_audit": True,
         "employee_lifecycle": bool(db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) or 0),
         "compliance_records": bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) or 0),
+        "retention_policies": bool(db.scalar(select(func.count()).select_from(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id)) or 0),
         "staging_deployment": bool(launch_controls.get("staging_deployment", {}).get("complete")),
         "legal_signoff": bool(launch_controls.get("legal_signoff", {}).get("complete")),
         "external_penetration_test": bool(launch_controls.get("external_penetration_test", {}).get("complete")),

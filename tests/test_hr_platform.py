@@ -23,6 +23,7 @@ def test_launch_evidence_is_recorded_and_revocable(client, db):
     pending = client.get("/api/people/launch-readiness")
     assert pending.status_code == 200
     assert pending.json()["checks"]["legal_signoff"] is False
+    assert pending.json()["checks"]["retention_policies"] is False
 
     recorded = client.patch("/api/people/launch-controls", json={
         "check": "legal_signoff", "complete": True, "evidence": "compliance-signoff-2026-001",
