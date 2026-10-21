@@ -80,6 +80,12 @@ def leave_policies(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True))).all()
     return {"items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in rows]}
 
+@router.post("/leave/policies", status_code=201)
+def create_leave_policy(data: s.LeavePolicyInput, user=Depends(current_user), db=Depends(get_db)):
+    policy = m.LeavePolicy(organization_id=org_id(user), **data.model_dump())
+    db.add(policy); audit(db, user.id, "leave.policy.created", policy.id, name=policy.name); db.commit(); db.refresh(policy)
+    return {"id": policy.id, "name": policy.name, "leave_type": policy.leave_type, "annual_days": policy.annual_days, "requires_approval": policy.requires_approval}
+
 @router.post("/employees/{employee_id}/leave", status_code=201)
 def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(current_user), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
@@ -147,6 +153,19 @@ def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInpu
     review = m.PerformanceReview(employee_id=employee_id, cycle_id=cycle_id, reviewer_id=user.id, **data.model_dump())
     db.add(review); audit(db, user.id, "performance.review.created", review.id, employee_id=employee_id); db.commit(); db.refresh(review)
     return {"id": review.id, "status": review.status}
+
+@router.post("/performance/cycles", status_code=201)
+def create_performance_cycle(data: s.PerformanceCycleInput, user=Depends(current_user), db=Depends(get_db)):
+    if data.ends_at <= data.starts_at:
+        raise HTTPException(422, "Performance cycle end must be after its start")
+    cycle = m.PerformanceCycle(organization_id=org_id(user), **data.model_dump())
+    db.add(cycle); audit(db, user.id, "performance.cycle.created", cycle.id, name=cycle.name); db.commit(); db.refresh(cycle)
+    return {"id": cycle.id, "name": cycle.name, "status": cycle.status, "starts_at": cycle.starts_at.isoformat(), "ends_at": cycle.ends_at.isoformat()}
+
+@router.get("/performance/cycles")
+def performance_cycles(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(select(m.PerformanceCycle).where(m.PerformanceCycle.organization_id == org_id(user)).order_by(m.PerformanceCycle.starts_at.desc())).all()
+    return {"items": [{"id": x.id, "name": x.name, "status": x.status, "starts_at": x.starts_at.isoformat(), "ends_at": x.ends_at.isoformat()} for x in rows]}
 
 @router.get("/employees/{employee_id}/performance")
 def reviews(employee_id: str, user=Depends(current_user), db=Depends(get_db)):

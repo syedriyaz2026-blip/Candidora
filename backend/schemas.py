@@ -48,6 +48,13 @@ class LeaveRequestInput(Input):
     reason: str = Field(default="", max_length=1000)
 
 
+class LeavePolicyInput(Input):
+    name: str = Field(min_length=2, max_length=100)
+    leave_type: str = Field(min_length=2, max_length=40)
+    annual_days: float = Field(ge=0, le=366)
+    requires_approval: bool = True
+
+
 class PayrollRunInput(Input):
     period_start: datetime
     period_end: datetime
@@ -63,6 +70,12 @@ class PerformanceReviewInput(Input):
     goals: dict = Field(default_factory=dict)
     rating: float | None = Field(default=None, ge=0, le=5)
     status: Literal["DRAFT", "SUBMITTED", "ACKNOWLEDGED"] = "DRAFT"
+
+
+class PerformanceCycleInput(Input):
+    name: str = Field(min_length=2, max_length=120)
+    starts_at: datetime
+    ends_at: datetime
 
 
 class ExitCaseInput(Input):
