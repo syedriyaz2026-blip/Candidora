@@ -45,7 +45,7 @@ def members(user=Depends(require_permission("organizations.read")), db=Depends(g
     """Return organization members with their effective primary role for RBAC administration."""
     org_id = organization_for(user)
     rows = db.scalars(select(m.User).where(m.User.organization_id == org_id).order_by(m.User.name, m.User.email)).all()
-    return {"items": [{"id": row.id, "name": row.name, "email": row.email, "active": row.is_active,
+    return {"items": [{"id": row.id, "name": row.name, "email": row.email, "active": row.active,
                        "primary_role": get_user_primary_role(db, row.id)} for row in rows]}
 
 @router.post("/members/{member_id}/role")
