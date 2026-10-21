@@ -478,6 +478,12 @@ def compliance(user=Depends(require_permission("documents.read")), db=Depends(ge
     now = m.utcnow()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "document_type": x.document_type, "status": x.status, "is_expired": bool(x.expires_at and x.expires_at < now and x.status != "REJECTED"), "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in rows]}
 
+@router.get("/compliance/summary")
+def compliance_summary(user=Depends(require_permission("documents.read")), db=Depends(get_db)):
+    rows = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org_id(user))).all()
+    now = m.utcnow()
+    return {"total": len(rows), "verified": sum(x.status == "VERIFIED" for x in rows), "pending": sum(x.status not in {"VERIFIED", "REJECTED"} for x in rows), "rejected": sum(x.status == "REJECTED" for x in rows), "expired": sum(bool(x.expires_at and x.expires_at < now and x.status != "REJECTED") for x in rows)}
+
 @router.post("/documents/{document_id}/verify")
 def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("documents.manage")), db=Depends(get_db)):
     document = db.get(m.EmployeeDocument, document_id)
