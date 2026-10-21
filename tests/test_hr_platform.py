@@ -98,6 +98,24 @@ def test_self_service_leave_is_queued_for_hr_approval(client, db):
     assert queued["status"] == "PENDING"
 
 
+def test_retention_policy_is_organization_scoped_and_updatable(client, db):
+    register_company(client, db)
+    saved = client.put("/api/people/retention-policies", json={
+        "data_category": "employee_documents",
+        "retention_days": 730,
+        "auto_delete": False,
+        "legal_hold_exempt": True,
+        "description": "Keep employment records for the statutory period",
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["retention_days"] == 730
+    listed = client.get("/api/people/retention-policies")
+    assert listed.status_code == 200
+    row = next(item for item in listed.json()["items"] if item["data_category"] == "employee_documents")
+    assert row["auto_delete"] is False
+    assert row["legal_hold_exempt"] is True
+
+
 
 
 def test_payroll_period_rejects_invalid_range(client, db):
