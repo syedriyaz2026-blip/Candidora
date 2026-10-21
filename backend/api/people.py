@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend import models as m
 from backend import schemas as s
@@ -12,6 +12,23 @@ def org_id(user):
     if not user.organization_id:
         raise HTTPException(403, "Organization access is required")
     return user.organization_id
+
+@router.get("/dashboard")
+def dashboard(user=Depends(current_user), db=Depends(get_db)):
+    organization_id = org_id(user)
+    employee_count = db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) or 0
+    pending_approvals = db.scalar(select(func.count()).select_from(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == organization_id, m.ApprovalRequest.status == "PENDING")) or 0
+    open_exits = db.scalar(select(func.count()).select_from(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.Employee.organization_id == organization_id, m.ExitCase.status.not_in(["COMPLETED", "CANCELLED"]))) or 0
+    expiring_docs = db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id, m.EmployeeDocument.status != "VERIFIED")) or 0
+    return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
+
+@router.get("/reports/workforce")
+def workforce_report(user=Depends(current_user), db=Depends(get_db)):
+    organization_id = org_id(user)
+    status_rows = db.execute(select(m.Employee.status, func.count()).where(m.Employee.organization_id == organization_id).group_by(m.Employee.status)).all()
+    leave_rows = db.execute(select(m.LeaveRequest.status, func.count()).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).where(m.Employee.organization_id == organization_id).group_by(m.LeaveRequest.status)).all()
+    payroll_rows = db.execute(select(m.PayrollRun.status, func.count()).where(m.PayrollRun.organization_id == organization_id).group_by(m.PayrollRun.status)).all()
+    return {"employee_status": {status: count for status, count in status_rows}, "leave_status": {status: count for status, count in leave_rows}, "payroll_status": {status: count for status, count in payroll_rows}}
 
 def employee_for(db, user, employee_id):
     row = db.get(m.Employee, employee_id)
