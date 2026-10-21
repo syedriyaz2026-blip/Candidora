@@ -225,6 +225,17 @@ def leave_requests(user=Depends(require_permission("leave.read")), db=Depends(ge
     ).all()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "policy_id": x.policy_id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat(), "reason": x.reason} for x in rows]}
 
+@router.get("/leave/balances")
+def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+    employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user)).order_by(m.Employee.employee_number)).all()
+    policies = db.scalars(select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True)).order_by(m.LeavePolicy.name)).all()
+    items = []
+    for employee in employees:
+        for policy in policies:
+            used = db.scalar(select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(m.LeaveRequest.employee_id == employee.id, m.LeaveRequest.policy_id == policy.id, m.LeaveRequest.status.in_(["PENDING", "APPROVED"]))) or 0
+            items.append({"employee_id": employee.id, "employee_number": employee.employee_number, "policy_id": policy.id, "policy_name": policy.name, "annual_days": policy.annual_days, "used_days": float(used), "remaining_days": max(0.0, float(policy.annual_days) - float(used))})
+    return {"items": items}
+
 @router.get("/payroll/runs")
 def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.PayrollRun).where(m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc())).all()
