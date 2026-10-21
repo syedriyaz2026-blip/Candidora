@@ -131,3 +131,11 @@ def test_salary_effective_date_requires_timezone():
     except ValueError:
         return
     raise AssertionError("Expected salary effective date validation to reject naive timestamps")
+
+
+def test_exit_case_requires_reason():
+    try:
+        s.ExitCaseInput(reason="")
+    except ValueError:
+        return
+    raise AssertionError("Expected exit case validation to require a reason")

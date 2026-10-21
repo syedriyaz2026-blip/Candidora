@@ -126,7 +126,7 @@ class PerformanceCycleInput(Input):
 
 
 class ExitCaseInput(Input):
-    reason: str = Field(default="", max_length=2000)
+    reason: str = Field(min_length=2, max_length=2000)
     last_working_day: datetime | None = None
     checklist: dict = Field(default_factory=dict)
 
