@@ -190,6 +190,8 @@ def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(ge
 
 @router.post("/payroll/runs", status_code=201)
 def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    if data.period_end < data.period_start:
+        raise HTTPException(422, "Payroll period end must be on or after the start")
     run = m.PayrollRun(organization_id=org_id(user), **data.model_dump())
     db.add(run); audit(db, user.id, "payroll.run.created", run.id, period_end=run.period_end.isoformat()); db.commit(); db.refresh(run)
     return {"id": run.id, "status": run.status}
@@ -202,6 +204,9 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
     if run.status in {"APPROVED", "PAID"}:
         raise HTTPException(409, "Approved or paid payroll cannot be recalculated")
     employee_rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.status.in_(["ACTIVE", "ONBOARDING"]))).all()
+    missing_salary = [employee.employee_number for employee in employee_rows if not db.scalar(select(m.SalaryStructure.id).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE").order_by(m.SalaryStructure.effective_from.desc()))]
+    if missing_salary:
+        raise HTTPException(422, "Active salary structure is missing for: " + ", ".join(missing_salary))
     entries = []
     gross_total = net_total = 0.0
     for employee in employee_rows:
