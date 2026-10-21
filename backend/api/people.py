@@ -182,6 +182,21 @@ def compliance(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org_id(user)).order_by(m.EmployeeDocument.expires_at)).all()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in rows]}
 
+@router.post("/documents/{document_id}/verify")
+def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+    document = db.get(m.EmployeeDocument, document_id)
+    if not document or document.organization_id != org_id(user):
+        raise HTTPException(404, "Employee document not found")
+    if document.status in {"VERIFIED", "REJECTED"}:
+        raise HTTPException(409, "Document has already been reviewed")
+    document.status = "VERIFIED" if data.decision == "APPROVED" else "REJECTED"
+    document.verified_by = user.id
+    document.verified_at = m.utcnow()
+    document.metadata_json = {**(document.metadata_json or {}), "review_note": data.note}
+    audit(db, user.id, "employee.document.verified", document.id, status=document.status, note=data.note)
+    db.commit()
+    return {"id": document.id, "status": document.status, "verified_at": document.verified_at.isoformat()}
+
 @router.post("/employees/{employee_id}/attendance", status_code=201)
 def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(current_user), db=Depends(get_db)):
     employee_for(db, user, employee_id)
