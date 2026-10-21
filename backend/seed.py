@@ -47,6 +47,11 @@ def seed():
                 agency_user.password_hash = password_hasher.hash(DEMO_AGENCY_PASSWORD)
                 agency_user.account_type = "agency"
                 agency_user.agency_status = "VERIFIED"
+            demo_setting = db.scalar(
+                select(m.SystemSetting).where(m.SystemSetting.user_id == existing.id, m.SystemSetting.key == "demo")
+            )
+            if not demo_setting:
+                db.add(m.SystemSetting(user_id=existing.id, key="demo", value={"enabled": True}))
             agency = db.scalar(select(m.Agency).where(m.Agency.owner_user_id == agency_user.id))
             if not agency:
                 agency = m.Agency(
