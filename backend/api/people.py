@@ -94,6 +94,13 @@ def employees(user=Depends(require_permission("employees.read")), db=Depends(get
 
 @router.post("/employees", status_code=201)
 def create_employee(data: s.EmployeeInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+    linked_user = db.get(m.User, data.user_id)
+    if not linked_user or linked_user.organization_id != org_id(user):
+        raise HTTPException(422, "Employee user must belong to this organization")
+    if data.unit_id and not db.scalar(select(m.OrganizationUnit).where(m.OrganizationUnit.id == data.unit_id, m.OrganizationUnit.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee unit does not belong to this organization")
+    if data.position_id and not db.scalar(select(m.Position).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee position does not belong to this organization")
     row = m.Employee(organization_id=org_id(user), status="ONBOARDING", **data.model_dump())
     db.add(row); audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number); db.commit(); db.refresh(row)
     return {"id": row.id, "employee_number": row.employee_number, "status": row.status}
@@ -110,6 +117,12 @@ def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=D
     row = employee_for(db, user, employee_id)
     before = {"status": row.status, "unit_id": row.unit_id, "position_id": row.position_id, "manager_id": row.manager_id, "profile": row.profile}
     values = data.model_dump(exclude_unset=True)
+    if values.get("unit_id") and not db.scalar(select(m.OrganizationUnit).where(m.OrganizationUnit.id == values["unit_id"], m.OrganizationUnit.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee unit does not belong to this organization")
+    if values.get("position_id") and not db.scalar(select(m.Position).where(m.Position.id == values["position_id"], m.Position.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee position does not belong to this organization")
+    if values.get("manager_id") and not db.scalar(select(m.Employee).where(m.Employee.id == values["manager_id"], m.Employee.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee manager does not belong to this organization")
     for key, value in values.items():
         setattr(row, key, value)
     audit(db, user.id, "employee.profile.updated", row.id, before=before, after=values)
