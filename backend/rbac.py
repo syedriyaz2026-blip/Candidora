@@ -116,6 +116,7 @@ ROLE_PERMISSIONS = {
         "uploads.create",
         "uploads.read",
         "uploads.delete",
+        "organizations.read",
         "reports.read",
         "audit.read",
         "jobs.read",
