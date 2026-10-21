@@ -47,3 +47,12 @@ def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
     removed = client.delete(f"/api/hr/members/{member['id']}/role/company_user")
     assert removed.status_code == 200, removed.text
     assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "organization.member.role_removed"))
+
+
+def test_payroll_period_rejects_invalid_range(client, db):
+    register_company(client, db)
+    response = client.post("/api/people/payroll/runs", json={
+        "period_start": "2026-11-30T00:00:00+05:30",
+        "period_end": "2026-11-01T00:00:00+05:30",
+    })
+    assert response.status_code == 422

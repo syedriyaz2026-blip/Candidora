@@ -73,6 +73,14 @@ class PayrollRunInput(Input):
     period_start: datetime
     period_end: datetime
 
+    @model_validator(mode="after")
+    def validate_period(self):
+        if self.period_start.tzinfo is None or self.period_end.tzinfo is None:
+            raise ValueError("Payroll period dates must include a timezone")
+        if self.period_end < self.period_start:
+            raise ValueError("Payroll period end must be on or after its start")
+        return self
+
 
 class SalaryInput(Input):
     currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
