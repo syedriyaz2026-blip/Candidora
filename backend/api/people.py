@@ -157,6 +157,8 @@ def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, use
 @router.post("/employees/{employee_id}/salary", status_code=201)
 def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
+    if not data.components or any(value < 0 for value in data.components.values()) or sum(data.components.values()) <= 0:
+        raise HTTPException(422, "Salary components must contain at least one positive non-negative earning")
     db.query(m.SalaryStructure).filter(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE").update({"status": "SUPERSEDED"})
     salary = m.SalaryStructure(employee_id=row.id, organization_id=org_id(user), **data.model_dump())
     db.add(salary); audit(db, user.id, "employee.salary.created", salary.id, employee_id=row.id); db.commit(); db.refresh(salary)
