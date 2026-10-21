@@ -61,6 +61,14 @@ class LeaveRequestInput(Input):
     days: float = Field(gt=0, le=365)
     reason: str = Field(default="", max_length=1000)
 
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date.tzinfo is None or self.end_date.tzinfo is None:
+            raise ValueError("Leave dates must include a timezone")
+        if self.end_date < self.start_date:
+            raise ValueError("Leave end date must be on or after its start date")
+        return self
+
 
 class LeavePolicyInput(Input):
     name: str = Field(min_length=2, max_length=100)

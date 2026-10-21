@@ -56,3 +56,15 @@ def test_payroll_period_rejects_invalid_range(client, db):
         "period_end": "2026-11-01T00:00:00+05:30",
     })
     assert response.status_code == 422
+
+
+def test_leave_request_rejects_invalid_range(client, db):
+    register_company(client, db)
+    response = client.post("/api/people/self-service/leave", json={
+        "policy_id": "missing-policy",
+        "start_date": "2026-11-30T00:00:00+05:30",
+        "end_date": "2026-11-01T00:00:00+05:30",
+        "days": 2,
+        "reason": "Correction",
+    })
+    assert response.status_code == 422
