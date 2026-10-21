@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 
@@ -371,7 +373,8 @@ def self_service_attendance(data: s.AttendanceInput, user=Depends(current_user),
     employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
     if not employee:
         raise HTTPException(404, "No employee profile is linked to this account")
-    existing = db.scalar(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee.id, m.AttendanceRecord.work_date == data.work_date))
+    day_start = data.work_date.replace(hour=0, minute=0, second=0, microsecond=0)
+    existing = db.scalar(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee.id, m.AttendanceRecord.work_date >= day_start, m.AttendanceRecord.work_date < day_start + timedelta(days=1)))
     if existing:
         raise HTTPException(409, "Attendance already exists for this employee and work date")
     row = m.AttendanceRecord(employee_id=employee.id, source="SELF_SERVICE", **data.model_dump())
@@ -497,7 +500,8 @@ def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(
 @router.post("/employees/{employee_id}/attendance", status_code=201)
 def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
-    existing = db.scalar(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id, m.AttendanceRecord.work_date == data.work_date))
+    day_start = data.work_date.replace(hour=0, minute=0, second=0, microsecond=0)
+    existing = db.scalar(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id, m.AttendanceRecord.work_date >= day_start, m.AttendanceRecord.work_date < day_start + timedelta(days=1)))
     if existing:
         raise HTTPException(409, "Attendance already exists for this employee and work date")
     row = m.AttendanceRecord(employee_id=employee_id, **data.model_dump())
