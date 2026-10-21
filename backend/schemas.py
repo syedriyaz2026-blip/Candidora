@@ -71,6 +71,20 @@ class ExitCaseInput(Input):
     checklist: dict = Field(default_factory=dict)
 
 
+class EmployeeDocumentInput(Input):
+    document_type: str = Field(min_length=2, max_length=50)
+    storage_key: str = Field(min_length=1, max_length=255)
+    expires_at: datetime | None = None
+    metadata_json: dict = Field(default_factory=dict)
+
+
+class AttendanceInput(Input):
+    work_date: datetime
+    status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"] = "PRESENT"
+    hours: float = Field(default=0, ge=0, le=24)
+    note: str = Field(default="", max_length=500)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)

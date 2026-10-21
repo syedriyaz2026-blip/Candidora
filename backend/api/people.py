@@ -111,3 +111,28 @@ def exit_cases(user=Depends(current_user), db=Depends(get_db)):
     employee_ids = select(m.Employee.id).where(m.Employee.organization_id == org_id(user))
     rows = db.scalars(select(m.ExitCase).where(m.ExitCase.employee_id.in_(employee_ids)).order_by(m.ExitCase.created_at.desc())).all()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "status": x.status, "requested_at": x.requested_at.isoformat(), "last_working_day": x.last_working_day.isoformat() if x.last_working_day else None, "settlement": x.settlement} for x in rows]}
+
+@router.post("/employees/{employee_id}/documents", status_code=201)
+def add_document(employee_id: str, data: s.EmployeeDocumentInput, user=Depends(current_user), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    doc = m.EmployeeDocument(employee_id=employee_id, organization_id=org_id(user), **data.model_dump())
+    db.add(doc); audit(db, user.id, "employee.document.added", doc.id, employee_id=employee_id, document_type=doc.document_type); db.commit(); db.refresh(doc)
+    return {"id": doc.id, "status": doc.status, "document_type": doc.document_type}
+
+@router.get("/compliance")
+def compliance(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org_id(user)).order_by(m.EmployeeDocument.expires_at)).all()
+    return {"items": [{"id": x.id, "employee_id": x.employee_id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in rows]}
+
+@router.post("/employees/{employee_id}/attendance", status_code=201)
+def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(current_user), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    row = m.AttendanceRecord(employee_id=employee_id, **data.model_dump())
+    db.add(row); audit(db, user.id, "attendance.recorded", row.id, employee_id=employee_id, status=row.status); db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status, "work_date": row.work_date.isoformat()}
+
+@router.get("/employees/{employee_id}/attendance")
+def attendance(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    rows = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id).order_by(m.AttendanceRecord.work_date.desc()).limit(90)).all()
+    return {"items": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
