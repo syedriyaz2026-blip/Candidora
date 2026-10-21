@@ -7,6 +7,7 @@ import { PayrollRegister } from "../components/PayrollRegister";
 import { SelfServiceSummary } from "../components/SelfServiceSummary";
 import { PerformanceReviewQueue } from "../components/PerformanceReviewQueue";
 import { SelfServiceExitRequest } from "../components/SelfServiceExitRequest";
+import { AttendanceReport } from "../components/AttendanceReport";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -70,5 +71,6 @@ export function HRWorkspace() {
     <SelfServiceSummary visible={tab === "self"} />
     <SelfServiceExitRequest visible={tab === "self"} onSaved={self.reload} />
     <PerformanceReviewQueue visible={tab === "performance"} />
+    <AttendanceReport visible={tab === "reports"} />
   </div>;
 }
