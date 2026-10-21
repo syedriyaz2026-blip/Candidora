@@ -252,8 +252,9 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
     if not employee:
         raise HTTPException(404, "No employee profile is linked to this account")
     leaves = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee.id).order_by(m.LeaveRequest.created_at.desc()).limit(20)).all()
+    policies = db.scalars(select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True)).order_by(m.LeavePolicy.name)).all()
     payslips = db.scalars(select(m.PayrollEntry).where(m.PayrollEntry.employee_id == employee.id).order_by(m.PayrollEntry.created_at.desc()).limit(12)).all()
-    return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
+    return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_policies": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in policies], "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
 
 @router.patch("/self-service/profile")
 def update_self_service_profile(data: s.SelfServiceProfileInput, user=Depends(current_user), db=Depends(get_db)):
@@ -265,6 +266,26 @@ def update_self_service_profile(data: s.SelfServiceProfileInput, user=Depends(cu
     audit(db, user.id, "employee.self_service.profile_updated", employee.id, changed=list(data.model_dump().keys()))
     db.commit()
     return {"id": employee.id, "profile": employee.profile}
+
+@router.post("/self-service/leave", status_code=201)
+def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    policy = db.get(m.LeavePolicy, data.policy_id)
+    if not policy or policy.organization_id != org_id(user) or not policy.active:
+        raise HTTPException(404, "Leave policy not found")
+    if data.end_date < data.start_date:
+        raise HTTPException(422, "Leave end date must be on or after the start date")
+    used_days = db.scalar(select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(m.LeaveRequest.employee_id == employee.id, m.LeaveRequest.policy_id == policy.id, m.LeaveRequest.status.in_(["PENDING", "APPROVED"]))) or 0
+    if used_days + data.days > policy.annual_days:
+        raise HTTPException(422, "Requested leave exceeds the remaining policy balance")
+    overlap = db.scalar(select(func.count()).select_from(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee.id, m.LeaveRequest.status.in_(["PENDING", "APPROVED"]), m.LeaveRequest.start_date <= data.end_date, m.LeaveRequest.end_date >= data.start_date)) or 0
+    if overlap:
+        raise HTTPException(409, "Leave dates overlap an existing pending or approved request")
+    leave = m.LeaveRequest(employee_id=employee.id, **data.model_dump())
+    db.add(leave); audit(db, user.id, "leave.self_service.requested", leave.id, employee_id=employee.id); db.commit(); db.refresh(leave)
+    return {"id": leave.id, "status": leave.status}
 
 @router.post("/employees/{employee_id}/performance", status_code=201)
 def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
