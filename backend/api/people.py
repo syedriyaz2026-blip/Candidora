@@ -22,6 +22,14 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
     expiring_docs = db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id, m.EmployeeDocument.status != "VERIFIED")) or 0
     return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
 
+@router.get("/audit")
+def hr_audit(user=Depends(current_user), db=Depends(get_db)):
+    organization_id = org_id(user)
+    employee_ids = select(m.Employee.id).where(m.Employee.organization_id == organization_id)
+    target_ids = select(m.EmployeeDocument.id).where(m.EmployeeDocument.organization_id == organization_id)
+    rows = db.scalars(select(m.Audit).where(m.Audit.target_id.in_(employee_ids.union(target_ids))).order_by(m.Audit.created_at.desc()).limit(200)).all()
+    return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "target_id": x.target_id, "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows]}
+
 @router.get("/reports/workforce")
 def workforce_report(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
