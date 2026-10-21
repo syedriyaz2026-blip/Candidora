@@ -110,7 +110,10 @@ def employee(employee_id: str, user=Depends(require_permission("employees.read")
     row = employee_for(db, user, employee_id)
     docs = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == row.id)).all()
     salary = db.scalars(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE")).all()
-    return {"employee": {"id": row.id, "user_id": row.user_id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "profile": row.profile, "joined_at": row.joined_at.isoformat() if row.joined_at else None}, "documents": [{"id": d.id, "type": d.document_type, "status": d.status, "expires_at": d.expires_at.isoformat() if d.expires_at else None} for d in docs], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salary]}
+    unit = db.get(m.OrganizationUnit, row.unit_id) if row.unit_id else None
+    position = db.get(m.Position, row.position_id) if row.position_id else None
+    manager = db.get(m.Employee, row.manager_id) if row.manager_id else None
+    return {"employee": {"id": row.id, "user_id": row.user_id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "profile": row.profile, "joined_at": row.joined_at.isoformat() if row.joined_at else None, "unit": {"id": unit.id, "name": unit.name, "unit_type": unit.unit_type} if unit and unit.organization_id == org_id(user) else None, "position": {"id": position.id, "title": position.title, "level": position.level} if position and position.organization_id == org_id(user) else None, "manager": {"id": manager.id, "employee_number": manager.employee_number} if manager and manager.organization_id == org_id(user) else None}, "documents": [{"id": d.id, "type": d.document_type, "status": d.status, "expires_at": d.expires_at.isoformat() if d.expires_at else None} for d in docs], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salary]}
 
 @router.patch("/employees/{employee_id}")
 def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
