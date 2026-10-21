@@ -192,6 +192,15 @@ def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(ge
 def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     if data.period_end < data.period_start:
         raise HTTPException(422, "Payroll period end must be on or after the start")
+    duplicate = db.scalar(
+        select(m.PayrollRun).where(
+            m.PayrollRun.organization_id == org_id(user),
+            m.PayrollRun.period_start == data.period_start,
+            m.PayrollRun.period_end == data.period_end,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "A payroll run already exists for this period")
     run = m.PayrollRun(organization_id=org_id(user), **data.model_dump())
     db.add(run); audit(db, user.id, "payroll.run.created", run.id, period_end=run.period_end.isoformat()); db.commit(); db.refresh(run)
     return {"id": run.id, "status": run.status}
