@@ -143,6 +143,19 @@ class EmployeeDocumentInput(Input):
             raise ValueError("Document expiry must include a timezone")
         return self
 
+class EmployeeDocumentUpdateInput(Input):
+    storage_key: str | None = Field(default=None, min_length=1, max_length=255)
+    expires_at: datetime | None = None
+    metadata_json: dict | None = None
+
+    @model_validator(mode="after")
+    def validate_update(self):
+        if self.expires_at is not None and self.expires_at.tzinfo is None:
+            raise ValueError("Document expiry must include a timezone")
+        if self.storage_key is None and self.expires_at is None and self.metadata_json is None:
+            raise ValueError("At least one document field must be updated")
+        return self
+
 
 class AttendanceInput(Input):
     work_date: datetime

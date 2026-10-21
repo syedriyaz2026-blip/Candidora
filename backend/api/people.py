@@ -518,6 +518,20 @@ def add_document(employee_id: str, data: s.EmployeeDocumentInput, user=Depends(r
     db.add(doc); audit(db, user.id, "employee.document.added", doc.id, employee_id=employee_id, document_type=doc.document_type); db.commit(); db.refresh(doc)
     return {"id": doc.id, "status": doc.status, "document_type": doc.document_type}
 
+@router.patch("/documents/{document_id}")
+def replace_document(document_id: str, data: s.EmployeeDocumentUpdateInput, user=Depends(require_permission("documents.manage")), db=Depends(get_db)):
+    document = db.get(m.EmployeeDocument, document_id)
+    if not document or document.organization_id != org_id(user):
+        raise HTTPException(404, "Employee document not found")
+    before = {"storage_key": document.storage_key, "expires_at": document.expires_at.isoformat() if document.expires_at else None, "status": document.status}
+    values = data.model_dump(exclude_unset=True)
+    for key, value in values.items():
+        setattr(document, key, value)
+    document.status = "PENDING"
+    audit(db, user.id, "employee.document.replaced", document.id, employee_id=document.employee_id, before=before, after=values)
+    db.commit()
+    return {"id": document.id, "status": document.status, "expires_at": document.expires_at.isoformat() if document.expires_at else None}
+
 @router.get("/compliance")
 def compliance(user=Depends(require_permission("documents.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org_id(user)).order_by(m.EmployeeDocument.expires_at)).all()
