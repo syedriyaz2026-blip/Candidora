@@ -157,8 +157,10 @@ def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, use
 @router.post("/employees/{employee_id}/salary", status_code=201)
 def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
-    if not data.components or any(value < 0 for value in data.components.values()) or sum(data.components.values()) <= 0:
-        raise HTTPException(422, "Salary components must contain at least one positive non-negative earning")
+    earnings_total = sum(value for key, value in data.components.items() if not key.startswith("deduction_"))
+    deductions_total = sum(value for key, value in data.components.items() if key.startswith("deduction_"))
+    if not data.components or any(value < 0 for value in data.components.values()) or earnings_total <= 0 or deductions_total > earnings_total:
+        raise HTTPException(422, "Salary components must contain positive earnings and deductions cannot exceed earnings")
     db.query(m.SalaryStructure).filter(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE").update({"status": "SUPERSEDED"})
     salary = m.SalaryStructure(employee_id=row.id, organization_id=org_id(user), **data.model_dump())
     db.add(salary); audit(db, user.id, "employee.salary.created", salary.id, employee_id=row.id); db.commit(); db.refresh(salary)
@@ -284,16 +286,17 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         salary = db.scalar(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE", m.SalaryStructure.effective_from <= run.period_end).order_by(m.SalaryStructure.effective_from.desc()))
         if not salary:
             continue
-        earnings = {key: float(value) for key, value in (salary.components or {}).items()}
+        raw_components = {key: float(value) for key, value in (salary.components or {}).items()}
+        deductions = {key.removeprefix("deduction_"): value for key, value in raw_components.items() if key.startswith("deduction_")}
+        earnings = {key: value for key, value in raw_components.items() if not key.startswith("deduction_")}
         gross = sum(earnings.values())
-        deductions = {}
-        net = gross
+        net = gross - sum(deductions.values())
         entry = db.scalar(select(m.PayrollEntry).where(m.PayrollEntry.payroll_run_id == run.id, m.PayrollEntry.employee_id == employee.id))
         entry = entry or m.PayrollEntry(payroll_run_id=run.id, employee_id=employee.id)
         entry.earnings, entry.deductions, entry.gross, entry.net, entry.status = earnings, deductions, gross, net, "CALCULATED"
         db.add(entry); entries.append(entry); gross_total += gross; net_total += net
     run.status = "CALCULATED"
-    run.totals = {"employees": len(entries), "gross": gross_total, "deductions": 0.0, "net": net_total}
+    run.totals = {"employees": len(entries), "gross": gross_total, "deductions": gross_total - net_total, "net": net_total}
     audit(db, user.id, "payroll.run.calculated", run.id, employees=len(entries), gross=gross_total, net=net_total)
     db.commit()
     return {"id": run.id, "status": run.status, "totals": run.totals}
