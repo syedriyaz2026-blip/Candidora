@@ -85,7 +85,7 @@ def employees(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "employment_type": x.employment_type, "unit_id": x.unit_id, "position_id": x.position_id, "joined_at": x.joined_at.isoformat() if x.joined_at else None} for x in rows]}
 
 @router.post("/employees", status_code=201)
-def create_employee(data: s.EmployeeInput, user=Depends(current_user), db=Depends(get_db)):
+def create_employee(data: s.EmployeeInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
     row = m.Employee(organization_id=org_id(user), status="ONBOARDING", **data.model_dump())
     db.add(row); audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number); db.commit(); db.refresh(row)
     return {"id": row.id, "employee_number": row.employee_number, "status": row.status}
@@ -98,7 +98,7 @@ def employee(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
     return {"employee": {"id": row.id, "user_id": row.user_id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "profile": row.profile, "joined_at": row.joined_at.isoformat() if row.joined_at else None}, "documents": [{"id": d.id, "type": d.document_type, "status": d.status, "expires_at": d.expires_at.isoformat() if d.expires_at else None} for d in docs], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salary]}
 
 @router.patch("/employees/{employee_id}")
-def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=Depends(current_user), db=Depends(get_db)):
+def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     before = {"status": row.status, "unit_id": row.unit_id, "position_id": row.position_id, "manager_id": row.manager_id, "profile": row.profile}
     values = data.model_dump(exclude_unset=True)
@@ -109,7 +109,7 @@ def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=D
     return {"id": row.id, "status": row.status, "unit_id": row.unit_id, "position_id": row.position_id, "manager_id": row.manager_id, "profile": row.profile}
 
 @router.post("/employees/{employee_id}/onboarding/complete")
-def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, user=Depends(current_user), db=Depends(get_db)):
+def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     if row.status != "ONBOARDING":
         raise HTTPException(409, "Employee is not awaiting onboarding completion")
@@ -122,7 +122,7 @@ def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, use
     return {"id": row.id, "status": row.status, "profile": row.profile}
 
 @router.post("/employees/{employee_id}/salary", status_code=201)
-def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(current_user), db=Depends(get_db)):
+def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     db.query(m.SalaryStructure).filter(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE").update({"status": "SUPERSEDED"})
     salary = m.SalaryStructure(employee_id=row.id, organization_id=org_id(user), **data.model_dump())
@@ -135,13 +135,13 @@ def leave_policies(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in rows]}
 
 @router.post("/leave/policies", status_code=201)
-def create_leave_policy(data: s.LeavePolicyInput, user=Depends(current_user), db=Depends(get_db)):
+def create_leave_policy(data: s.LeavePolicyInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     policy = m.LeavePolicy(organization_id=org_id(user), **data.model_dump())
     db.add(policy); audit(db, user.id, "leave.policy.created", policy.id, name=policy.name); db.commit(); db.refresh(policy)
     return {"id": policy.id, "name": policy.name, "leave_type": policy.leave_type, "annual_days": policy.annual_days, "requires_approval": policy.requires_approval}
 
 @router.post("/employees/{employee_id}/leave", status_code=201)
-def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(current_user), db=Depends(get_db)):
+def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user):
@@ -166,13 +166,13 @@ def payroll_runs(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "period_start": x.period_start.isoformat(), "period_end": x.period_end.isoformat(), "status": x.status, "totals": x.totals} for x in rows]}
 
 @router.post("/payroll/runs", status_code=201)
-def create_payroll_run(data: s.PayrollRunInput, user=Depends(current_user), db=Depends(get_db)):
+def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     run = m.PayrollRun(organization_id=org_id(user), **data.model_dump())
     db.add(run); audit(db, user.id, "payroll.run.created", run.id, period_end=run.period_end.isoformat()); db.commit(); db.refresh(run)
     return {"id": run.id, "status": run.status}
 
 @router.post("/payroll/runs/{run_id}/calculate")
-def calculate_payroll(run_id: str, user=Depends(current_user), db=Depends(get_db)):
+def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
         raise HTTPException(404, "Payroll run not found")
@@ -220,7 +220,7 @@ def update_self_service_profile(data: s.SelfServiceProfileInput, user=Depends(cu
     return {"id": employee.id, "profile": employee.profile}
 
 @router.post("/employees/{employee_id}/performance", status_code=201)
-def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(current_user), db=Depends(get_db)):
+def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     cycle = db.get(m.PerformanceCycle, cycle_id)
     if not cycle or cycle.organization_id != org_id(user):
@@ -230,7 +230,7 @@ def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInpu
     return {"id": review.id, "status": review.status}
 
 @router.post("/performance/cycles", status_code=201)
-def create_performance_cycle(data: s.PerformanceCycleInput, user=Depends(current_user), db=Depends(get_db)):
+def create_performance_cycle(data: s.PerformanceCycleInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
     if data.ends_at <= data.starts_at:
         raise HTTPException(422, "Performance cycle end must be after its start")
     cycle = m.PerformanceCycle(organization_id=org_id(user), **data.model_dump())
@@ -249,7 +249,7 @@ def reviews(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "cycle_id": x.cycle_id, "rating": x.rating, "status": x.status, "goals": x.goals} for x in rows]}
 
 @router.post("/employees/{employee_id}/exit", status_code=201)
-def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(current_user), db=Depends(get_db)):
+def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     employee = employee_for(db, user, employee_id)
     if employee.status == "EXITED":
         raise HTTPException(409, "Employee has already exited")
@@ -265,7 +265,7 @@ def exit_cases(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "status": x.status, "requested_at": x.requested_at.isoformat(), "last_working_day": x.last_working_day.isoformat() if x.last_working_day else None, "settlement": x.settlement} for x in rows]}
 
 @router.post("/employees/{employee_id}/documents", status_code=201)
-def add_document(employee_id: str, data: s.EmployeeDocumentInput, user=Depends(current_user), db=Depends(get_db)):
+def add_document(employee_id: str, data: s.EmployeeDocumentInput, user=Depends(require_permission("documents.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     doc = m.EmployeeDocument(employee_id=employee_id, organization_id=org_id(user), **data.model_dump())
     db.add(doc); audit(db, user.id, "employee.document.added", doc.id, employee_id=employee_id, document_type=doc.document_type); db.commit(); db.refresh(doc)
@@ -277,7 +277,7 @@ def compliance(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in rows]}
 
 @router.post("/documents/{document_id}/verify")
-def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("documents.manage")), db=Depends(get_db)):
     document = db.get(m.EmployeeDocument, document_id)
     if not document or document.organization_id != org_id(user):
         raise HTTPException(404, "Employee document not found")
@@ -292,7 +292,7 @@ def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(
     return {"id": document.id, "status": document.status, "verified_at": document.verified_at.isoformat()}
 
 @router.post("/employees/{employee_id}/attendance", status_code=201)
-def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(current_user), db=Depends(get_db)):
+def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     row = m.AttendanceRecord(employee_id=employee_id, **data.model_dump())
     db.add(row); audit(db, user.id, "attendance.recorded", row.id, employee_id=employee_id, status=row.status); db.commit(); db.refresh(row)
@@ -316,7 +316,7 @@ def organization_attendance(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
 
 @router.post("/leave/{leave_id}/decision")
-def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     leave = db.get(m.LeaveRequest, leave_id)
     if not leave:
         raise HTTPException(404, "Leave request not found")
@@ -329,7 +329,7 @@ def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(curren
     return {"id": leave.id, "status": leave.status}
 
 @router.post("/payroll/runs/{run_id}/decision")
-def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
         raise HTTPException(404, "Payroll run not found")
@@ -341,7 +341,7 @@ def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(curren
     return {"id": run.id, "status": run.status, "totals": run.totals}
 
 @router.post("/exit-cases/{case_id}/decision")
-def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     case = db.get(m.ExitCase, case_id)
     if not case:
         raise HTTPException(404, "Exit case not found")
@@ -358,7 +358,7 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(current_
     return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 @router.post("/exit-cases/{case_id}/settlement")
-def calculate_settlement(case_id: str, data: s.SettlementInput, user=Depends(current_user), db=Depends(get_db)):
+def calculate_settlement(case_id: str, data: s.SettlementInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     case = db.get(m.ExitCase, case_id)
     if not case:
         raise HTTPException(404, "Exit case not found")

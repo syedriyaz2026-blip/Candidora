@@ -4,7 +4,7 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.security import audit, current_user
+from backend.security import audit, current_user, require_permission
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
 
@@ -26,14 +26,14 @@ def organization(user=Depends(current_user), db=Depends(get_db)):
             "employees": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "unit_id": x.unit_id, "position_id": x.position_id} for x in employees]}
 
 @router.post("/units", status_code=201)
-def create_unit(data: s.OrganizationUnitInput, user=Depends(current_user), db=Depends(get_db)):
+def create_unit(data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     row = m.OrganizationUnit(organization_id=org_id, **data.model_dump())
     db.add(row); audit(db, user.id, "organization.unit.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
     return {"id": row.id, "name": row.name, "unit_type": row.unit_type, "code": row.code, "parent_id": row.parent_id}
 
 @router.post("/positions", status_code=201)
-def create_position(data: s.PositionInput, user=Depends(current_user), db=Depends(get_db)):
+def create_position(data: s.PositionInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     row = m.Position(organization_id=org_id, **data.model_dump())
     db.add(row); audit(db, user.id, "organization.position.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
@@ -46,7 +46,7 @@ def approvals(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "request_type": x.request_type, "target_type": x.target_type, "target_id": x.target_id, "status": x.status, "reason": x.reason, "decision_note": x.decision_note, "created_at": x.created_at.isoformat()} for x in rows]}
 
 @router.patch("/approvals/{approval_id}")
-def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
     row = db.get(m.ApprovalRequest, approval_id)
     if not row or row.organization_id != organization_for(user):
         raise HTTPException(404, "Approval request not found")
