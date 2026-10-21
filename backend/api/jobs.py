@@ -428,6 +428,27 @@ def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(c
     record_application_decision(db, application, user, target_status, data.note)
     offer.status = "ACCEPTED" if data.decision == "ACCEPT" else "DECLINED"
     offer.response_note = data.note
+    employee = None
+    if data.decision == "ACCEPT" and job and job.organization_id:
+        employee = db.scalar(
+            select(m.Employee).where(
+                m.Employee.user_id == application.user_id,
+                m.Employee.organization_id == job.organization_id,
+            )
+        )
+        if not employee:
+            employee = m.Employee(
+                user_id=application.user_id,
+                organization_id=job.organization_id,
+                employee_number="EMP-" + application.user_id.replace("-", "")[:10].upper(),
+                status="ONBOARDING",
+                employment_type="FULL_TIME",
+                joined_at=offer.start_date,
+                profile={"source_application_id": application.id, "offer_id": offer.id},
+            )
+            db.add(employee)
+            db.flush()
+        audit(db, user.id, "employee.onboarding.created_from_offer", employee.id, application_id=application.id, offer_id=offer.id)
     if job and job.agency_id:
         notify(
             db,
@@ -439,7 +460,10 @@ def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(c
         )
     audit(db, user.id, "candidate.offer." + offer.status.lower(), offer.id, application_id=application.id)
     db.commit()
-    return application_view(db, application, True)
+    result = application_view(db, application, True)
+    if employee:
+        result["employee"] = public(employee)
+    return result
 
 
 @router.get("/applications/{application_id}/interviews")
