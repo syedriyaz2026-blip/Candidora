@@ -40,6 +40,14 @@ class EmployeeInput(Input):
     profile: dict = Field(default_factory=dict)
 
 
+class EmployeeProfileUpdateInput(Input):
+    profile: dict = Field(default_factory=dict)
+    status: Literal["ONBOARDING", "ACTIVE", "EXIT_PENDING", "EXITED"] | None = None
+    unit_id: str | None = None
+    position_id: str | None = None
+    manager_id: str | None = None
+
+
 class LeaveRequestInput(Input):
     policy_id: str
     start_date: datetime
