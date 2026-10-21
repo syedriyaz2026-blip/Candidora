@@ -1,0 +1,58 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+
+from backend import models as m
+from backend import schemas as s
+from backend.db import get_db
+from backend.security import audit, current_user
+
+router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
+
+def organization_for(user):
+    if not user.organization_id:
+        raise HTTPException(403, "This account is not linked to an organization")
+    return user.organization_id
+
+@router.get("/organization")
+def organization(user=Depends(current_user), db=Depends(get_db)):
+    org_id = organization_for(user)
+    org = db.get(m.Organization, org_id)
+    units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id).order_by(m.OrganizationUnit.name)).all()
+    positions = db.scalars(select(m.Position).where(m.Position.organization_id == org_id).order_by(m.Position.title)).all()
+    employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)).all()
+    return {"organization": {"id": org.id, "name": org.name, "status": org.status} if org else None,
+            "units": [{"id": x.id, "name": x.name, "unit_type": x.unit_type, "code": x.code, "parent_id": x.parent_id, "active": x.active} for x in units],
+            "positions": [{"id": x.id, "code": x.code, "title": x.title, "level": x.level, "unit_id": x.unit_id, "active": x.active} for x in positions],
+            "employees": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "unit_id": x.unit_id, "position_id": x.position_id} for x in employees]}
+
+@router.post("/units", status_code=201)
+def create_unit(data: s.OrganizationUnitInput, user=Depends(current_user), db=Depends(get_db)):
+    org_id = organization_for(user)
+    row = m.OrganizationUnit(organization_id=org_id, **data.model_dump())
+    db.add(row); audit(db, user.id, "organization.unit.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
+    return {"id": row.id, "name": row.name, "unit_type": row.unit_type, "code": row.code, "parent_id": row.parent_id}
+
+@router.post("/positions", status_code=201)
+def create_position(data: s.PositionInput, user=Depends(current_user), db=Depends(get_db)):
+    org_id = organization_for(user)
+    row = m.Position(organization_id=org_id, **data.model_dump())
+    db.add(row); audit(db, user.id, "organization.position.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
+    return {"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id}
+
+@router.get("/approvals")
+def approvals(user=Depends(current_user), db=Depends(get_db)):
+    org_id = organization_for(user)
+    rows = db.scalars(select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == org_id).order_by(m.ApprovalRequest.created_at.desc())).all()
+    return {"items": [{"id": x.id, "request_type": x.request_type, "target_type": x.target_type, "target_id": x.target_id, "status": x.status, "reason": x.reason, "decision_note": x.decision_note, "created_at": x.created_at.isoformat()} for x in rows]}
+
+@router.patch("/approvals/{approval_id}")
+def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+    row = db.get(m.ApprovalRequest, approval_id)
+    if not row or row.organization_id != organization_for(user):
+        raise HTTPException(404, "Approval request not found")
+    if row.status != "PENDING":
+        raise HTTPException(409, "Approval request has already been decided")
+    row.status = data.decision; row.approver_id = user.id; row.decision_note = data.note; row.decided_at = m.utcnow()
+    audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
+    db.commit()
+    return {"id": row.id, "status": row.status, "decided_at": row.decided_at.isoformat()}

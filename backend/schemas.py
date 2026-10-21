@@ -9,6 +9,26 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class OrganizationUnitInput(Input):
+    name: str = Field(min_length=2, max_length=160)
+    unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"
+    code: str = Field(default="", max_length=40)
+    parent_id: str | None = None
+    manager_user_id: str | None = None
+
+
+class PositionInput(Input):
+    code: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=2, max_length=160)
+    level: str = Field(default="", max_length=40)
+    unit_id: str | None = None
+
+
+class ApprovalDecisionInput(Input):
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)

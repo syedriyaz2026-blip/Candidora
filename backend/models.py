@@ -73,6 +73,63 @@ class Organization(Record, Base):
     org_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class OrganizationUnit(Record, Base):
+    """Departments, teams and cost centres in the organization hierarchy."""
+    __tablename__ = "organization_units"
+    __table_args__ = (UniqueConstraint("organization_id", "unit_type", "name"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("organization_units.id", ondelete="SET NULL"), index=True)
+    unit_type: Mapped[str] = mapped_column(String(30), default="DEPARTMENT", index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    code: Mapped[str] = mapped_column(String(40), default="")
+    manager_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Position(Record, Base):
+    __tablename__ = "positions"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    unit_id: Mapped[str | None] = mapped_column(ForeignKey("organization_units.id", ondelete="SET NULL"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(160))
+    level: Mapped[str] = mapped_column(String(40), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Employee(Record, Base):
+    __tablename__ = "employees"
+    __table_args__ = (UniqueConstraint("organization_id", "employee_number"),)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_number: Mapped[str] = mapped_column(String(40), index=True)
+    unit_id: Mapped[str | None] = mapped_column(ForeignKey("organization_units.id", ondelete="SET NULL"), index=True)
+    position_id: Mapped[str | None] = mapped_column(ForeignKey("positions.id", ondelete="SET NULL"), index=True)
+    manager_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="ONBOARDING", index=True)
+    employment_type: Mapped[str] = mapped_column(String(30), default="FULL_TIME")
+    joined_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    confirmed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    profile: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ApprovalRequest(Record, Base):
+    __tablename__ = "approval_requests"
+    __table_args__ = (Index("ix_approval_scope_status", "organization_id", "status"),)
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    requester_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    approver_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    request_type: Mapped[str] = mapped_column(String(50), index=True)
+    target_type: Mapped[str] = mapped_column(String(50))
+    target_id: Mapped[str] = mapped_column(String(36), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class AdminScope(Record, Base):
     __tablename__ = "admin_scopes"
     __table_args__ = (UniqueConstraint("admin_user_id", "scope_type", "scope_id"),)
