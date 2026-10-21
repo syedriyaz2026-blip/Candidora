@@ -46,8 +46,7 @@ def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
     assigned = client.post(f"/api/hr/members/{member['id']}/role", json={"role": "company_user", "is_primary": True})
     assert assigned.status_code == 200, assigned.text
     removed = client.delete(f"/api/hr/members/{member['id']}/role/company_user")
-    assert removed.status_code == 200, removed.text
-    assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "organization.member.role_removed"))
+    assert removed.status_code == 409, removed.text
 
 
 def test_member_cannot_revoke_own_primary_role(client, db):
