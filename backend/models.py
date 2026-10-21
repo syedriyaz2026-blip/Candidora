@@ -510,7 +510,8 @@ class Offer(Record, Base):
     __tablename__ = "application_offers"
     __table_args__ = (UniqueConstraint("application_id"),)
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
-    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    # Company-owned jobs do not have an agency; the migration makes this FK nullable.
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), nullable=True, index=True)
     created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     title: Mapped[str] = mapped_column(String(160))
     salary: Mapped[float | None] = mapped_column(Float)
