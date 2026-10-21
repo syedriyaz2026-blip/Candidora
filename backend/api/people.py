@@ -92,6 +92,8 @@ def launch_readiness(user=Depends(require_permission("reports.read")), db=Depend
 def update_launch_control(data: s.LaunchEvidenceInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     organization_id = org_id(user)
     org = db.get(m.Organization, organization_id)
+    if data.complete and not data.evidence.strip():
+        raise HTTPException(422, "Evidence is required when marking a launch control complete")
     controls = {**((org.org_metadata or {}).get("launch_controls", {}))}
     controls[data.check] = {"complete": data.complete, "evidence": data.evidence.strip(), "updated_by": user.id, "updated_at": m.utcnow().isoformat()}
     org.org_metadata = {**(org.org_metadata or {}), "launch_controls": controls}
