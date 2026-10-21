@@ -76,6 +76,55 @@ def workforce_report(user=Depends(require_permission("reports.read")), db=Depend
     attendance_rows = db.execute(select(m.AttendanceRecord.status, func.count(), func.coalesce(func.sum(m.AttendanceRecord.hours), 0)).join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id).where(m.Employee.organization_id == organization_id).group_by(m.AttendanceRecord.status)).all()
     return {"employee_status": {status: count for status, count in status_rows}, "leave_status": {status: count for status, count in leave_rows}, "payroll_status": {status: count for status, count in payroll_rows}, "job_lifecycle": {status: count for status, count in job_rows}, "application_status": {status: count for status, count in application_rows}, "offer_status": {status: count for status, count in offer_rows}, "attendance_status": {status: {"records": count, "hours": float(hours)} for status, count, hours in attendance_rows}}
 
+@router.get("/offers")
+def offers(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+    """List organization-owned offers so accepted recruitment records can enter onboarding."""
+    rows = db.execute(
+        select(m.Offer, m.Application, m.Job, m.User)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .join(m.User, m.User.id == m.Application.user_id)
+        .where(m.Job.organization_id == org_id(user))
+        .order_by(m.Offer.created_at.desc())
+    ).all()
+    return {"items": [{"id": offer.id, "application_id": application.id, "candidate_user_id": candidate.id,
+        "candidate_email": candidate.email, "job_id": job.id, "job_title": job.title, "title": offer.title,
+        "salary": offer.salary, "currency": offer.currency, "start_date": offer.start_date.isoformat() if offer.start_date else None,
+        "expires_at": offer.expires_at.isoformat() if offer.expires_at else None, "status": offer.status} for offer, application, job, candidate in rows]}
+
+@router.post("/offers/{offer_id}/convert-to-employee", status_code=201)
+def convert_offer_to_employee(offer_id: str, data: s.EmployeeInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+    """Convert an accepted offer into one organization-scoped onboarding employee record."""
+    row = db.execute(
+        select(m.Offer, m.Application, m.Job)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Offer.id == offer_id, m.Job.organization_id == org_id(user))
+    ).first()
+    if not row:
+        raise HTTPException(404, "Offer not found")
+    offer, application, job = row
+    if offer.status != "ACCEPTED" or application.status != "OFFER_ACCEPTED":
+        raise HTTPException(409, "Only an accepted offer can start onboarding")
+    if data.user_id != application.user_id:
+        raise HTTPException(422, "Employee user must be the accepted offer candidate")
+    if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == org_id(user), m.Employee.user_id == data.user_id)):
+        raise HTTPException(409, "Candidate is already linked to an employee")
+    if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == org_id(user), m.Employee.employee_number == data.employee_number)):
+        raise HTTPException(409, "Employee number already exists in this organization")
+    if data.unit_id and not db.scalar(select(m.OrganizationUnit).where(m.OrganizationUnit.id == data.unit_id, m.OrganizationUnit.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee unit does not belong to this organization")
+    if data.position_id and not db.scalar(select(m.Position).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee position does not belong to this organization")
+    profile = {**data.profile, "source_offer_id": offer.id, "source_application_id": application.id, "offer_title": offer.title, "offer_salary": offer.salary, "offer_currency": offer.currency}
+    employee = m.Employee(organization_id=org_id(user), user_id=data.user_id, employee_number=data.employee_number,
+        unit_id=data.unit_id, position_id=data.position_id, manager_id=data.manager_id, employment_type=data.employment_type,
+        joined_at=data.joined_at or offer.start_date, profile=profile, status="ONBOARDING")
+    db.add(employee)
+    audit(db, user.id, "offer.converted_to_employee", offer.id, employee_number=data.employee_number, application_id=application.id)
+    db.commit(); db.refresh(employee)
+    return {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "offer_id": offer.id, "application_id": application.id}
+
 @router.get("/launch-readiness")
 def launch_readiness(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
