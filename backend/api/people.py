@@ -91,7 +91,7 @@ def employee_for(db, user, employee_id):
 @router.get("/employees")
 def employees(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user)).order_by(m.Employee.employee_number)).all()
-    return {"items": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "employment_type": x.employment_type, "unit_id": x.unit_id, "position_id": x.position_id, "joined_at": x.joined_at.isoformat() if x.joined_at else None} for x in rows]}
+    return {"items": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "employment_type": x.employment_type, "unit_id": x.unit_id, "unit_name": db.get(m.OrganizationUnit, x.unit_id).name if x.unit_id and db.get(m.OrganizationUnit, x.unit_id) else None, "position_id": x.position_id, "position_title": db.get(m.Position, x.position_id).title if x.position_id and db.get(m.Position, x.position_id) else None, "manager_id": x.manager_id, "manager_employee_number": db.get(m.Employee, x.manager_id).employee_number if x.manager_id and db.get(m.Employee, x.manager_id) else None, "joined_at": x.joined_at.isoformat() if x.joined_at else None} for x in rows]}
 
 @router.post("/employees", status_code=201)
 def create_employee(data: s.EmployeeInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
