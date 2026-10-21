@@ -76,6 +76,28 @@ def test_approval_requester_cannot_decide_own_request(client, db):
     assert approval.status == "PENDING"
 
 
+def test_self_service_leave_is_queued_for_hr_approval(client, db):
+    user = register_company(client, db)
+    policy = m.LeavePolicy(organization_id=user.organization_id, name="Annual", leave_type="ANNUAL", annual_days=20)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-QUEUE", status="ACTIVE")
+    db.add_all([policy, employee])
+    db.commit()
+    response = client.post("/api/people/self-service/leave", json={
+        "policy_id": policy.id,
+        "start_date": "2026-12-01T00:00:00+05:30",
+        "end_date": "2026-12-02T00:00:00+05:30",
+        "days": 2,
+        "reason": "Personal leave",
+    })
+    assert response.status_code == 201, response.text
+    approvals = client.get("/api/hr/approvals")
+    assert approvals.status_code == 200
+    queued = next(item for item in approvals.json()["items"] if item["target_id"] == response.json()["id"])
+    assert queued["request_type"] == "LEAVE"
+    assert queued["target_type"] == "LEAVE_REQUEST"
+    assert queued["status"] == "PENDING"
+
+
 
 
 def test_payroll_period_rejects_invalid_range(client, db):
