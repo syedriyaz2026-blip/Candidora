@@ -686,6 +686,9 @@ def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(requir
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
     employee_for(db, user, leave.employee_id)
+    employee_user_id = db.scalar(select(m.Employee.user_id).where(m.Employee.id == leave.employee_id))
+    if employee_user_id == user.id and db.scalar(select(m.ApprovalRequest.id).where(m.ApprovalRequest.target_type == "LEAVE_REQUEST", m.ApprovalRequest.target_id == leave.id, m.ApprovalRequest.status == "PENDING")):
+        raise HTTPException(403, "The leave requester cannot decide their own request")
     if leave.status != "PENDING":
         raise HTTPException(409, "Leave request has already been decided")
     leave.status = data.decision; leave.decided_by = user.id; leave.decision_note = data.note
@@ -698,6 +701,8 @@ def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(requir
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
         raise HTTPException(404, "Payroll run not found")
+    if db.scalar(select(m.ApprovalRequest.id).where(m.ApprovalRequest.target_type == "PAYROLL_RUN", m.ApprovalRequest.target_id == run.id, m.ApprovalRequest.requester_id == user.id, m.ApprovalRequest.status == "PENDING")):
+        raise HTTPException(403, "The payroll requester cannot decide their own run")
     if data.decision == "PAID":
         if run.status != "APPROVED":
             raise HTTPException(409, "Only approved payroll can be marked paid")
