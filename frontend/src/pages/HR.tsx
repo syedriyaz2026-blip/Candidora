@@ -11,6 +11,7 @@ import { AttendanceReport } from "../components/AttendanceReport";
 import { EmployeeDirectory } from "../components/EmployeeDirectory";
 import { SelfServiceLeaveBalances } from "../components/SelfServiceLeaveBalances";
 import { LeaveBalanceReport } from "../components/LeaveBalanceReport";
+import { SelfServiceSettlement } from "../components/SelfServiceSettlement";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -78,5 +79,6 @@ export function HRWorkspace() {
     <EmployeeDirectory visible={tab === "people"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />
+    <SelfServiceSettlement visible={tab === "self"} />
   </div>;
 }
