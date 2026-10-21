@@ -105,6 +105,8 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
         raise HTTPException(422, "Employee unit does not belong to this organization")
     if data.position_id and not db.scalar(select(m.Position).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))):
         raise HTTPException(422, "Employee position does not belong to this organization")
+    if data.manager_id and not db.scalar(select(m.Employee).where(m.Employee.id == data.manager_id, m.Employee.organization_id == org_id(user))):
+        raise HTTPException(422, "Employee manager does not belong to this organization")
     row = m.Employee(organization_id=org_id(user), status="ONBOARDING", **data.model_dump())
     db.add(row); audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number); db.commit(); db.refresh(row)
     return {"id": row.id, "employee_number": row.employee_number, "status": row.status}
