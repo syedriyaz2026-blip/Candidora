@@ -708,6 +708,8 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(require_
         raise HTTPException(409, "Exit case is already closed")
     if data.decision == "COMPLETED" and case.status != "SETTLEMENT_READY":
         raise HTTPException(409, "Exit settlement must be calculated before completion")
+    if data.decision == "COMPLETED" and not db.scalar(select(m.ApprovalRequest.id).where(m.ApprovalRequest.target_type == "EXIT_CASE", m.ApprovalRequest.target_id == case.id, m.ApprovalRequest.organization_id == org_id(user), m.ApprovalRequest.status == "APPROVED")):
+        raise HTTPException(409, "Exit request must be approved before completion")
     case.status = data.decision
     if data.decision == "COMPLETED":
         employee.status = "EXITED"
