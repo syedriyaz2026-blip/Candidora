@@ -169,6 +169,8 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(requ
         raise HTTPException(404, "Leave policy not found")
     if data.end_date < data.start_date:
         raise HTTPException(422, "Leave end date must be on or after the start date")
+    if data.days > (data.end_date.date() - data.start_date.date()).days + 1:
+        raise HTTPException(422, "Leave days cannot exceed the requested date range")
     if data.days > policy.annual_days:
         raise HTTPException(422, "Requested leave exceeds the policy allowance")
     used_days = db.scalar(
@@ -318,6 +320,8 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
         raise HTTPException(404, "Leave policy not found")
     if data.end_date < data.start_date:
         raise HTTPException(422, "Leave end date must be on or after the start date")
+    if data.days > (data.end_date.date() - data.start_date.date()).days + 1:
+        raise HTTPException(422, "Leave days cannot exceed the requested date range")
     used_days = db.scalar(select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(m.LeaveRequest.employee_id == employee.id, m.LeaveRequest.policy_id == policy.id, m.LeaveRequest.status.in_(["PENDING", "APPROVED"]))) or 0
     if used_days + data.days > policy.annual_days:
         raise HTTPException(422, "Requested leave exceeds the remaining policy balance")
