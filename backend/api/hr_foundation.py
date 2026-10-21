@@ -4,7 +4,7 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.rbac import assign_role_to_user, get_user_primary_role
+from backend.rbac import assign_role_to_user, get_user_primary_role, remove_role_from_user
 from backend.security import audit, current_user, require_permission
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
@@ -62,6 +62,23 @@ def assign_member_role(member_id: str, data: s.OrganizationMemberRoleInput,
     audit(db, user.id, "organization.member.role_assigned", target.id, role=data.role, organization_id=org_id)
     db.commit()
     return {"member_id": target.id, "role": data.role, "user_role_id": role.id}
+
+@router.delete("/members/{member_id}/role/{role_name}")
+def remove_member_role(member_id: str, role_name: str,
+                       user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    org_id = organization_for(user)
+    target = db.get(m.User, member_id)
+    if not target or target.organization_id != org_id:
+        raise HTTPException(404, "Organization member not found")
+    if role_name not in {"company_user", "agency_user"}:
+        raise HTTPException(422, "Organization managers may remove only company or agency roles")
+    try:
+        removed = remove_role_from_user(db, target.id, role_name, "organization", org_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    audit(db, user.id, "organization.member.role_removed", target.id, role=role_name, organization_id=org_id)
+    db.commit()
+    return {"member_id": target.id, "role": role_name, "removed": bool(removed)}
 
 @router.get("/approvals")
 def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
