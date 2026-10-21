@@ -90,6 +90,11 @@ class StatusDecisionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class OnboardingCompletionInput(Input):
+    checklist: dict[str, bool] = Field(default_factory=dict)
+    note: str = Field(default="", max_length=1000)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)

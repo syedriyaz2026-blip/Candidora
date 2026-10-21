@@ -54,6 +54,19 @@ def employee(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
     salary = db.scalars(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE")).all()
     return {"employee": {"id": row.id, "user_id": row.user_id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "profile": row.profile, "joined_at": row.joined_at.isoformat() if row.joined_at else None}, "documents": [{"id": d.id, "type": d.document_type, "status": d.status, "expires_at": d.expires_at.isoformat() if d.expires_at else None} for d in docs], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salary]}
 
+@router.post("/employees/{employee_id}/onboarding/complete")
+def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, user=Depends(current_user), db=Depends(get_db)):
+    row = employee_for(db, user, employee_id)
+    if row.status != "ONBOARDING":
+        raise HTTPException(409, "Employee is not awaiting onboarding completion")
+    if data.checklist and not all(data.checklist.values()):
+        raise HTTPException(422, "All onboarding checklist items must be complete")
+    row.status = "ACTIVE"
+    row.profile = {**(row.profile or {}), "onboarding_checklist": data.checklist, "onboarding_note": data.note}
+    audit(db, user.id, "employee.onboarding.completed", row.id, checklist=data.checklist)
+    db.commit()
+    return {"id": row.id, "status": row.status, "profile": row.profile}
+
 @router.post("/employees/{employee_id}/salary", status_code=201)
 def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(current_user), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
