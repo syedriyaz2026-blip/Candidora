@@ -518,6 +518,8 @@ def calculate_settlement(case_id: str, data: s.SettlementInput, user=Depends(req
     if case.status in {"COMPLETED", "CANCELLED"}:
         raise HTTPException(409, "Closed exit cases cannot be recalculated")
     gross = data.final_salary + data.leave_encashment + data.reimbursements
+    if data.deductions > gross:
+        raise HTTPException(422, "Deductions cannot exceed the gross final settlement")
     net = gross - data.deductions
     case.settlement = {**data.model_dump(), "gross": gross, "net": net, "calculated_by": user.id}
     case.status = "SETTLEMENT_READY"
