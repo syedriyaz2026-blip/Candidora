@@ -4,6 +4,7 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
+from backend.rbac import assign_role_to_user, get_user_primary_role
 from backend.security import audit, current_user, require_permission
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
@@ -38,6 +39,29 @@ def create_position(data: s.PositionInput, user=Depends(require_permission("orga
     row = m.Position(organization_id=org_id, **data.model_dump())
     db.add(row); audit(db, user.id, "organization.position.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
     return {"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id}
+
+@router.get("/members")
+def members(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    """Return organization members with their effective primary role for RBAC administration."""
+    org_id = organization_for(user)
+    rows = db.scalars(select(m.User).where(m.User.organization_id == org_id).order_by(m.User.name, m.User.email)).all()
+    return {"items": [{"id": row.id, "name": row.name, "email": row.email, "active": row.is_active,
+                       "primary_role": get_user_primary_role(db, row.id)} for row in rows]}
+
+@router.post("/members/{member_id}/role")
+def assign_member_role(member_id: str, data: s.OrganizationMemberRoleInput,
+                       user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    """Assign an organization member a safe company role without granting global admin access."""
+    org_id = organization_for(user)
+    target = db.get(m.User, member_id)
+    if not target or target.organization_id != org_id:
+        raise HTTPException(404, "Organization member not found")
+    if data.role not in {"company_user", "agency_user"}:
+        raise HTTPException(422, "Organization managers may assign only company or agency roles")
+    role = assign_role_to_user(db, target.id, data.role, scope_type="organization", scope_id=org_id, is_primary=data.is_primary)
+    audit(db, user.id, "organization.member.role_assigned", target.id, role=data.role, organization_id=org_id)
+    db.commit()
+    return {"member_id": target.id, "role": data.role, "user_role_id": role.id}
 
 @router.get("/approvals")
 def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):

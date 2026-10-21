@@ -1,0 +1,14 @@
+import { useState } from "react";
+import { send } from "../api";
+import { Badge, Button, Empty, Panel, useAction, useQuery } from "../ui";
+import type { Row } from "../api";
+
+export function OrganizationMembers({ visible }: { visible: boolean }) {
+  const members = useQuery<{ items: Row[] }>(visible ? "/hr/members" : "");
+  const [roles, setRoles] = useState<Record<string, string>>({});
+  const { act } = useAction();
+  if (!visible) return null;
+  return <Panel title="Organization access" subtitle="Assign safe organization roles without exposing global administrator permissions.">
+    {members.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Email</th><th>Status</th><th>Current role</th><th>Assign</th></tr></thead><tbody>{members.data.items.map((member) => <tr key={member.id}><td>{member.name || "Unnamed"}</td><td>{member.email}</td><td><Badge>{member.active ? "ACTIVE" : "INACTIVE"}</Badge></td><td>{member.primary_role || "—"}</td><td><div className="inline-actions"><select aria-label={`Role for ${member.email}`} value={roles[member.id] || "company_user"} onChange={(event) => setRoles({ ...roles, [member.id]: event.target.value })}><option value="company_user">Company user</option><option value="agency_user">Agency user</option></select><Button disabled={!member.active} onClick={() => act(async () => { await send(`/hr/members/${member.id}/role`, { role: roles[member.id] || "company_user", is_primary: true }); members.reload(); }, "Organization role assigned")}>Assign</Button></div></td></tr>)}</tbody></table></div> : <Empty title="No organization members" text="Verified organization users will appear here for access management." />}
+  </Panel>;
+}

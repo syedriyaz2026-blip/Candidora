@@ -17,6 +17,7 @@ import { SelfServiceSettlement } from "../components/SelfServiceSettlement";
 import { ComplianceSummary } from "../components/ComplianceSummary";
 import { SelfServicePayslipHistory } from "../components/SelfServicePayslipHistory";
 import { ComplianceReviewQueue } from "../components/ComplianceReviewQueue";
+import { OrganizationMembers } from "../components/OrganizationMembers";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -83,6 +84,7 @@ export function HRWorkspace() {
     <AttendanceReport visible={tab === "reports"} />
     <EmployeeDirectory visible={tab === "people"} />
     <EmployeeProfileEditor visible={tab === "people"} />
+    <OrganizationMembers visible={tab === "organization"} />
     <PerformanceReviewEditor visible={tab === "performance"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />

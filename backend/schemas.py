@@ -846,6 +846,10 @@ class AdminUserRoleAssign(Input):
     scope_id: str | None = None
     is_primary: bool = False
 
+class OrganizationMemberRoleInput(Input):
+    role: Literal["company_user", "agency_user"]
+    is_primary: bool = True
+
 
 class OrganizationCreate(Input):
     name: str = Field(min_length=2, max_length=160)
