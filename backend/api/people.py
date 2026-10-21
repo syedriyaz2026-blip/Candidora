@@ -20,7 +20,11 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
     pending_approvals = db.scalar(select(func.count()).select_from(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == organization_id, m.ApprovalRequest.status == "PENDING")) or 0
     open_exits = db.scalar(select(func.count()).select_from(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.Employee.organization_id == organization_id, m.ExitCase.status.not_in(["COMPLETED", "CANCELLED"]))) or 0
     expiring_docs = db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id, m.EmployeeDocument.status != "VERIFIED")) or 0
-    return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
+    active_jobs = db.scalar(select(func.count()).select_from(m.Job).where(m.Job.organization_id == organization_id, m.Job.lifecycle_status.in_(["PUBLISHED", "ACTIVE"]))) or 0
+    applications = db.scalar(select(func.count()).select_from(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id)) or 0
+    offers = db.scalar(select(func.count()).select_from(m.Offer).join(m.Application, m.Application.id == m.Offer.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id)) or 0
+    hires = db.scalar(select(func.count()).select_from(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(m.Job.organization_id == organization_id, m.Application.status == "OFFER_ACCEPTED")) or 0
+    return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs, "active_jobs": active_jobs, "applications": applications, "offers": offers, "hires": hires}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
 
 @router.get("/audit")
 def hr_audit(user=Depends(require_permission("audit.read")), db=Depends(get_db)):
