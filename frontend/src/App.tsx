@@ -72,6 +72,7 @@ const Settings = lazy(() => import("./pages/Operations").then((m) => ({ default:
 const AgencyDashboard = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyDashboard })));
 const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyInvitation })));
 const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ default: m.CompanyDashboard })));
+const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HRWorkspace })));
 
 const navigation = [
   {
@@ -517,7 +518,7 @@ export default function App() {
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
     : isCompany
-    ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound]] as const }, ...navigation]
+    ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound], ["/hr", "HR command center", UsersRound]] as const }, ...navigation]
     : navigation;
 
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
@@ -720,6 +721,7 @@ return (
               <Route path="/company" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
+              <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}
