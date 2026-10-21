@@ -25,9 +25,29 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
 @router.get("/audit")
 def hr_audit(user=Depends(current_user), db=Depends(get_db)):
     organization_id = org_id(user)
-    employee_ids = select(m.Employee.id).where(m.Employee.organization_id == organization_id)
-    target_ids = select(m.EmployeeDocument.id).where(m.EmployeeDocument.organization_id == organization_id)
-    rows = db.scalars(select(m.Audit).where(m.Audit.target_id.in_(employee_ids.union(target_ids))).order_by(m.Audit.created_at.desc()).limit(200)).all()
+    # Audit targets are polymorphic strings. Keep the query organization-scoped
+    # for every HR-owned record so the command center cannot hide lifecycle,
+    # payroll, compliance, or approval decisions.
+    target_queries = [
+        select(m.Employee.id).where(m.Employee.organization_id == organization_id),
+        select(m.EmployeeDocument.id).where(m.EmployeeDocument.organization_id == organization_id),
+        select(m.LeavePolicy.id).where(m.LeavePolicy.organization_id == organization_id),
+        select(m.LeaveRequest.id).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).where(m.Employee.organization_id == organization_id),
+        select(m.AttendanceRecord.id).join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id).where(m.Employee.organization_id == organization_id),
+        select(m.SalaryStructure.id).join(m.Employee, m.Employee.id == m.SalaryStructure.employee_id).where(m.Employee.organization_id == organization_id),
+        select(m.PayrollRun.id).where(m.PayrollRun.organization_id == organization_id),
+        select(m.PayrollEntry.id).join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id).where(m.PayrollRun.organization_id == organization_id),
+        select(m.PerformanceCycle.id).where(m.PerformanceCycle.organization_id == organization_id),
+        select(m.PerformanceReview.id).join(m.Employee, m.Employee.id == m.PerformanceReview.employee_id).where(m.Employee.organization_id == organization_id),
+        select(m.ExitCase.id).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.Employee.organization_id == organization_id),
+        select(m.ApprovalRequest.id).where(m.ApprovalRequest.organization_id == organization_id),
+        select(m.OrganizationUnit.id).where(m.OrganizationUnit.organization_id == organization_id),
+        select(m.Position.id).where(m.Position.organization_id == organization_id),
+    ]
+    target_ids = target_queries[0]
+    for query in target_queries[1:]:
+        target_ids = target_ids.union(query)
+    rows = db.scalars(select(m.Audit).where(m.Audit.target_id.in_(target_ids)).order_by(m.Audit.created_at.desc()).limit(200)).all()
     return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "target_id": x.target_id, "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows]}
 
 @router.get("/reports/workforce")
