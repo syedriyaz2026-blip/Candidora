@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union
 
 from backend import models as m
 from backend import schemas as s
@@ -56,9 +56,7 @@ def hr_audit(limit: int = Query(default=200, ge=1, le=1000), offset: int = Query
         select(m.OrganizationUnit.id).where(m.OrganizationUnit.organization_id == organization_id),
         select(m.Position.id).where(m.Position.organization_id == organization_id),
     ]
-    target_ids = target_queries[0]
-    for query in target_queries[1:]:
-        target_ids = target_ids.union(query)
+    target_ids = union(*target_queries)
     query = select(m.Audit).where(m.Audit.target_id.in_(target_ids))
     if action:
         query = query.where(m.Audit.action == action)
