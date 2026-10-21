@@ -72,6 +72,19 @@ def hr_audit(limit: int = Query(default=200, ge=1, le=1000), offset: int = Query
     rows = db.scalars(query.order_by(m.Audit.created_at.desc()).offset(offset).limit(limit + 1)).all()
     return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "target_id": x.target_id, "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows[:limit]], "has_more": len(rows) > limit, "limit": limit, "offset": offset, "action": action}
 
+@router.get("/audit/export")
+def export_hr_audit(limit: int = Query(default=5000, ge=1, le=10000), action: str | None = Query(default=None, min_length=1, max_length=100), user=Depends(require_permission("audit.export")), db=Depends(get_db)):
+    """Export organization-scoped audit evidence for compliance and operational review."""
+    page = hr_audit(limit=limit, offset=0, action=action, user=user, db=db)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["id", "user_id", "action", "target_id", "detail", "created_at"])
+    for row in page["items"]:
+        writer.writerow([row["id"], row["user_id"], row["action"], row["target_id"], row["detail"], row["created_at"]])
+    audit(db, user.id, "audit.exported", user.id, rows=len(page["items"]), action=action)
+    db.commit()
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="hr-audit.csv"'})
+
 @router.get("/reports/workforce")
 def workforce_report(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
