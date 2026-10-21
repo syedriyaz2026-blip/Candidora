@@ -22,6 +22,7 @@ import { LaunchControls } from "../components/LaunchControls";
 import { EmployeeReportingLine } from "../components/EmployeeReportingLine";
 import { ComplianceDocumentEditor } from "../components/ComplianceDocumentEditor";
 import { OfferOnboardingQueue } from "../components/OfferOnboardingQueue";
+import { RetentionPolicyEditor } from "../components/RetentionPolicyEditor";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -100,5 +101,6 @@ export function HRWorkspace() {
     <ComplianceReviewQueue visible={tab === "compliance"} />
     <ComplianceDocumentEditor visible={tab === "compliance"} />
     <OfferOnboardingQueue visible={tab === "people"} />
+    <RetentionPolicyEditor visible={tab === "compliance"} />
   </div>;
 }
