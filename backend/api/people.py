@@ -72,8 +72,8 @@ def launch_readiness(user=Depends(require_permission("reports.read")), db=Depend
     checks = {
         "organization_scoped_data": True,
         "rbac_and_audit": True,
-        "employee_lifecycle": bool(db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) is not None),
-        "compliance_records": bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) is not None),
+        "employee_lifecycle": bool(db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) or 0),
+        "compliance_records": bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) or 0),
         "staging_deployment": False,
         "legal_signoff": False,
         "external_penetration_test": False,
