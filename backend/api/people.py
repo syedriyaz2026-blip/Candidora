@@ -155,6 +155,17 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
     payslips = db.scalars(select(m.PayrollEntry).where(m.PayrollEntry.employee_id == employee.id).order_by(m.PayrollEntry.created_at.desc()).limit(12)).all()
     return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
 
+@router.patch("/self-service/profile")
+def update_self_service_profile(data: s.SelfServiceProfileInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    before = employee.profile or {}
+    employee.profile = {**before, **data.model_dump()}
+    audit(db, user.id, "employee.self_service.profile_updated", employee.id, changed=list(data.model_dump().keys()))
+    db.commit()
+    return {"id": employee.id, "profile": employee.profile}
+
 @router.post("/employees/{employee_id}/performance", status_code=201)
 def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(current_user), db=Depends(get_db)):
     employee_for(db, user, employee_id)

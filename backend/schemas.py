@@ -48,6 +48,12 @@ class EmployeeProfileUpdateInput(Input):
     manager_id: str | None = None
 
 
+class SelfServiceProfileInput(Input):
+    phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=160)
+    emergency_contact: dict = Field(default_factory=dict)
+
+
 class LeaveRequestInput(Input):
     policy_id: str
     start_date: datetime
