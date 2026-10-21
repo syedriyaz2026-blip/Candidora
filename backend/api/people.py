@@ -70,3 +70,44 @@ def create_payroll_run(data: s.PayrollRunInput, user=Depends(current_user), db=D
     run = m.PayrollRun(organization_id=org_id(user), **data.model_dump())
     db.add(run); audit(db, user.id, "payroll.run.created", run.id, period_end=run.period_end.isoformat()); db.commit(); db.refresh(run)
     return {"id": run.id, "status": run.status}
+
+@router.get("/self-service")
+def self_service(user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    leaves = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee.id).order_by(m.LeaveRequest.created_at.desc()).limit(20)).all()
+    payslips = db.scalars(select(m.PayrollEntry).where(m.PayrollEntry.employee_id == employee.id).order_by(m.PayrollEntry.created_at.desc()).limit(12)).all()
+    return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
+
+@router.post("/employees/{employee_id}/performance", status_code=201)
+def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(current_user), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    cycle = db.get(m.PerformanceCycle, cycle_id)
+    if not cycle or cycle.organization_id != org_id(user):
+        raise HTTPException(404, "Performance cycle not found")
+    review = m.PerformanceReview(employee_id=employee_id, cycle_id=cycle_id, reviewer_id=user.id, **data.model_dump())
+    db.add(review); audit(db, user.id, "performance.review.created", review.id, employee_id=employee_id); db.commit(); db.refresh(review)
+    return {"id": review.id, "status": review.status}
+
+@router.get("/employees/{employee_id}/performance")
+def reviews(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    rows = db.scalars(select(m.PerformanceReview).where(m.PerformanceReview.employee_id == employee_id).order_by(m.PerformanceReview.created_at.desc())).all()
+    return {"items": [{"id": x.id, "cycle_id": x.cycle_id, "rating": x.rating, "status": x.status, "goals": x.goals} for x in rows]}
+
+@router.post("/employees/{employee_id}/exit", status_code=201)
+def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = employee_for(db, user, employee_id)
+    if employee.status == "EXITED":
+        raise HTTPException(409, "Employee has already exited")
+    case = m.ExitCase(employee_id=employee_id, requested_at=m.utcnow(), **data.model_dump())
+    employee.status = "EXIT_PENDING"
+    db.add(case); audit(db, user.id, "employee.exit.requested", case.id, employee_id=employee_id); db.commit(); db.refresh(case)
+    return {"id": case.id, "status": case.status, "employee_status": employee.status}
+
+@router.get("/exit-cases")
+def exit_cases(user=Depends(current_user), db=Depends(get_db)):
+    employee_ids = select(m.Employee.id).where(m.Employee.organization_id == org_id(user))
+    rows = db.scalars(select(m.ExitCase).where(m.ExitCase.employee_id.in_(employee_ids)).order_by(m.ExitCase.created_at.desc())).all()
+    return {"items": [{"id": x.id, "employee_id": x.employee_id, "status": x.status, "requested_at": x.requested_at.isoformat(), "last_working_day": x.last_working_day.isoformat() if x.last_working_day else None, "settlement": x.settlement} for x in rows]}

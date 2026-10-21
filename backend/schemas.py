@@ -59,6 +59,18 @@ class SalaryInput(Input):
     effective_from: datetime
 
 
+class PerformanceReviewInput(Input):
+    goals: dict = Field(default_factory=dict)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    status: Literal["DRAFT", "SUBMITTED", "ACKNOWLEDGED"] = "DRAFT"
+
+
+class ExitCaseInput(Input):
+    reason: str = Field(default="", max_length=2000)
+    last_working_day: datetime | None = None
+    checklist: dict = Field(default_factory=dict)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)
