@@ -52,6 +52,8 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
         raise HTTPException(404, "Approval request not found")
     if row.status != "PENDING":
         raise HTTPException(409, "Approval request has already been decided")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection reason is required")
     row.status = data.decision; row.approver_id = user.id; row.decision_note = data.note; row.decided_at = m.utcnow()
     audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
     db.commit()
