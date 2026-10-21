@@ -871,6 +871,11 @@ class OrganizationUpdate(Input):
     status: str | None = Field(default=None, pattern=r"^(PENDING|ACTIVE|APPROVED|VERIFIED|REJECTED|INACTIVE|DELETED)$")
     metadata: dict | None = None
 
+class LaunchEvidenceInput(Input):
+    check: Literal["staging_deployment", "legal_signoff", "external_penetration_test", "backup_restore_rehearsal"]
+    complete: bool
+    evidence: str = Field(default="", min_length=0, max_length=2000)
+
 
 class AgencyCreate(Input):
     owner_user_id: str

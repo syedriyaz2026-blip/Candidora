@@ -18,6 +18,7 @@ import { ComplianceSummary } from "../components/ComplianceSummary";
 import { SelfServicePayslipHistory } from "../components/SelfServicePayslipHistory";
 import { ComplianceReviewQueue } from "../components/ComplianceReviewQueue";
 import { OrganizationMembers } from "../components/OrganizationMembers";
+import { LaunchControls } from "../components/LaunchControls";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -85,6 +86,7 @@ export function HRWorkspace() {
     <EmployeeDirectory visible={tab === "people"} />
     <EmployeeProfileEditor visible={tab === "people"} />
     <OrganizationMembers visible={tab === "organization"} />
+    <LaunchControls visible={tab === "launch"} />
     <PerformanceReviewEditor visible={tab === "performance"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />

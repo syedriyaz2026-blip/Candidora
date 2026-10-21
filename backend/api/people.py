@@ -74,17 +74,30 @@ def workforce_report(user=Depends(require_permission("reports.read")), db=Depend
 @router.get("/launch-readiness")
 def launch_readiness(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
+    org = db.get(m.Organization, organization_id)
+    launch_controls = (org.org_metadata or {}).get("launch_controls", {}) if org else {}
     checks = {
         "organization_scoped_data": True,
         "rbac_and_audit": True,
         "employee_lifecycle": bool(db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) or 0),
         "compliance_records": bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) or 0),
-        "staging_deployment": False,
-        "legal_signoff": False,
-        "external_penetration_test": False,
-        "backup_restore_rehearsal": False,
+        "staging_deployment": bool(launch_controls.get("staging_deployment", {}).get("complete")),
+        "legal_signoff": bool(launch_controls.get("legal_signoff", {}).get("complete")),
+        "external_penetration_test": bool(launch_controls.get("external_penetration_test", {}).get("complete")),
+        "backup_restore_rehearsal": bool(launch_controls.get("backup_restore_rehearsal", {}).get("complete")),
     }
-    return {"ready": all(checks.values()), "checks": checks, "blocking_checks": [key for key, value in checks.items() if not value]}
+    return {"ready": all(checks.values()), "checks": checks, "evidence": launch_controls, "blocking_checks": [key for key, value in checks.items() if not value]}
+
+@router.patch("/launch-controls")
+def update_launch_control(data: s.LaunchEvidenceInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    org = db.get(m.Organization, organization_id)
+    controls = {**((org.org_metadata or {}).get("launch_controls", {}))}
+    controls[data.check] = {"complete": data.complete, "evidence": data.evidence.strip(), "updated_by": user.id, "updated_at": m.utcnow().isoformat()}
+    org.org_metadata = {**(org.org_metadata or {}), "launch_controls": controls}
+    audit(db, user.id, "launch.control.updated", org.id, check=data.check, complete=data.complete, evidence=data.evidence.strip())
+    db.commit()
+    return {"check": data.check, "control": controls[data.check]}
 
 def employee_for(db, user, employee_id):
     row = db.get(m.Employee, employee_id)
