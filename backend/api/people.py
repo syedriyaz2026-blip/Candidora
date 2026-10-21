@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.security import audit, current_user
+from backend.security import audit, current_user, require_permission
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
 
@@ -14,7 +14,7 @@ def org_id(user):
     return user.organization_id
 
 @router.get("/dashboard")
-def dashboard(user=Depends(current_user), db=Depends(get_db)):
+def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
     employee_count = db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) or 0
     pending_approvals = db.scalar(select(func.count()).select_from(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == organization_id, m.ApprovalRequest.status == "PENDING")) or 0
@@ -23,7 +23,7 @@ def dashboard(user=Depends(current_user), db=Depends(get_db)):
     return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
 
 @router.get("/reports/workforce")
-def workforce_report(user=Depends(current_user), db=Depends(get_db)):
+def workforce_report(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
     status_rows = db.execute(select(m.Employee.status, func.count()).where(m.Employee.organization_id == organization_id).group_by(m.Employee.status)).all()
     leave_rows = db.execute(select(m.LeaveRequest.status, func.count()).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).where(m.Employee.organization_id == organization_id).group_by(m.LeaveRequest.status)).all()
@@ -87,6 +87,34 @@ def create_payroll_run(data: s.PayrollRunInput, user=Depends(current_user), db=D
     run = m.PayrollRun(organization_id=org_id(user), **data.model_dump())
     db.add(run); audit(db, user.id, "payroll.run.created", run.id, period_end=run.period_end.isoformat()); db.commit(); db.refresh(run)
     return {"id": run.id, "status": run.status}
+
+@router.post("/payroll/runs/{run_id}/calculate")
+def calculate_payroll(run_id: str, user=Depends(current_user), db=Depends(get_db)):
+    run = db.get(m.PayrollRun, run_id)
+    if not run or run.organization_id != org_id(user):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status in {"APPROVED", "PAID"}:
+        raise HTTPException(409, "Approved or paid payroll cannot be recalculated")
+    employee_rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.status.in_(["ACTIVE", "ONBOARDING"]))).all()
+    entries = []
+    gross_total = net_total = 0.0
+    for employee in employee_rows:
+        salary = db.scalar(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE").order_by(m.SalaryStructure.effective_from.desc()))
+        if not salary:
+            continue
+        earnings = {key: float(value) for key, value in (salary.components or {}).items()}
+        gross = sum(earnings.values())
+        deductions = {}
+        net = gross
+        entry = db.scalar(select(m.PayrollEntry).where(m.PayrollEntry.payroll_run_id == run.id, m.PayrollEntry.employee_id == employee.id))
+        entry = entry or m.PayrollEntry(payroll_run_id=run.id, employee_id=employee.id)
+        entry.earnings, entry.deductions, entry.gross, entry.net, entry.status = earnings, deductions, gross, net, "CALCULATED"
+        db.add(entry); entries.append(entry); gross_total += gross; net_total += net
+    run.status = "CALCULATED"
+    run.totals = {"employees": len(entries), "gross": gross_total, "deductions": 0.0, "net": net_total}
+    audit(db, user.id, "payroll.run.calculated", run.id, employees=len(entries), gross=gross_total, net=net_total)
+    db.commit()
+    return {"id": run.id, "status": run.status, "totals": run.totals}
 
 @router.get("/self-service")
 def self_service(user=Depends(current_user), db=Depends(get_db)):
