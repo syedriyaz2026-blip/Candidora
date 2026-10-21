@@ -177,8 +177,6 @@ def complete_onboarding(employee_id: str, data: s.OnboardingCompletionInput, use
     row = employee_for(db, user, employee_id)
     if row.status != "ONBOARDING":
         raise HTTPException(409, "Employee is not awaiting onboarding completion")
-    if data.checklist and not all(data.checklist.values()):
-        raise HTTPException(422, "All onboarding checklist items must be complete")
     row.status = "ACTIVE"
     row.profile = {**(row.profile or {}), "onboarding_checklist": data.checklist, "onboarding_note": data.note}
     audit(db, user.id, "employee.onboarding.completed", row.id, checklist=data.checklist)

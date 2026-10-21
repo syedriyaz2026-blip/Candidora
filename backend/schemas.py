@@ -179,6 +179,12 @@ class OnboardingCompletionInput(Input):
     checklist: dict[str, bool] = Field(default_factory=dict)
     note: str = Field(default="", max_length=1000)
 
+    @model_validator(mode="after")
+    def validate_checklist(self):
+        if not self.checklist or not all(self.checklist.values()):
+            raise ValueError("All onboarding checklist items must be provided and complete")
+        return self
+
 
 class SettlementInput(Input):
     final_salary: float = Field(default=0, ge=0)

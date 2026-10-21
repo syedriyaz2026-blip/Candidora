@@ -114,3 +114,12 @@ def test_leave_days_cannot_exceed_date_range():
     except ValueError:
         return
     raise AssertionError("Expected leave day count validation to reject an oversized request")
+
+
+def test_onboarding_requires_completed_checklist():
+    for checklist in ({}, {"identity_verified": False}):
+        try:
+            s.OnboardingCompletionInput(checklist=checklist)
+        except ValueError:
+            continue
+        raise AssertionError("Expected onboarding completion to require a complete checklist")
