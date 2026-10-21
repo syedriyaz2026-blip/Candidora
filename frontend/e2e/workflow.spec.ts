@@ -179,7 +179,7 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
     resolve("..", ".runtime", "demo-login.txt"),
     "utf8",
   );
-  const password = credentials.match(/Password: (.+)/)![1].trim();
+  const password = credentials.match(/Candidate password: (.+)/)![1].trim();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");

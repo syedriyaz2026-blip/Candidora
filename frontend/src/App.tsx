@@ -402,12 +402,13 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
 
 import { hasRole, isSuperAdmin, isAdmin, isCompanyUser, isAgencyUser } from "./api";
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "agency_user">; children: ReactNode }) {
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "agency_user" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
     if (r === "admin") return isAdmin(user);
     if (r === "company_user") return isCompanyUser(user);
     if (r === "agency_user") return isAgencyUser(user);
+    if (r === "candidate") return user.account_type === "candidate" || hasRole(user, "candidate");
     return hasRole(user, r);
   });
   if (!hasAccess) {
@@ -693,25 +694,25 @@ return (
                 path="/login"
                 element={<Navigate to="/dashboard" replace />}
               />
-              <Route path="/dashboard" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><Dashboard /></RoleGate>} />
-              <Route path="/roles" element={<RoleGate user={user} allowed={["company_user"]}><Roles /></RoleGate>} />
-              <Route path="/roles/new" element={<RoleGate user={user} allowed={["company_user"]}><RoleEditor /></RoleGate>} />
-              <Route path="/roles/:id" element={<RoleGate user={user} allowed={["company_user"]}><RoleEditor /></RoleGate>} />
+              <Route path="/dashboard" element={<RoleGate user={user} allowed={["candidate", "company_user", "admin", "super_admin"]}><Dashboard /></RoleGate>} />
+              <Route path="/roles" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Roles /></RoleGate>} />
+              <Route path="/roles/new" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />
+              <Route path="/roles/:id" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />
               <Route path="/jobs" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
               <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><JobDetail /></RoleGate>} />
               <Route path="/applications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
               <Route path="/applications/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
-              <Route path="/profile" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
-              <Route path="/resumes" element={<RoleGate user={user} allowed={["company_user"]}><Resumes /></RoleGate>} />
-              <Route path="/sources" element={<RoleGate user={user} allowed={["company_user"]}><Sources /></RoleGate>} />
-              <Route path="/connections" element={<RoleGate user={user} allowed={["company_user"]}><Connections /></RoleGate>} />
+              <Route path="/profile" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
+              <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Resumes /></RoleGate>} />
+              <Route path="/sources" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Sources /></RoleGate>} />
+              <Route path="/connections" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Connections /></RoleGate>} />
               <Route path="/billing" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><Billing /></RoleGate>} />
-              <Route path="/contacts" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
-              <Route path="/emails" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
-              <Route path="/email-templates" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><EmailTemplates /></RoleGate>} />
-              <Route path="/answer-bank" element={<RoleGate user={user} allowed={["company_user"]}><AnswerBank /></RoleGate>} />
-              <Route path="/scheduler" element={<RoleGate user={user} allowed={["company_user"]}><Scheduler /></RoleGate>} />
-              <Route path="/automation" element={<RoleGate user={user} allowed={["company_user"]}><Automation /></RoleGate>} />
+              <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
+              <Route path="/emails" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
+              <Route path="/email-templates" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><EmailTemplates /></RoleGate>} />
+              <Route path="/answer-bank" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><AnswerBank /></RoleGate>} />
+              <Route path="/scheduler" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Scheduler /></RoleGate>} />
+              <Route path="/automation" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Automation /></RoleGate>} />
               <Route path="/companies" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Companies /></RoleGate>} />
               <Route path="/notifications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Notifications /></RoleGate>} />
               <Route path="/agency" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard /></RoleGate>} />
