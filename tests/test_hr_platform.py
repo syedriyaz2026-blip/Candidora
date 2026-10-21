@@ -36,6 +36,9 @@ def test_launch_evidence_is_recorded_and_revocable(client, db):
     assert revoked.status_code == 200
     assert client.get("/api/people/launch-readiness").json()["checks"]["legal_signoff"] is False
     assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "launch.control.updated"))
+    audit_page = client.get("/api/people/audit?action=launch.control.updated&limit=1")
+    assert audit_page.status_code == 200
+    assert audit_page.json()["items"] and audit_page.json()["items"][0]["action"] == "launch.control.updated"
 
 
 def test_organization_member_role_assignment_is_scoped_and_audited(client, db):

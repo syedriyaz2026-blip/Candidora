@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
@@ -35,7 +35,7 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
     return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs, "active_jobs": active_jobs, "applications": applications, "offers": offers, "hires": hires}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": employee_count > 0, "payroll_records": payroll_records, "compliance_records": compliance_records}}
 
 @router.get("/audit")
-def hr_audit(user=Depends(require_permission("audit.read")), db=Depends(get_db)):
+def hr_audit(limit: int = Query(default=200, ge=1, le=1000), offset: int = Query(default=0, ge=0), action: str | None = Query(default=None, min_length=1, max_length=100), user=Depends(require_permission("audit.read")), db=Depends(get_db)):
     organization_id = org_id(user)
     # Audit targets are polymorphic strings. Keep the query organization-scoped
     # for every HR-owned record so the command center cannot hide lifecycle,
@@ -59,8 +59,11 @@ def hr_audit(user=Depends(require_permission("audit.read")), db=Depends(get_db))
     target_ids = target_queries[0]
     for query in target_queries[1:]:
         target_ids = target_ids.union(query)
-    rows = db.scalars(select(m.Audit).where(m.Audit.target_id.in_(target_ids)).order_by(m.Audit.created_at.desc()).limit(200)).all()
-    return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "target_id": x.target_id, "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows]}
+    query = select(m.Audit).where(m.Audit.target_id.in_(target_ids))
+    if action:
+        query = query.where(m.Audit.action == action)
+    rows = db.scalars(query.order_by(m.Audit.created_at.desc()).offset(offset).limit(limit + 1)).all()
+    return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "target_id": x.target_id, "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows[:limit]], "has_more": len(rows) > limit, "limit": limit, "offset": offset, "action": action}
 
 @router.get("/reports/workforce")
 def workforce_report(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
