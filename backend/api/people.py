@@ -41,6 +41,7 @@ def hr_audit(limit: int = Query(default=200, ge=1, le=1000), offset: int = Query
     # for every HR-owned record so the command center cannot hide lifecycle,
     # payroll, compliance, or approval decisions.
     target_queries = [
+        select(m.Organization.id).where(m.Organization.id == organization_id),
         select(m.Employee.id).where(m.Employee.organization_id == organization_id),
         select(m.EmployeeDocument.id).where(m.EmployeeDocument.organization_id == organization_id),
         select(m.LeavePolicy.id).where(m.LeavePolicy.organization_id == organization_id),
