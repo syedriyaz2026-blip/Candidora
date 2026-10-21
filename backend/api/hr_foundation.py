@@ -72,6 +72,8 @@ def remove_member_role(member_id: str, role_name: str,
         raise HTTPException(404, "Organization member not found")
     if role_name not in {"company_user", "agency_user"}:
         raise HTTPException(422, "Organization managers may remove only company or agency roles")
+    if target.id == user.id and get_user_primary_role(db, target.id) == role_name:
+        raise HTTPException(409, "You cannot revoke your own primary organization role")
     try:
         removed = remove_role_from_user(db, target.id, role_name, "organization", org_id)
     except ValueError as exc:

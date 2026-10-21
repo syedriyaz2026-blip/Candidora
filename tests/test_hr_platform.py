@@ -50,6 +50,12 @@ def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
     assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "organization.member.role_removed"))
 
 
+def test_member_cannot_revoke_own_primary_role(client, db):
+    user = register_company(client, db)
+    response = client.delete(f"/api/hr/members/{user.id}/role/company_user")
+    assert response.status_code == 409
+
+
 def test_payroll_period_rejects_invalid_range(client, db):
     register_company(client, db)
     response = client.post("/api/people/payroll/runs", json={
