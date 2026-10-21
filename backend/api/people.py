@@ -379,6 +379,16 @@ def performance_cycles(user=Depends(require_permission("performance.manage")), d
     rows = db.scalars(select(m.PerformanceCycle).where(m.PerformanceCycle.organization_id == org_id(user)).order_by(m.PerformanceCycle.starts_at.desc())).all()
     return {"items": [{"id": x.id, "name": x.name, "status": x.status, "starts_at": x.starts_at.isoformat(), "ends_at": x.ends_at.isoformat()} for x in rows]}
 
+@router.get("/performance/reviews")
+def performance_reviews(user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
+    rows = db.execute(
+        select(m.PerformanceReview, m.Employee)
+        .join(m.Employee, m.Employee.id == m.PerformanceReview.employee_id)
+        .where(m.Employee.organization_id == org_id(user))
+        .order_by(m.PerformanceReview.created_at.desc())
+    ).all()
+    return {"items": [{"id": review.id, "employee_id": employee.id, "employee_number": employee.employee_number, "cycle_id": review.cycle_id, "rating": review.rating, "status": review.status, "goals": review.goals} for review, employee in rows]}
+
 @router.get("/employees/{employee_id}/performance")
 def reviews(employee_id: str, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
