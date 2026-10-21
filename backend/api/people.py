@@ -317,6 +317,9 @@ def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(
 @router.post("/employees/{employee_id}/attendance", status_code=201)
 def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
+    existing = db.scalar(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id, m.AttendanceRecord.work_date == data.work_date))
+    if existing:
+        raise HTTPException(409, "Attendance already exists for this employee and work date")
     row = m.AttendanceRecord(employee_id=employee_id, **data.model_dump())
     db.add(row); audit(db, user.id, "attendance.recorded", row.id, employee_id=employee_id, status=row.status); db.commit(); db.refresh(row)
     return {"id": row.id, "status": row.status, "work_date": row.work_date.isoformat()}
