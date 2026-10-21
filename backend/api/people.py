@@ -130,6 +130,8 @@ def update_employee(employee_id: str, data: s.EmployeeProfileUpdateInput, user=D
         raise HTTPException(422, "Employee unit does not belong to this organization")
     if values.get("position_id") and not db.scalar(select(m.Position).where(m.Position.id == values["position_id"], m.Position.organization_id == org_id(user))):
         raise HTTPException(422, "Employee position does not belong to this organization")
+    if values.get("manager_id") == row.id:
+        raise HTTPException(422, "Employee cannot manage themselves")
     if values.get("manager_id") and not db.scalar(select(m.Employee).where(m.Employee.id == values["manager_id"], m.Employee.organization_id == org_id(user))):
         raise HTTPException(422, "Employee manager does not belong to this organization")
     for key, value in values.items():
