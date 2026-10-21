@@ -14,7 +14,7 @@ def organization_for(user):
     return user.organization_id
 
 @router.get("/organization")
-def organization(user=Depends(current_user), db=Depends(get_db)):
+def organization(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
     org_id = organization_for(user)
     org = db.get(m.Organization, org_id)
     units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id).order_by(m.OrganizationUnit.name)).all()
@@ -40,7 +40,7 @@ def create_position(data: s.PositionInput, user=Depends(require_permission("orga
     return {"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id}
 
 @router.get("/approvals")
-def approvals(user=Depends(current_user), db=Depends(get_db)):
+def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     rows = db.scalars(select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == org_id).order_by(m.ApprovalRequest.created_at.desc())).all()
     return {"items": [{"id": x.id, "request_type": x.request_type, "target_type": x.target_type, "target_id": x.target_id, "status": x.status, "reason": x.reason, "decision_note": x.decision_note, "created_at": x.created_at.isoformat()} for x in rows]}
