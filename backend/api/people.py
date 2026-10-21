@@ -482,6 +482,8 @@ def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(
         raise HTTPException(409, "Document has already been reviewed")
     if data.decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "Invalid document decision")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection reason is required")
     document.status = "VERIFIED" if data.decision == "APPROVED" else "REJECTED"
     document.verified_by = user.id
     document.verified_at = m.utcnow()
@@ -524,6 +526,8 @@ def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(requir
         raise HTTPException(404, "Leave request not found")
     if data.decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "Invalid leave decision")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection reason is required")
     employee_for(db, user, leave.employee_id)
     if leave.status != "PENDING":
         raise HTTPException(409, "Leave request has already been decided")
@@ -544,6 +548,8 @@ def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(requir
         raise HTTPException(409, "Payroll must be calculated before approval or rejection")
     if data.decision not in {"APPROVED", "REJECTED", "PAID"}:
         raise HTTPException(422, "Invalid payroll decision")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection reason is required")
     run.status = data.decision
     audit(db, user.id, "payroll.run.decided", run.id, decision=data.decision, note=data.note)
     db.commit()
@@ -557,6 +563,8 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(require_
     employee = employee_for(db, user, case.employee_id)
     if data.decision not in {"COMPLETED", "CANCELLED"}:
         raise HTTPException(422, "Invalid exit decision")
+    if data.decision == "CANCELLED" and not data.note.strip():
+        raise HTTPException(422, "A cancellation reason is required")
     if case.status in {"COMPLETED", "CANCELLED"}:
         raise HTTPException(409, "Exit case is already closed")
     case.status = data.decision
