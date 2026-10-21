@@ -149,6 +149,23 @@ def company_user(user: User = Depends(current_user), db: DBSession = Depends(get
     return user
 
 
+def workspace_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    """Allow a candidate to use only their own workspace resources.
+
+    Candidate-owned resources enforce ownership at the endpoint layer; company
+    and admin roles remain supported for existing workspace accounts.
+    """
+    if not (
+        user.account_type == "candidate"
+        or user_has_role(db, user.id, "candidate")
+        or user_has_role(db, user.id, "company_user")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
+        raise HTTPException(403, "Workspace access required")
+    return user
+
+
 def agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     if not (
         user_has_role(db, user.id, "agency_user")
