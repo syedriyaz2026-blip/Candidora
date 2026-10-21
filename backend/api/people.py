@@ -153,6 +153,22 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(requ
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user):
         raise HTTPException(404, "Leave policy not found")
+    if data.end_date < data.start_date:
+        raise HTTPException(422, "Leave end date must be on or after the start date")
+    if data.days > policy.annual_days:
+        raise HTTPException(422, "Requested leave exceeds the policy allowance")
+    overlap = db.scalar(
+        select(func.count())
+        .select_from(m.LeaveRequest)
+        .where(
+            m.LeaveRequest.employee_id == row.id,
+            m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+            m.LeaveRequest.start_date <= data.end_date,
+            m.LeaveRequest.end_date >= data.start_date,
+        )
+    ) or 0
+    if overlap:
+        raise HTTPException(409, "Leave dates overlap an existing pending or approved request")
     leave = m.LeaveRequest(employee_id=row.id, **data.model_dump())
     db.add(leave); audit(db, user.id, "leave.requested", leave.id, employee_id=row.id); db.commit(); db.refresh(leave)
     return {"id": leave.id, "status": leave.status}
