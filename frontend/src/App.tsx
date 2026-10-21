@@ -698,10 +698,10 @@ return (
               <Route path="/roles" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Roles /></RoleGate>} />
               <Route path="/roles/new" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />
               <Route path="/roles/:id" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />
-              <Route path="/jobs" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
-              <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><JobDetail /></RoleGate>} />
-              <Route path="/applications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
-              <Route path="/applications/:id" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
+              <Route path="/jobs" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
+              <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><JobDetail /></RoleGate>} />
+              <Route path="/applications" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
+              <Route path="/applications/:id" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
               <Route path="/profile" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
               <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Resumes /></RoleGate>} />
               <Route path="/sources" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Sources /></RoleGate>} />

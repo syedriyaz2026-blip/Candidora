@@ -9,7 +9,7 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
 from backend.recruitment_policy import PUBLIC_JOB_STATES
-from backend.security import agency_membership, audit, company_user, current_user, owned, public
+from backend.security import agency_membership, audit, current_user, owned, public, workspace_user as company_user
 from backend.services import (
     create_application,
     event,
