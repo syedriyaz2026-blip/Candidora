@@ -258,8 +258,9 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
     documents = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == employee.id).order_by(m.EmployeeDocument.created_at.desc())).all()
     salaries = db.scalars(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE").order_by(m.SalaryStructure.effective_from.desc())).all()
     performance_reviews = db.scalars(select(m.PerformanceReview).where(m.PerformanceReview.employee_id == employee.id).order_by(m.PerformanceReview.created_at.desc()).limit(20)).all()
+    exit_cases = db.scalars(select(m.ExitCase).where(m.ExitCase.employee_id == employee.id).order_by(m.ExitCase.created_at.desc()).limit(10)).all()
     payslips = db.scalars(select(m.PayrollEntry).where(m.PayrollEntry.employee_id == employee.id).order_by(m.PayrollEntry.created_at.desc()).limit(12)).all()
-    return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_policies": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in policies], "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "attendance": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in attendance_rows], "documents": [{"id": x.id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in documents], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salaries], "performance_reviews": [{"id": x.id, "cycle_id": x.cycle_id, "goals": x.goals, "rating": x.rating, "status": x.status} for x in performance_reviews], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
+    return {"employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile}, "leave_policies": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in policies], "leave_requests": [{"id": x.id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat()} for x in leaves], "attendance": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in attendance_rows], "documents": [{"id": x.id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in documents], "salary": [{"id": x.id, "currency": x.currency, "components": x.components, "effective_from": x.effective_from.isoformat()} for x in salaries], "performance_reviews": [{"id": x.id, "cycle_id": x.cycle_id, "goals": x.goals, "rating": x.rating, "status": x.status} for x in performance_reviews], "exit_cases": [{"id": x.id, "status": x.status, "requested_at": x.requested_at.isoformat(), "last_working_day": x.last_working_day.isoformat() if x.last_working_day else None} for x in exit_cases], "payroll_entries": [{"id": x.id, "gross": x.gross, "net": x.net, "earnings": x.earnings, "deductions": x.deductions} for x in payslips]}
 
 @router.patch("/self-service/profile")
 def update_self_service_profile(data: s.SelfServiceProfileInput, user=Depends(current_user), db=Depends(get_db)):
@@ -303,6 +304,18 @@ def self_service_attendance(data: s.AttendanceInput, user=Depends(current_user),
     row = m.AttendanceRecord(employee_id=employee.id, source="SELF_SERVICE", **data.model_dump())
     db.add(row); audit(db, user.id, "attendance.self_service.recorded", row.id, employee_id=employee.id, status=row.status); db.commit(); db.refresh(row)
     return {"id": row.id, "status": row.status, "work_date": row.work_date.isoformat()}
+
+@router.post("/self-service/exit", status_code=201)
+def self_service_exit(data: s.ExitCaseInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    if employee.status in {"EXITED", "EXIT_PENDING"}:
+        raise HTTPException(409, "An exit request is already active for this employee")
+    case = m.ExitCase(employee_id=employee.id, requested_at=m.utcnow(), **data.model_dump())
+    employee.status = "EXIT_PENDING"
+    db.add(case); audit(db, user.id, "employee.self_service.exit_requested", case.id, employee_id=employee.id); db.commit(); db.refresh(case)
+    return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 @router.post("/employees/{employee_id}/performance", status_code=201)
 def create_review(employee_id: str, cycle_id: str, data: s.PerformanceReviewInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
