@@ -228,7 +228,7 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   );
   await expect(page.locator(".panel-heading h2").first()).toHaveCSS(
     "color",
-    "rgb(213, 223, 206)",
+    "rgb(228, 240, 233)",
   );
   await page.screenshot({
     path: "../.runtime/screenshots/dashboard-dark.png",
