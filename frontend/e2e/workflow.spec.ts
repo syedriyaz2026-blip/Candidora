@@ -224,7 +224,7 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
-    "rgb(23, 35, 30)",
+    "rgb(16, 27, 22)",
   );
   await expect(page.locator(".panel-heading h2").first()).toHaveCSS(
     "color",
