@@ -58,6 +58,24 @@ def test_member_cannot_revoke_own_primary_role(client, db):
     assert response.status_code == 409
 
 
+def test_approval_requester_cannot_decide_own_request(client, db):
+    user = register_company(client, db)
+    approval = m.ApprovalRequest(
+        organization_id=user.organization_id,
+        requester_id=user.id,
+        request_type="TEST",
+        target_type="TEST_TARGET",
+        target_id="test-target",
+        reason="Approval segregation test",
+    )
+    db.add(approval)
+    db.commit()
+    response = client.patch(f"/api/hr/approvals/{approval.id}", json={"decision": "APPROVED"})
+    assert response.status_code == 403
+    db.refresh(approval)
+    assert approval.status == "PENDING"
+
+
 def test_payroll_period_rejects_invalid_range(client, db):
     register_company(client, db)
     response = client.post("/api/people/payroll/runs", json={

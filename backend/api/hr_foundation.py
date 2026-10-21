@@ -95,6 +95,8 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
         raise HTTPException(404, "Approval request not found")
     if row.status != "PENDING":
         raise HTTPException(409, "Approval request has already been decided")
+    if row.requester_id == user.id:
+        raise HTTPException(403, "The requester cannot approve or reject their own request")
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
     row.status = data.decision; row.approver_id = user.id; row.decision_note = data.note; row.decided_at = m.utcnow()
