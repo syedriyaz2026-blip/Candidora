@@ -144,6 +144,29 @@ def update_company_job(job_id: str, data: s.AgencyJobInput, user=Depends(company
     db.commit()
     return agency_job_view(db, job)
 
+@router.patch("/jobs/{job_id}/requirements")
+def update_company_job_requirements(job_id: str, data: s.JobSkillRequirementsInput, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.organization_id == organization.id, m.Job.posting_type == "COMPANY"))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job.lifecycle_status in {"CLOSED", "EXPIRED", "ARCHIVED"}:
+        raise HTTPException(409, "Closed or expired jobs cannot be edited")
+    job.mandatory_skills = data.mandatory_skills
+    job.preferred_skills = data.preferred_skills
+    job.mandatory_skill_proficiency = data.mandatory_skill_proficiency
+    job.preferred_skill_proficiency = data.preferred_skill_proficiency
+    job.skills = data.mandatory_skills or data.preferred_skills
+    job.requirements_version += 1
+    rescore_job_applications(db, job)
+    if job.lifecycle_status in {"PUBLISHED", "ACTIVE"}:
+        job.lifecycle_status = "PENDING_REVIEW"
+        job.approval_status = "PENDING_REVIEW"
+        job.published_at = None
+    audit(db, user.id, "company.job.requirements_updated", job.id, organization_id=organization.id, requirements_version=job.requirements_version)
+    db.commit()
+    return agency_job_view(db, job)
+
 
 @router.get("/jobs")
 def company_jobs(user=Depends(company_user), db=Depends(get_db)):

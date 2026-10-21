@@ -624,6 +624,13 @@ class AgencyJobInput(Input):
         return self
 
 
+class JobSkillRequirementsInput(Input):
+    mandatory_skills: list[str] = Field(default_factory=list, max_length=100)
+    preferred_skills: list[str] = Field(default_factory=list, max_length=100)
+    mandatory_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(default_factory=dict, max_length=100)
+    preferred_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(default_factory=dict, max_length=100)
+
+
 class ClientContractInput(Input):
     client_organization_id: str
     title: str = Field(min_length=2, max_length=200)
