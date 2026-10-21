@@ -18,6 +18,14 @@ def org_id(user):
         raise HTTPException(403, "Organization access is required")
     return user.organization_id
 
+def queue_approval(db, user_id: str, organization_id: str, request_type: str, target_type: str, target_id: str, reason: str, payload: dict | None = None):
+    existing = db.scalar(select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == organization_id, m.ApprovalRequest.target_type == target_type, m.ApprovalRequest.target_id == target_id, m.ApprovalRequest.status == "PENDING"))
+    if existing:
+        return existing
+    row = m.ApprovalRequest(organization_id=organization_id, requester_id=user_id, request_type=request_type, target_type=target_type, target_id=target_id, reason=reason, payload=payload or {})
+    db.add(row)
+    return row
+
 @router.get("/dashboard")
 def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
     organization_id = org_id(user)
@@ -290,7 +298,9 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(requ
     if overlap:
         raise HTTPException(409, "Leave dates overlap an existing pending or approved request")
     leave = m.LeaveRequest(employee_id=row.id, **data.model_dump())
-    db.add(leave); audit(db, user.id, "leave.requested", leave.id, employee_id=row.id); db.commit(); db.refresh(leave)
+    db.add(leave); db.flush()
+    queue_approval(db, user.id, org_id(user), "LEAVE", "LEAVE_REQUEST", leave.id, data.reason or "Leave request submitted", {"employee_id": row.id, "days": data.days})
+    audit(db, user.id, "leave.requested", leave.id, employee_id=row.id); db.commit(); db.refresh(leave)
     return {"id": leave.id, "status": leave.status}
 
 @router.get("/leave/requests")
@@ -407,6 +417,8 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         db.add(entry); entries.append(entry); gross_total += gross; net_total += net
     run.status = "CALCULATED"
     run.totals = {"employees": len(entries), "gross": gross_total, "deductions": gross_total - net_total, "net": net_total}
+    db.flush()
+    queue_approval(db, user.id, org_id(user), "PAYROLL", "PAYROLL_RUN", run.id, f"Payroll approval for {run.period_start.date()} to {run.period_end.date()}", {"totals": run.totals})
     audit(db, user.id, "payroll.run.calculated", run.id, employees=len(entries), gross=gross_total, net=net_total)
     db.commit()
     return {"id": run.id, "status": run.status, "totals": run.totals}
@@ -460,7 +472,9 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
     if overlap:
         raise HTTPException(409, "Leave dates overlap an existing pending or approved request")
     leave = m.LeaveRequest(employee_id=employee.id, **data.model_dump())
-    db.add(leave); audit(db, user.id, "leave.self_service.requested", leave.id, employee_id=employee.id); db.commit(); db.refresh(leave)
+    db.add(leave); db.flush()
+    queue_approval(db, user.id, org_id(user), "LEAVE", "LEAVE_REQUEST", leave.id, data.reason or "Self-service leave request", {"employee_id": employee.id, "days": data.days})
+    audit(db, user.id, "leave.self_service.requested", leave.id, employee_id=employee.id); db.commit(); db.refresh(leave)
     return {"id": leave.id, "status": leave.status}
 
 @router.post("/self-service/attendance", status_code=201)

@@ -98,6 +98,20 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
     row.status = data.decision; row.approver_id = user.id; row.decision_note = data.note; row.decided_at = m.utcnow()
+    if row.target_type == "LEAVE_REQUEST":
+        target = db.get(m.LeaveRequest, row.target_id)
+        if not target or not db.scalar(select(m.Employee.id).where(m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id)):
+            raise HTTPException(404, "Leave request not found")
+        target.status = data.decision
+        target.decided_by = user.id
+        target.decision_note = data.note
+    elif row.target_type == "PAYROLL_RUN":
+        target = db.get(m.PayrollRun, row.target_id)
+        if not target or target.organization_id != row.organization_id:
+            raise HTTPException(404, "Payroll run not found")
+        if target.status != "CALCULATED":
+            raise HTTPException(409, "Payroll run is no longer awaiting approval")
+        target.status = data.decision
     audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
     db.commit()
     return {"id": row.id, "status": row.status, "decided_at": row.decided_at.isoformat()}
