@@ -23,7 +23,7 @@ def dashboard(user=Depends(require_permission("reports.read")), db=Depends(get_d
     return {"organization_id": organization_id, "metrics": {"employees": employee_count, "pending_approvals": pending_approvals, "open_exit_cases": open_exits, "documents_needing_attention": expiring_docs}, "launch_checks": {"organization_scoped_data": True, "audit_events_enabled": True, "employee_self_service": True, "payroll_records": True, "compliance_records": True}}
 
 @router.get("/audit")
-def hr_audit(user=Depends(current_user), db=Depends(get_db)):
+def hr_audit(user=Depends(require_permission("audit.read")), db=Depends(get_db)):
     organization_id = org_id(user)
     # Audit targets are polymorphic strings. Keep the query organization-scoped
     # for every HR-owned record so the command center cannot hide lifecycle,
@@ -80,7 +80,7 @@ def employee_for(db, user, employee_id):
     return row
 
 @router.get("/employees")
-def employees(user=Depends(current_user), db=Depends(get_db)):
+def employees(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user)).order_by(m.Employee.employee_number)).all()
     return {"items": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "employment_type": x.employment_type, "unit_id": x.unit_id, "position_id": x.position_id, "joined_at": x.joined_at.isoformat() if x.joined_at else None} for x in rows]}
 
@@ -91,7 +91,7 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
     return {"id": row.id, "employee_number": row.employee_number, "status": row.status}
 
 @router.get("/employees/{employee_id}")
-def employee(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
+def employee(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     docs = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == row.id)).all()
     salary = db.scalars(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.status == "ACTIVE")).all()
@@ -130,7 +130,7 @@ def add_salary(employee_id: str, data: s.SalaryInput, user=Depends(require_permi
     return {"id": salary.id, "status": salary.status}
 
 @router.get("/leave/policies")
-def leave_policies(user=Depends(current_user), db=Depends(get_db)):
+def leave_policies(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True))).all()
     return {"items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in rows]}
 
@@ -151,7 +151,7 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(requ
     return {"id": leave.id, "status": leave.status}
 
 @router.get("/leave/requests")
-def leave_requests(user=Depends(current_user), db=Depends(get_db)):
+def leave_requests(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     rows = db.scalars(
         select(m.LeaveRequest)
         .join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id)
@@ -161,7 +161,7 @@ def leave_requests(user=Depends(current_user), db=Depends(get_db)):
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "policy_id": x.policy_id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat(), "reason": x.reason} for x in rows]}
 
 @router.get("/payroll/runs")
-def payroll_runs(user=Depends(current_user), db=Depends(get_db)):
+def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.PayrollRun).where(m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc())).all()
     return {"items": [{"id": x.id, "period_start": x.period_start.isoformat(), "period_end": x.period_end.isoformat(), "status": x.status, "totals": x.totals} for x in rows]}
 
@@ -238,12 +238,12 @@ def create_performance_cycle(data: s.PerformanceCycleInput, user=Depends(require
     return {"id": cycle.id, "name": cycle.name, "status": cycle.status, "starts_at": cycle.starts_at.isoformat(), "ends_at": cycle.ends_at.isoformat()}
 
 @router.get("/performance/cycles")
-def performance_cycles(user=Depends(current_user), db=Depends(get_db)):
+def performance_cycles(user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
     rows = db.scalars(select(m.PerformanceCycle).where(m.PerformanceCycle.organization_id == org_id(user)).order_by(m.PerformanceCycle.starts_at.desc())).all()
     return {"items": [{"id": x.id, "name": x.name, "status": x.status, "starts_at": x.starts_at.isoformat(), "ends_at": x.ends_at.isoformat()} for x in rows]}
 
 @router.get("/employees/{employee_id}/performance")
-def reviews(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
+def reviews(employee_id: str, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     rows = db.scalars(select(m.PerformanceReview).where(m.PerformanceReview.employee_id == employee_id).order_by(m.PerformanceReview.created_at.desc())).all()
     return {"items": [{"id": x.id, "cycle_id": x.cycle_id, "rating": x.rating, "status": x.status, "goals": x.goals} for x in rows]}
@@ -259,7 +259,7 @@ def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(require_perm
     return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 @router.get("/exit-cases")
-def exit_cases(user=Depends(current_user), db=Depends(get_db)):
+def exit_cases(user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     employee_ids = select(m.Employee.id).where(m.Employee.organization_id == org_id(user))
     rows = db.scalars(select(m.ExitCase).where(m.ExitCase.employee_id.in_(employee_ids)).order_by(m.ExitCase.created_at.desc())).all()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "status": x.status, "requested_at": x.requested_at.isoformat(), "last_working_day": x.last_working_day.isoformat() if x.last_working_day else None, "settlement": x.settlement} for x in rows]}
@@ -272,7 +272,7 @@ def add_document(employee_id: str, data: s.EmployeeDocumentInput, user=Depends(r
     return {"id": doc.id, "status": doc.status, "document_type": doc.document_type}
 
 @router.get("/compliance")
-def compliance(user=Depends(current_user), db=Depends(get_db)):
+def compliance(user=Depends(require_permission("documents.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org_id(user)).order_by(m.EmployeeDocument.expires_at)).all()
     return {"items": [{"id": x.id, "employee_id": x.employee_id, "document_type": x.document_type, "status": x.status, "expires_at": x.expires_at.isoformat() if x.expires_at else None} for x in rows]}
 
@@ -299,13 +299,13 @@ def add_attendance(employee_id: str, data: s.AttendanceInput, user=Depends(requi
     return {"id": row.id, "status": row.status, "work_date": row.work_date.isoformat()}
 
 @router.get("/employees/{employee_id}/attendance")
-def attendance(employee_id: str, user=Depends(current_user), db=Depends(get_db)):
+def attendance(employee_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     rows = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id).order_by(m.AttendanceRecord.work_date.desc()).limit(90)).all()
     return {"items": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
 
 @router.get("/attendance")
-def organization_attendance(user=Depends(current_user), db=Depends(get_db)):
+def organization_attendance(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     rows = db.scalars(
         select(m.AttendanceRecord)
         .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
