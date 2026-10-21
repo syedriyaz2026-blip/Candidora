@@ -95,6 +95,14 @@ class OnboardingCompletionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class SettlementInput(Input):
+    final_salary: float = Field(default=0, ge=0)
+    leave_encashment: float = Field(default=0, ge=0)
+    reimbursements: float = Field(default=0, ge=0)
+    deductions: float = Field(default=0, ge=0)
+    note: str = Field(default="", max_length=1000)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)

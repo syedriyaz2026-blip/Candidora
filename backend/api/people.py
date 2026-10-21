@@ -251,3 +251,19 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(current_
     audit(db, user.id, "employee.exit.decided", case.id, decision=data.decision, employee_id=employee.id, note=data.note)
     db.commit()
     return {"id": case.id, "status": case.status, "employee_status": employee.status}
+
+@router.post("/exit-cases/{case_id}/settlement")
+def calculate_settlement(case_id: str, data: s.SettlementInput, user=Depends(current_user), db=Depends(get_db)):
+    case = db.get(m.ExitCase, case_id)
+    if not case:
+        raise HTTPException(404, "Exit case not found")
+    employee_for(db, user, case.employee_id)
+    if case.status in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(409, "Closed exit cases cannot be recalculated")
+    gross = data.final_salary + data.leave_encashment + data.reimbursements
+    net = gross - data.deductions
+    case.settlement = {**data.model_dump(), "gross": gross, "net": net, "calculated_by": user.id}
+    case.status = "SETTLEMENT_READY"
+    audit(db, user.id, "employee.exit.settlement_calculated", case.id, gross=gross, net=net)
+    db.commit()
+    return {"id": case.id, "status": case.status, "settlement": case.settlement}
