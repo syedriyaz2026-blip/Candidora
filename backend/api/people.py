@@ -435,8 +435,13 @@ def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(requir
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"CALCULATED", "APPROVED"}:
-        raise HTTPException(409, "Payroll must be calculated before approval")
+    if data.decision == "PAID":
+        if run.status != "APPROVED":
+            raise HTTPException(409, "Only approved payroll can be marked paid")
+    elif run.status != "CALCULATED":
+        raise HTTPException(409, "Payroll must be calculated before approval or rejection")
+    if data.decision not in {"APPROVED", "REJECTED", "PAID"}:
+        raise HTTPException(422, "Invalid payroll decision")
     run.status = data.decision
     audit(db, user.id, "payroll.run.decided", run.id, decision=data.decision, note=data.note)
     db.commit()

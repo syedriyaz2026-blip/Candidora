@@ -113,7 +113,7 @@ class AttendanceInput(Input):
 
 
 class StatusDecisionInput(Input):
-    decision: Literal["APPROVED", "REJECTED", "COMPLETED", "CANCELLED"]
+    decision: Literal["APPROVED", "REJECTED", "COMPLETED", "CANCELLED", "PAID"]
     note: str = Field(default="", max_length=1000)
 
 
