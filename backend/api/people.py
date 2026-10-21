@@ -368,6 +368,23 @@ def reviews(employee_id: str, user=Depends(require_permission("performance.manag
     rows = db.scalars(select(m.PerformanceReview).where(m.PerformanceReview.employee_id == employee_id).order_by(m.PerformanceReview.created_at.desc())).all()
     return {"items": [{"id": x.id, "cycle_id": x.cycle_id, "rating": x.rating, "status": x.status, "goals": x.goals} for x in rows]}
 
+@router.patch("/performance/reviews/{review_id}")
+def update_review(review_id: str, data: s.PerformanceReviewInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
+    review = db.get(m.PerformanceReview, review_id)
+    if not review:
+        raise HTTPException(404, "Performance review not found")
+    employee = employee_for(db, user, review.employee_id)
+    if review.status == "ACKNOWLEDGED":
+        raise HTTPException(409, "Acknowledged performance reviews cannot be changed")
+    if data.status == "ACKNOWLEDGED" and data.rating is None:
+        raise HTTPException(422, "A rating is required before acknowledging a review")
+    review.goals = data.goals
+    review.rating = data.rating
+    review.status = data.status
+    audit(db, user.id, "performance.review.updated", review.id, employee_id=employee.id, status=review.status)
+    db.commit()
+    return {"id": review.id, "status": review.status, "rating": review.rating, "goals": review.goals}
+
 @router.post("/employees/{employee_id}/exit", status_code=201)
 def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     employee = employee_for(db, user, employee_id)
