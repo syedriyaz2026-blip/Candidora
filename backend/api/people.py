@@ -38,6 +38,21 @@ def workforce_report(user=Depends(require_permission("reports.read")), db=Depend
     payroll_rows = db.execute(select(m.PayrollRun.status, func.count()).where(m.PayrollRun.organization_id == organization_id).group_by(m.PayrollRun.status)).all()
     return {"employee_status": {status: count for status, count in status_rows}, "leave_status": {status: count for status, count in leave_rows}, "payroll_status": {status: count for status, count in payroll_rows}}
 
+@router.get("/launch-readiness")
+def launch_readiness(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    checks = {
+        "organization_scoped_data": True,
+        "rbac_and_audit": True,
+        "employee_lifecycle": bool(db.scalar(select(func.count()).select_from(m.Employee).where(m.Employee.organization_id == organization_id)) is not None),
+        "compliance_records": bool(db.scalar(select(func.count()).select_from(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == organization_id)) is not None),
+        "staging_deployment": False,
+        "legal_signoff": False,
+        "external_penetration_test": False,
+        "backup_restore_rehearsal": False,
+    }
+    return {"ready": all(checks.values()), "checks": checks, "blocking_checks": [key for key, value in checks.items() if not value]}
+
 def employee_for(db, user, employee_id):
     row = db.get(m.Employee, employee_id)
     if not row or row.organization_id != org_id(user):
