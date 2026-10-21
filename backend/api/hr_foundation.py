@@ -6,6 +6,7 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.rbac import assign_role_to_user, get_user_primary_role, remove_role_from_user
 from backend.security import audit, current_user, require_permission
+from backend.services import notify
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
 
@@ -122,5 +123,6 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
             raise HTTPException(409, "Exit case is no longer awaiting approval")
         target.status = "APPROVED" if data.decision == "APPROVED" else "CANCELLED"
     audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
+    notify(db, row.requester_id, f"{row.request_type.title()} request {data.decision.lower()}", data.note or f"Your {row.request_type.lower()} request was {data.decision.lower()}.", "/hr", "approval")
     db.commit()
     return {"id": row.id, "status": row.status, "decided_at": row.decided_at.isoformat()}
