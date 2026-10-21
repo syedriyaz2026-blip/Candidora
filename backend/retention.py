@@ -16,7 +16,7 @@ def report(db, now=None) -> dict[str, list[dict]]:
     }
     policy_cache: dict[tuple[str | None, str], int | None] = {}
 
-    def days_for(user_id: str, category: str) -> int:
+    def days_for(user_id: str, category: str) -> int | None:
         user = db.get(m.User, user_id)
         organization_id = user.organization_id if user else None
         cache_key = (organization_id, category)
@@ -26,6 +26,10 @@ def report(db, now=None) -> dict[str, list[dict]]:
                 policy = db.scalar(select(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id, m.RetentionPolicy.data_category == category))
             policy_cache[cache_key] = int(policy.retention_days) if policy and policy.auto_delete else None
         configured = policy_cache[cache_key]
+        if cache_key in policy_cache and organization_id:
+            policy = db.scalar(select(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id, m.RetentionPolicy.data_category == category))
+            if policy and not policy.auto_delete:
+                return None
         return configured if configured is not None else settings.get(user_id, 365)
     holds = db.scalars(select(m.LegalHold).where(m.LegalHold.active.is_(True))).all()
     held_users = {hold.subject_id for hold in holds if hold.subject_type == "USER"}
@@ -34,6 +38,8 @@ def report(db, now=None) -> dict[str, list[dict]]:
     accounts = []
     for user in users:
         days = days_for(user.id, "accounts")
+        if days is None:
+            continue
         cutoff = now - timedelta(days=days)
         if user.id not in held_users and user.updated_at <= cutoff:
             accounts.append(
@@ -42,6 +48,8 @@ def report(db, now=None) -> dict[str, list[dict]]:
     resumes = []
     for resume in db.scalars(select(m.Resume)).all():
         days = days_for(resume.user_id, "resumes")
+        if days is None:
+            continue
         cutoff = now - timedelta(days=days)
         deleted_at = resume.deleted_at
         if deleted_at and resume.user_id not in held_users and resume.id not in held_resumes and deleted_at <= cutoff:
@@ -61,6 +69,8 @@ def report(db, now=None) -> dict[str, list[dict]]:
         if not application or application.user_id in held_users:
             continue
         days = days_for(application.user_id, "interview_evidence")
+        if days is None:
+            continue
         cutoff = now - timedelta(days=days)
         if report_row.created_at <= cutoff:
             interview_evidence.append(
