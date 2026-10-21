@@ -204,13 +204,13 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
     if run.status in {"APPROVED", "PAID"}:
         raise HTTPException(409, "Approved or paid payroll cannot be recalculated")
     employee_rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.status.in_(["ACTIVE", "ONBOARDING"]))).all()
-    missing_salary = [employee.employee_number for employee in employee_rows if not db.scalar(select(m.SalaryStructure.id).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE").order_by(m.SalaryStructure.effective_from.desc()))]
+    missing_salary = [employee.employee_number for employee in employee_rows if not db.scalar(select(m.SalaryStructure.id).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE", m.SalaryStructure.effective_from <= run.period_end).order_by(m.SalaryStructure.effective_from.desc()))]
     if missing_salary:
         raise HTTPException(422, "Active salary structure is missing for: " + ", ".join(missing_salary))
     entries = []
     gross_total = net_total = 0.0
     for employee in employee_rows:
-        salary = db.scalar(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE").order_by(m.SalaryStructure.effective_from.desc()))
+        salary = db.scalar(select(m.SalaryStructure).where(m.SalaryStructure.employee_id == employee.id, m.SalaryStructure.status == "ACTIVE", m.SalaryStructure.effective_from <= run.period_end).order_by(m.SalaryStructure.effective_from.desc()))
         if not salary:
             continue
         earnings = {key: float(value) for key, value in (salary.components or {}).items()}
