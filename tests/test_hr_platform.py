@@ -1,0 +1,49 @@
+from sqlalchemy import select
+
+from backend import models as m
+
+
+def register_company(client, db):
+    response = client.post("/api/auth/register", json={
+        "email": "hr-platform@example.com",
+        "name": "HR Platform Admin",
+        "password": "HR-platform-password-31415!",
+        "account_type": "company",
+        "organization_name": "HR Platform Ltd",
+        "organization_contact_email": "people@example.com",
+    })
+    assert response.status_code == 201, response.text
+    client.headers["X-CSRF-Token"] = response.json()["csrf"]
+    return db.scalar(select(m.User).where(m.User.email == "hr-platform@example.com"))
+
+
+def test_launch_evidence_is_recorded_and_revocable(client, db):
+    user = register_company(client, db)
+    pending = client.get("/api/people/launch-readiness")
+    assert pending.status_code == 200
+    assert pending.json()["checks"]["legal_signoff"] is False
+
+    recorded = client.patch("/api/people/launch-controls", json={
+        "check": "legal_signoff", "complete": True, "evidence": "compliance-signoff-2026-001",
+    })
+    assert recorded.status_code == 200, recorded.text
+    assert client.get("/api/people/launch-readiness").json()["checks"]["legal_signoff"] is True
+
+    revoked = client.patch("/api/people/launch-controls", json={
+        "check": "legal_signoff", "complete": False, "evidence": "reverification-required",
+    })
+    assert revoked.status_code == 200
+    assert client.get("/api/people/launch-readiness").json()["checks"]["legal_signoff"] is False
+    assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "launch.control.updated"))
+
+
+def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
+    user = register_company(client, db)
+    members = client.get("/api/hr/members")
+    assert members.status_code == 200
+    member = next(item for item in members.json()["items"] if item["id"] == user.id)
+    assigned = client.post(f"/api/hr/members/{member['id']}/role", json={"role": "company_user", "is_primary": True})
+    assert assigned.status_code == 200, assigned.text
+    removed = client.delete(f"/api/hr/members/{member['id']}/role/company_user")
+    assert removed.status_code == 200, removed.text
+    assert db.scalar(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "organization.member.role_removed"))
