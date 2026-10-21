@@ -144,10 +144,17 @@ def update_company_job(job_id: str, data: s.AgencyJobInput, user=Depends(company
     db.commit()
     return agency_job_view(db, job)
 
+
 @router.patch("/jobs/{job_id}/requirements")
-def update_company_job_requirements(job_id: str, data: s.JobSkillRequirementsInput, user=Depends(company_user), db=Depends(get_db)):
+def update_company_job_requirements(
+    job_id: str, data: s.JobSkillRequirementsInput, user=Depends(company_user), db=Depends(get_db)
+):
     organization = current_company(db, user)
-    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.organization_id == organization.id, m.Job.posting_type == "COMPANY"))
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id, m.Job.organization_id == organization.id, m.Job.posting_type == "COMPANY"
+        )
+    )
     if not job:
         raise HTTPException(404, "Job not found")
     if job.lifecycle_status in {"CLOSED", "EXPIRED", "ARCHIVED"}:
@@ -163,7 +170,14 @@ def update_company_job_requirements(job_id: str, data: s.JobSkillRequirementsInp
         job.lifecycle_status = "PENDING_REVIEW"
         job.approval_status = "PENDING_REVIEW"
         job.published_at = None
-    audit(db, user.id, "company.job.requirements_updated", job.id, organization_id=organization.id, requirements_version=job.requirements_version)
+    audit(
+        db,
+        user.id,
+        "company.job.requirements_updated",
+        job.id,
+        organization_id=organization.id,
+        requirements_version=job.requirements_version,
+    )
     db.commit()
     return agency_job_view(db, job)
 
@@ -247,7 +261,8 @@ def company_application_offer(
     db.add(offer)
     record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
     audit(db, user.id, "company.application.offer_issued", application.id, offer_id=offer.id)
-    db.commit(); db.refresh(offer)
+    db.commit()
+    db.refresh(offer)
     return {"application": public(application), "offer": public(offer)}
 
 

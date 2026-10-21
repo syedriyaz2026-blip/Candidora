@@ -75,6 +75,7 @@ class Organization(Record, Base):
 
 class OrganizationUnit(Record, Base):
     """Departments, teams and cost centres in the organization hierarchy."""
+
     __tablename__ = "organization_units"
     __table_args__ = (UniqueConstraint("organization_id", "unit_type", "name"),)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -276,7 +277,9 @@ class Agency(Record, Base):
 class AgencyMember(Record, Base):
     __tablename__ = "agency_members"
     __table_args__ = (UniqueConstraint("agency_id", "user_id"),)
-    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True, nullable=True)
+    agency_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agencies.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     # Human-readable agency permission level. `role_id` is retained for the
     # platform RBAC layer; agency workflow authorization uses this scoped role.
@@ -511,7 +514,9 @@ class Offer(Record, Base):
     __table_args__ = (UniqueConstraint("application_id"),)
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
     # Company-owned jobs do not have an agency; the migration makes this FK nullable.
-    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), nullable=True, index=True)
+    agency_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agencies.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     title: Mapped[str] = mapped_column(String(160))
     salary: Mapped[float | None] = mapped_column(Float)

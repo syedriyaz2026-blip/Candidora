@@ -149,6 +149,7 @@ class EmployeeDocumentInput(Input):
             raise ValueError("Document expiry must include a timezone")
         return self
 
+
 class EmployeeDocumentUpdateInput(Input):
     storage_key: str | None = Field(default=None, min_length=1, max_length=255)
     expires_at: datetime | None = None
@@ -697,8 +698,12 @@ class AgencyJobInput(Input):
 class JobSkillRequirementsInput(Input):
     mandatory_skills: list[str] = Field(default_factory=list, max_length=100)
     preferred_skills: list[str] = Field(default_factory=list, max_length=100)
-    mandatory_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(default_factory=dict, max_length=100)
-    preferred_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(default_factory=dict, max_length=100)
+    mandatory_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(
+        default_factory=dict, max_length=100
+    )
+    preferred_skill_proficiency: dict[str, Literal["beginner", "intermediate", "advanced", "expert"]] = Field(
+        default_factory=dict, max_length=100
+    )
 
 
 class ClientContractInput(Input):
@@ -916,6 +921,7 @@ class AdminUserRoleAssign(Input):
     scope_id: str | None = None
     is_primary: bool = False
 
+
 class OrganizationMemberRoleInput(Input):
     role: Literal["company_user", "agency_user"]
     is_primary: bool = True
@@ -941,10 +947,12 @@ class OrganizationUpdate(Input):
     status: str | None = Field(default=None, pattern=r"^(PENDING|ACTIVE|APPROVED|VERIFIED|REJECTED|INACTIVE|DELETED)$")
     metadata: dict | None = None
 
+
 class LaunchEvidenceInput(Input):
     check: Literal["staging_deployment", "legal_signoff", "external_penetration_test", "backup_restore_rehearsal"]
     complete: bool
     evidence: str = Field(default="", min_length=0, max_length=2000)
+
 
 class RetentionPolicyInput(Input):
     data_category: str = Field(min_length=2, max_length=50, pattern=r"^[a-z][a-z0-9_.-]*$")

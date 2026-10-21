@@ -40,7 +40,11 @@ PERMISSIONS = {
     "organizations.read": {"display_name": "View Organizations", "module": "organizations", "action": "read"},
     "organizations.update": {"display_name": "Update Organizations", "module": "organizations", "action": "update"},
     "organizations.delete": {"display_name": "Delete Organizations", "module": "organizations", "action": "delete"},
-    "organization.manage": {"display_name": "Manage Organization Structure", "module": "organization", "action": "manage"},
+    "organization.manage": {
+        "display_name": "Manage Organization Structure",
+        "module": "organization",
+        "action": "manage",
+    },
     "agencies.create": {"display_name": "Create Agencies", "module": "agencies", "action": "create"},
     "agencies.read": {"display_name": "View Agencies", "module": "agencies", "action": "read"},
     "agencies.update": {"display_name": "Update Agencies", "module": "agencies", "action": "update"},

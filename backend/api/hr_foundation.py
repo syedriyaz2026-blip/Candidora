@@ -10,48 +10,107 @@ from backend.services import notify
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
 
+
 def organization_for(user):
     if not user.organization_id:
         raise HTTPException(403, "This account is not linked to an organization")
     return user.organization_id
 
+
 @router.get("/organization")
 def organization(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
     org_id = organization_for(user)
     org = db.get(m.Organization, org_id)
-    units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id).order_by(m.OrganizationUnit.name)).all()
-    positions = db.scalars(select(m.Position).where(m.Position.organization_id == org_id).order_by(m.Position.title)).all()
-    employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)).all()
-    return {"organization": {"id": org.id, "name": org.name, "status": org.status} if org else None,
-            "units": [{"id": x.id, "name": x.name, "unit_type": x.unit_type, "code": x.code, "parent_id": x.parent_id, "active": x.active} for x in units],
-            "positions": [{"id": x.id, "code": x.code, "title": x.title, "level": x.level, "unit_id": x.unit_id, "active": x.active} for x in positions],
-            "employees": [{"id": x.id, "user_id": x.user_id, "employee_number": x.employee_number, "status": x.status, "unit_id": x.unit_id, "position_id": x.position_id} for x in employees]}
+    units = db.scalars(
+        select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id).order_by(m.OrganizationUnit.name)
+    ).all()
+    positions = db.scalars(
+        select(m.Position).where(m.Position.organization_id == org_id).order_by(m.Position.title)
+    ).all()
+    employees = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)
+    ).all()
+    return {
+        "organization": {"id": org.id, "name": org.name, "status": org.status} if org else None,
+        "units": [
+            {
+                "id": x.id,
+                "name": x.name,
+                "unit_type": x.unit_type,
+                "code": x.code,
+                "parent_id": x.parent_id,
+                "active": x.active,
+            }
+            for x in units
+        ],
+        "positions": [
+            {"id": x.id, "code": x.code, "title": x.title, "level": x.level, "unit_id": x.unit_id, "active": x.active}
+            for x in positions
+        ],
+        "employees": [
+            {
+                "id": x.id,
+                "user_id": x.user_id,
+                "employee_number": x.employee_number,
+                "status": x.status,
+                "unit_id": x.unit_id,
+                "position_id": x.position_id,
+            }
+            for x in employees
+        ],
+    }
+
 
 @router.post("/units", status_code=201)
-def create_unit(data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def create_unit(
+    data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+):
     org_id = organization_for(user)
     row = m.OrganizationUnit(organization_id=org_id, **data.model_dump())
-    db.add(row); audit(db, user.id, "organization.unit.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
+    db.add(row)
+    audit(db, user.id, "organization.unit.created", row.id, organization_id=org_id)
+    db.commit()
+    db.refresh(row)
     return {"id": row.id, "name": row.name, "unit_type": row.unit_type, "code": row.code, "parent_id": row.parent_id}
+
 
 @router.post("/positions", status_code=201)
 def create_position(data: s.PositionInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     row = m.Position(organization_id=org_id, **data.model_dump())
-    db.add(row); audit(db, user.id, "organization.position.created", row.id, organization_id=org_id); db.commit(); db.refresh(row)
+    db.add(row)
+    audit(db, user.id, "organization.position.created", row.id, organization_id=org_id)
+    db.commit()
+    db.refresh(row)
     return {"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id}
+
 
 @router.get("/members")
 def members(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
     """Return organization members with their effective primary role for RBAC administration."""
     org_id = organization_for(user)
     rows = db.scalars(select(m.User).where(m.User.organization_id == org_id).order_by(m.User.name, m.User.email)).all()
-    return {"items": [{"id": row.id, "name": row.name, "email": row.email, "active": row.active,
-                       "primary_role": get_user_primary_role(db, row.id)} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "name": row.name,
+                "email": row.email,
+                "active": row.active,
+                "primary_role": get_user_primary_role(db, row.id),
+            }
+            for row in rows
+        ]
+    }
+
 
 @router.post("/members/{member_id}/role")
-def assign_member_role(member_id: str, data: s.OrganizationMemberRoleInput,
-                       user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def assign_member_role(
+    member_id: str,
+    data: s.OrganizationMemberRoleInput,
+    user=Depends(require_permission("organization.manage")),
+    db=Depends(get_db),
+):
     """Assign an organization member a safe company role without granting global admin access."""
     org_id = organization_for(user)
     target = db.get(m.User, member_id)
@@ -59,14 +118,18 @@ def assign_member_role(member_id: str, data: s.OrganizationMemberRoleInput,
         raise HTTPException(404, "Organization member not found")
     if data.role not in {"company_user", "agency_user"}:
         raise HTTPException(422, "Organization managers may assign only company or agency roles")
-    role = assign_role_to_user(db, target.id, data.role, scope_type="organization", scope_id=org_id, is_primary=data.is_primary)
+    role = assign_role_to_user(
+        db, target.id, data.role, scope_type="organization", scope_id=org_id, is_primary=data.is_primary
+    )
     audit(db, user.id, "organization.member.role_assigned", target.id, role=data.role, organization_id=org_id)
     db.commit()
     return {"member_id": target.id, "role": data.role, "user_role_id": role.id}
 
+
 @router.delete("/members/{member_id}/role/{role_name}")
-def remove_member_role(member_id: str, role_name: str,
-                       user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def remove_member_role(
+    member_id: str, role_name: str, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+):
     org_id = organization_for(user)
     target = db.get(m.User, member_id)
     if not target or target.organization_id != org_id:
@@ -83,14 +146,39 @@ def remove_member_role(member_id: str, role_name: str,
     db.commit()
     return {"member_id": target.id, "role": role_name, "removed": bool(removed)}
 
+
 @router.get("/approvals")
 def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
-    rows = db.scalars(select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == org_id).order_by(m.ApprovalRequest.created_at.desc())).all()
-    return {"items": [{"id": x.id, "request_type": x.request_type, "target_type": x.target_type, "target_id": x.target_id, "status": x.status, "reason": x.reason, "decision_note": x.decision_note, "created_at": x.created_at.isoformat()} for x in rows]}
+    rows = db.scalars(
+        select(m.ApprovalRequest)
+        .where(m.ApprovalRequest.organization_id == org_id)
+        .order_by(m.ApprovalRequest.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "request_type": x.request_type,
+                "target_type": x.target_type,
+                "target_id": x.target_id,
+                "status": x.status,
+                "reason": x.reason,
+                "decision_note": x.decision_note,
+                "created_at": x.created_at.isoformat(),
+            }
+            for x in rows
+        ]
+    }
+
 
 @router.patch("/approvals/{approval_id}")
-def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
+def decide_approval(
+    approval_id: str,
+    data: s.ApprovalDecisionInput,
+    user=Depends(require_permission("approvals.manage")),
+    db=Depends(get_db),
+):
     row = db.get(m.ApprovalRequest, approval_id)
     if not row or row.organization_id != organization_for(user):
         raise HTTPException(404, "Approval request not found")
@@ -100,10 +188,17 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
         raise HTTPException(403, "The requester cannot approve or reject their own request")
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
-    row.status = data.decision; row.approver_id = user.id; row.decision_note = data.note; row.decided_at = m.utcnow()
+    row.status = data.decision
+    row.approver_id = user.id
+    row.decision_note = data.note
+    row.decided_at = m.utcnow()
     if row.target_type == "LEAVE_REQUEST":
         target = db.get(m.LeaveRequest, row.target_id)
-        if not target or not db.scalar(select(m.Employee.id).where(m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id)):
+        if not target or not db.scalar(
+            select(m.Employee.id).where(
+                m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id
+            )
+        ):
             raise HTTPException(404, "Leave request not found")
         target.status = data.decision
         target.decided_by = user.id
@@ -117,12 +212,31 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
         target.status = data.decision
     elif row.target_type == "EXIT_CASE":
         target = db.get(m.ExitCase, row.target_id)
-        if not target or not db.scalar(select(m.Employee.id).where(m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id)):
+        if not target or not db.scalar(
+            select(m.Employee.id).where(
+                m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id
+            )
+        ):
             raise HTTPException(404, "Exit case not found")
         if target.status not in {"REQUESTED", "APPROVED"}:
             raise HTTPException(409, "Exit case is no longer awaiting approval")
         target.status = "APPROVED" if data.decision == "APPROVED" else "CANCELLED"
-    audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
-    notify(db, row.requester_id, f"{row.request_type.title()} request {data.decision.lower()}", data.note or f"Your {row.request_type.lower()} request was {data.decision.lower()}.", "/hr", "approval")
+    audit(
+        db,
+        user.id,
+        "approval.decided",
+        row.id,
+        decision=data.decision,
+        target_type=row.target_type,
+        target_id=row.target_id,
+    )
+    notify(
+        db,
+        row.requester_id,
+        f"{row.request_type.title()} request {data.decision.lower()}",
+        data.note or f"Your {row.request_type.lower()} request was {data.decision.lower()}.",
+        "/hr",
+        "approval",
+    )
     db.commit()
     return {"id": row.id, "status": row.status, "decided_at": row.decided_at.isoformat()}
