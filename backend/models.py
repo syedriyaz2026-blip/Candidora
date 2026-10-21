@@ -276,7 +276,7 @@ class Agency(Record, Base):
 class AgencyMember(Record, Base):
     __tablename__ = "agency_members"
     __table_args__ = (UniqueConstraint("agency_id", "user_id"),)
-    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True, nullable=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     # Human-readable agency permission level. `role_id` is retained for the
     # platform RBAC layer; agency workflow authorization uses this scoped role.

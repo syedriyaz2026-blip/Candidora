@@ -199,6 +199,35 @@ def company_application_decision(
     return {"id": application.id, "status": application.status, "job_id": application.job_id}
 
 
+@router.post("/applications/{application_id}/offer", status_code=201)
+def company_application_offer(
+    application_id: str,
+    data: s.OfferInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    """Issue a company-owned offer after the human decision is recorded."""
+    organization = current_company(db, user)
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or job.organization_id != organization.id:
+        raise HTTPException(404, "Application not found")
+    if application.status not in {"INTERVIEW_APPROVED", "OFFER"}:
+        raise HTTPException(409, "An offer requires an approved human interview decision")
+    offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
+    if offer and offer.status in {"ACCEPTED", "DECLINED"}:
+        raise HTTPException(409, "This offer has already received a candidate response")
+    offer = offer or m.Offer(application_id=application.id, agency_id=None, created_by_user_id=user.id)
+    for key, value in data.model_dump().items():
+        setattr(offer, key, value)
+    offer.status = "SENT"
+    db.add(offer)
+    record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
+    audit(db, user.id, "company.application.offer_issued", application.id, offer_id=offer.id)
+    db.commit(); db.refresh(offer)
+    return {"application": public(application), "offer": public(offer)}
+
+
 @router.put("/jobs/{job_id}/recruitment-workflow")
 def configure_company_recruitment_workflow(
     job_id: str, data: s.RecruitmentWorkflowInput, user=Depends(company_user), db=Depends(get_db)
