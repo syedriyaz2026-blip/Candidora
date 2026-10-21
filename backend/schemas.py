@@ -107,6 +107,14 @@ class PerformanceCycleInput(Input):
     starts_at: datetime
     ends_at: datetime
 
+    @model_validator(mode="after")
+    def validate_cycle(self):
+        if self.starts_at.tzinfo is None or self.ends_at.tzinfo is None:
+            raise ValueError("Performance cycle dates must include a timezone")
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Performance cycle end must be after its start")
+        return self
+
 
 class ExitCaseInput(Input):
     reason: str = Field(default="", max_length=2000)

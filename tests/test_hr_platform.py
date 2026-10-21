@@ -68,3 +68,13 @@ def test_leave_request_rejects_invalid_range(client, db):
         "reason": "Correction",
     })
     assert response.status_code == 422
+
+
+def test_performance_cycle_rejects_timezone_naive_dates(client, db):
+    register_company(client, db)
+    response = client.post("/api/people/performance/cycles", json={
+        "name": "Annual review",
+        "starts_at": "2026-01-01T00:00:00",
+        "ends_at": "2026-12-31T00:00:00",
+    })
+    assert response.status_code == 422
