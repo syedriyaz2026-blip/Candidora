@@ -199,6 +199,28 @@ def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(ge
     rows = db.scalars(select(m.PayrollRun).where(m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc())).all()
     return {"items": [{"id": x.id, "period_start": x.period_start.isoformat(), "period_end": x.period_end.isoformat(), "status": x.status, "totals": x.totals} for x in rows]}
 
+@router.get("/payroll/runs/{run_id}/entries")
+def payroll_entries(run_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    """Return the employee-level salary register for one organization payroll run."""
+    run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
+    if not run:
+        raise HTTPException(404, "Payroll run not found")
+    rows = db.scalars(
+        select(m.PayrollEntry, m.Employee)
+        .join(m.Employee, m.Employee.id == m.PayrollEntry.employee_id)
+        .where(m.PayrollEntry.payroll_run_id == run.id, m.Employee.organization_id == org_id(user))
+        .order_by(m.Employee.employee_number)
+    ).all()
+    return {
+        "run": {"id": run.id, "period_start": run.period_start.isoformat(), "period_end": run.period_end.isoformat(), "status": run.status, "totals": run.totals},
+        "items": [
+            {"id": entry.id, "employee_id": employee.id, "employee_number": employee.employee_number,
+             "gross": entry.gross, "net": entry.net, "earnings": entry.earnings,
+             "deductions": entry.deductions, "status": entry.status}
+            for entry, employee in rows
+        ],
+    }
+
 @router.post("/payroll/runs", status_code=201)
 def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
     if data.period_end < data.period_start:
