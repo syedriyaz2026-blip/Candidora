@@ -1,6 +1,9 @@
+import csv
+import io
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
 from backend import models as m
@@ -288,6 +291,27 @@ def payroll_entries(run_id: str, user=Depends(require_permission("payroll.read")
             for entry, employee in rows
         ],
     }
+
+@router.get("/payroll/runs/{run_id}/export")
+def export_payroll(run_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    """Export an organization-scoped salary register for finance reconciliation."""
+    run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
+    if not run:
+        raise HTTPException(404, "Payroll run not found")
+    rows = db.execute(
+        select(m.PayrollEntry, m.Employee)
+        .join(m.Employee, m.Employee.id == m.PayrollEntry.employee_id)
+        .where(m.PayrollEntry.payroll_run_id == run.id, m.Employee.organization_id == org_id(user))
+        .order_by(m.Employee.employee_number)
+    ).all()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["employee_number", "period_start", "period_end", "gross", "deductions", "net", "status"])
+    for entry, employee in rows:
+        writer.writerow([employee.employee_number, run.period_start.isoformat(), run.period_end.isoformat(), entry.gross, entry.deductions, entry.net, entry.status])
+    audit(db, user.id, "payroll.register.exported", run.id, employees=len(rows), status=run.status)
+    db.commit()
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="payroll-{run.period_start.date()}-{run.period_end.date()}.csv"'})
 
 @router.post("/payroll/runs", status_code=201)
 def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
