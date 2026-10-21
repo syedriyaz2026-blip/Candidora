@@ -2,6 +2,7 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend.rbac import assign_role_to_user
 
 
 def register_company(client, db):
@@ -83,6 +84,8 @@ def test_self_service_leave_is_queued_for_hr_approval(client, db):
     policy = m.LeavePolicy(organization_id=user.organization_id, name="Annual", leave_type="ANNUAL", annual_days=20)
     employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-QUEUE", status="ACTIVE")
     db.add_all([approver, policy, employee])
+    db.flush()
+    assign_role_to_user(db, approver.id, "company_user", scope_type="organization", scope_id=user.organization_id, is_primary=True)
     db.commit()
     response = client.post("/api/people/self-service/leave", json={
         "policy_id": policy.id,
