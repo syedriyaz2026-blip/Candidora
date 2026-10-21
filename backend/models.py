@@ -130,6 +130,115 @@ class ApprovalRequest(Record, Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class EmployeeDocument(Record, Base):
+    __tablename__ = "employee_documents"
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    document_type: Mapped[str] = mapped_column(String(50), index=True)
+    storage_key: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    verified_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class LeavePolicy(Record, Base):
+    __tablename__ = "leave_policies"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    leave_type: Mapped[str] = mapped_column(String(40))
+    annual_days: Mapped[float] = mapped_column(Float, default=0)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class LeaveRequest(Record, Base):
+    __tablename__ = "leave_requests"
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("leave_policies.id", ondelete="RESTRICT"), index=True)
+    start_date: Mapped[datetime] = mapped_column(Timestamp)
+    end_date: Mapped[datetime] = mapped_column(Timestamp)
+    days: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class AttendanceRecord(Record, Base):
+    __tablename__ = "attendance_records"
+    __table_args__ = (UniqueConstraint("employee_id", "work_date"),)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    work_date: Mapped[datetime] = mapped_column(Timestamp, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PRESENT")
+    hours: Mapped[float] = mapped_column(Float, default=0)
+    source: Mapped[str] = mapped_column(String(30), default="MANUAL")
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class SalaryStructure(Record, Base):
+    __tablename__ = "salary_structures"
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    components: Mapped[dict] = mapped_column(JSON, default=dict)
+    effective_from: Mapped[datetime] = mapped_column(Timestamp)
+    effective_to: Mapped[datetime | None] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+
+
+class PayrollRun(Record, Base):
+    __tablename__ = "payroll_runs"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    period_start: Mapped[datetime] = mapped_column(Timestamp)
+    period_end: Mapped[datetime] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    totals: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class PayrollEntry(Record, Base):
+    __tablename__ = "payroll_entries"
+    __table_args__ = (UniqueConstraint("payroll_run_id", "employee_id"),)
+    payroll_run_id: Mapped[str] = mapped_column(ForeignKey("payroll_runs.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    earnings: Mapped[dict] = mapped_column(JSON, default=dict)
+    deductions: Mapped[dict] = mapped_column(JSON, default=dict)
+    gross: Mapped[float] = mapped_column(Float, default=0)
+    net: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="CALCULATED")
+
+
+class PerformanceCycle(Record, Base):
+    __tablename__ = "performance_cycles"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    starts_at: Mapped[datetime] = mapped_column(Timestamp)
+    ends_at: Mapped[datetime] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+
+
+class PerformanceReview(Record, Base):
+    __tablename__ = "performance_reviews"
+    cycle_id: Mapped[str] = mapped_column(ForeignKey("performance_cycles.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    goals: Mapped[dict] = mapped_column(JSON, default=dict)
+    rating: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+
+
+class ExitCase(Record, Base):
+    __tablename__ = "exit_cases"
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    requested_at: Mapped[datetime] = mapped_column(Timestamp)
+    last_working_day: Mapped[datetime | None] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="REQUESTED", index=True)
+    checklist: Mapped[dict] = mapped_column(JSON, default=dict)
+    settlement: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class AdminScope(Record, Base):
     __tablename__ = "admin_scopes"
     __table_args__ = (UniqueConstraint("admin_user_id", "scope_type", "scope_id"),)

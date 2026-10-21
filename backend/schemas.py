@@ -29,6 +29,36 @@ class ApprovalDecisionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class EmployeeInput(Input):
+    user_id: str
+    employee_number: str = Field(min_length=1, max_length=40)
+    unit_id: str | None = None
+    position_id: str | None = None
+    manager_id: str | None = None
+    employment_type: Literal["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"] = "FULL_TIME"
+    joined_at: datetime | None = None
+    profile: dict = Field(default_factory=dict)
+
+
+class LeaveRequestInput(Input):
+    policy_id: str
+    start_date: datetime
+    end_date: datetime
+    days: float = Field(gt=0, le=365)
+    reason: str = Field(default="", max_length=1000)
+
+
+class PayrollRunInput(Input):
+    period_start: datetime
+    period_end: datetime
+
+
+class SalaryInput(Input):
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    components: dict[str, float] = Field(default_factory=dict)
+    effective_from: datetime
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)
