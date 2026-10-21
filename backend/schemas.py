@@ -649,7 +649,7 @@ class AgencyJobDecision(Input):
 
 
 class JobApprovalInput(Input):
-    action: Literal["SUBMIT_FOR_REVIEW", "APPROVE", "REJECT", "PUBLISH", "CLOSE", "REOPEN"]
+    action: Literal["SUBMIT_FOR_REVIEW", "APPROVE", "REJECT", "PUBLISH", "PAUSE", "RESUME", "CLOSE", "REOPEN"]
     note: str = Field(min_length=3, max_length=2000)
 
 

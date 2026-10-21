@@ -904,6 +904,19 @@ def job_approval_action(
         job.approval_status = "APPROVED"
         audit(db, user.id, "job.published", job.id, note=data.note)
 
+    elif data.action == "PAUSE":
+        if job.lifecycle_status not in {"PUBLISHED", "ACTIVE"}:
+            raise HTTPException(409, "Only published or active jobs can be paused")
+        job.lifecycle_status = "PAUSED"
+        audit(db, user.id, "job.paused", job.id, note=data.note)
+
+    elif data.action == "RESUME":
+        if job.lifecycle_status != "PAUSED":
+            raise HTTPException(409, "Only paused jobs can be resumed")
+        job.lifecycle_status = "PUBLISHED"
+        job.approval_status = "APPROVED"
+        audit(db, user.id, "job.resumed", job.id, note=data.note)
+
     elif data.action == "CLOSE":
         if job.lifecycle_status not in {"PUBLISHED", "APPROVED"}:
             raise HTTPException(409, "Only published or approved jobs can be closed")
