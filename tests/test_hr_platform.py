@@ -79,9 +79,10 @@ def test_approval_requester_cannot_decide_own_request(client, db):
 
 def test_self_service_leave_is_queued_for_hr_approval(client, db):
     user = register_company(client, db)
+    approver = m.User(email="approver@example.com", name="Approver", password_hash="synthetic-hash", account_type="company", organization_id=user.organization_id)
     policy = m.LeavePolicy(organization_id=user.organization_id, name="Annual", leave_type="ANNUAL", annual_days=20)
     employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-QUEUE", status="ACTIVE")
-    db.add_all([policy, employee])
+    db.add_all([approver, policy, employee])
     db.commit()
     response = client.post("/api/people/self-service/leave", json={
         "policy_id": policy.id,
@@ -97,6 +98,8 @@ def test_self_service_leave_is_queued_for_hr_approval(client, db):
     assert queued["request_type"] == "LEAVE"
     assert queued["target_type"] == "LEAVE_REQUEST"
     assert queued["status"] == "PENDING"
+    notification = db.scalar(select(m.Notification).where(m.Notification.user_id == approver.id, m.Notification.category == "approval"))
+    assert notification is not None
 
 
 def test_retention_policy_is_organization_scoped_and_updatable(client, db):
