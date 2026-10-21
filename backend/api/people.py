@@ -382,6 +382,8 @@ def verify_document(document_id: str, data: s.StatusDecisionInput, user=Depends(
         raise HTTPException(404, "Employee document not found")
     if document.status in {"VERIFIED", "REJECTED"}:
         raise HTTPException(409, "Document has already been reviewed")
+    if data.decision not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(422, "Invalid document decision")
     document.status = "VERIFIED" if data.decision == "APPROVED" else "REJECTED"
     document.verified_by = user.id
     document.verified_at = m.utcnow()
@@ -422,6 +424,8 @@ def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(requir
     leave = db.get(m.LeaveRequest, leave_id)
     if not leave:
         raise HTTPException(404, "Leave request not found")
+    if data.decision not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(422, "Invalid leave decision")
     employee_for(db, user, leave.employee_id)
     if leave.status != "PENDING":
         raise HTTPException(409, "Leave request has already been decided")
@@ -453,6 +457,8 @@ def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(require_
     if not case:
         raise HTTPException(404, "Exit case not found")
     employee = employee_for(db, user, case.employee_id)
+    if data.decision not in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(422, "Invalid exit decision")
     if case.status in {"COMPLETED", "CANCELLED"}:
         raise HTTPException(409, "Exit case is already closed")
     case.status = data.decision
