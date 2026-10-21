@@ -254,7 +254,9 @@ const defaults = {
 export function RoleEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const isNew = id === "new";
+  // The static `/roles/new` route has no dynamic param; the editor must treat
+  // both that route and an explicit `:id === "new"` as creation mode.
+  const isNew = !id || id === "new";
   const query = useQuery<Row[]>("/roles");
   const resumes = useQuery<Row[]>("/resumes");
   const sources = useQuery<Row[]>("/sources");

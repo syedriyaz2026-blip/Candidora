@@ -1095,7 +1095,7 @@ export function Settings({
         "PUT",
       );
       preferences.reload();
-    }, "Notification preferences saved");
+    }, next.daily_summary !== undefined ? "Summary preference saved" : "Notification preferences saved");
   const total = Object.values(weights).reduce((a, b) => a + b, 0);
   const exportData = () =>
     act(async () => {
