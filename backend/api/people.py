@@ -97,6 +97,10 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
     linked_user = db.get(m.User, data.user_id)
     if not linked_user or linked_user.organization_id != org_id(user):
         raise HTTPException(422, "Employee user must belong to this organization")
+    if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == org_id(user), m.Employee.employee_number == data.employee_number)):
+        raise HTTPException(409, "Employee number already exists in this organization")
+    if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == org_id(user), m.Employee.user_id == data.user_id)):
+        raise HTTPException(409, "User is already linked to an employee in this organization")
     if data.unit_id and not db.scalar(select(m.OrganizationUnit).where(m.OrganizationUnit.id == data.unit_id, m.OrganizationUnit.organization_id == org_id(user))):
         raise HTTPException(422, "Employee unit does not belong to this organization")
     if data.position_id and not db.scalar(select(m.Position).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))):
