@@ -85,6 +85,11 @@ class AttendanceInput(Input):
     note: str = Field(default="", max_length=500)
 
 
+class StatusDecisionInput(Input):
+    decision: Literal["APPROVED", "REJECTED", "COMPLETED", "CANCELLED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class SavedSearchInput(Input):
     name: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=1000)

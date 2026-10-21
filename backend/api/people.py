@@ -181,3 +181,45 @@ def attendance(employee_id: str, user=Depends(current_user), db=Depends(get_db))
     employee_for(db, user, employee_id)
     rows = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id).order_by(m.AttendanceRecord.work_date.desc()).limit(90)).all()
     return {"items": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
+
+@router.post("/leave/{leave_id}/decision")
+def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+    leave = db.get(m.LeaveRequest, leave_id)
+    if not leave:
+        raise HTTPException(404, "Leave request not found")
+    employee_for(db, user, leave.employee_id)
+    if leave.status != "PENDING":
+        raise HTTPException(409, "Leave request has already been decided")
+    leave.status = data.decision; leave.decided_by = user.id; leave.decision_note = data.note
+    audit(db, user.id, "leave.decided", leave.id, decision=data.decision, employee_id=leave.employee_id)
+    db.commit()
+    return {"id": leave.id, "status": leave.status}
+
+@router.post("/payroll/runs/{run_id}/decision")
+def decide_payroll(run_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+    run = db.get(m.PayrollRun, run_id)
+    if not run or run.organization_id != org_id(user):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"CALCULATED", "APPROVED"}:
+        raise HTTPException(409, "Payroll must be calculated before approval")
+    run.status = data.decision
+    audit(db, user.id, "payroll.run.decided", run.id, decision=data.decision, note=data.note)
+    db.commit()
+    return {"id": run.id, "status": run.status, "totals": run.totals}
+
+@router.post("/exit-cases/{case_id}/decision")
+def decide_exit(case_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
+    case = db.get(m.ExitCase, case_id)
+    if not case:
+        raise HTTPException(404, "Exit case not found")
+    employee = employee_for(db, user, case.employee_id)
+    if case.status in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(409, "Exit case is already closed")
+    case.status = data.decision
+    if data.decision == "COMPLETED":
+        employee.status = "EXITED"
+    elif data.decision == "CANCELLED":
+        employee.status = "ACTIVE"
+    audit(db, user.id, "employee.exit.decided", case.id, decision=data.decision, employee_id=employee.id, note=data.note)
+    db.commit()
+    return {"id": case.id, "status": case.status, "employee_status": employee.status}
