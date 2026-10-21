@@ -157,6 +157,16 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(requ
         raise HTTPException(422, "Leave end date must be on or after the start date")
     if data.days > policy.annual_days:
         raise HTTPException(422, "Requested leave exceeds the policy allowance")
+    used_days = db.scalar(
+        select(func.coalesce(func.sum(m.LeaveRequest.days), 0))
+        .where(
+            m.LeaveRequest.employee_id == row.id,
+            m.LeaveRequest.policy_id == policy.id,
+            m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+        )
+    ) or 0
+    if used_days + data.days > policy.annual_days:
+        raise HTTPException(422, "Requested leave exceeds the remaining policy balance")
     overlap = db.scalar(
         select(func.count())
         .select_from(m.LeaveRequest)
