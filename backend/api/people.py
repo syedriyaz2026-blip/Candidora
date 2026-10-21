@@ -261,6 +261,17 @@ def attendance(employee_id: str, user=Depends(current_user), db=Depends(get_db))
     rows = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id).order_by(m.AttendanceRecord.work_date.desc()).limit(90)).all()
     return {"items": [{"id": x.id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
 
+@router.get("/attendance")
+def organization_attendance(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.AttendanceRecord)
+        .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
+        .where(m.Employee.organization_id == org_id(user))
+        .order_by(m.AttendanceRecord.work_date.desc())
+        .limit(200)
+    ).all()
+    return {"items": [{"id": x.id, "employee_id": x.employee_id, "work_date": x.work_date.isoformat(), "status": x.status, "hours": x.hours, "note": x.note} for x in rows]}
+
 @router.post("/leave/{leave_id}/decision")
 def decide_leave(leave_id: str, data: s.StatusDecisionInput, user=Depends(current_user), db=Depends(get_db)):
     leave = db.get(m.LeaveRequest, leave_id)
