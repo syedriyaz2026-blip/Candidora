@@ -946,6 +946,13 @@ class LaunchEvidenceInput(Input):
     complete: bool
     evidence: str = Field(default="", min_length=0, max_length=2000)
 
+class RetentionPolicyInput(Input):
+    data_category: str = Field(min_length=2, max_length=50, pattern=r"^[a-z][a-z0-9_.-]*$")
+    retention_days: int = Field(ge=30, le=3650)
+    auto_delete: bool = True
+    legal_hold_exempt: bool = False
+    description: str = Field(default="", max_length=1000)
+
 
 class AgencyCreate(Input):
     owner_user_id: str

@@ -163,6 +163,24 @@ def update_launch_control(data: s.LaunchEvidenceInput, user=Depends(require_perm
     db.commit()
     return {"check": data.check, "control": controls[data.check]}
 
+@router.get("/retention-policies")
+def retention_policies(user=Depends(require_permission("documents.read")), db=Depends(get_db)):
+    rows = db.scalars(select(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == org_id(user)).order_by(m.RetentionPolicy.data_category)).all()
+    return {"items": [{"id": row.id, "data_category": row.data_category, "retention_days": row.retention_days, "auto_delete": row.auto_delete, "legal_hold_exempt": row.legal_hold_exempt, "description": row.description} for row in rows]}
+
+@router.put("/retention-policies")
+def save_retention_policy(data: s.RetentionPolicyInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    row = db.scalar(select(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id, m.RetentionPolicy.data_category == data.data_category))
+    if not row:
+        row = m.RetentionPolicy(organization_id=organization_id, data_category=data.data_category)
+        db.add(row)
+    for key, value in data.model_dump().items():
+        setattr(row, key, value)
+    audit(db, user.id, "compliance.retention_policy.saved", row.id, data_category=row.data_category, retention_days=row.retention_days, auto_delete=row.auto_delete)
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "data_category": row.data_category, "retention_days": row.retention_days, "auto_delete": row.auto_delete, "legal_hold_exempt": row.legal_hold_exempt, "description": row.description}
+
 def employee_for(db, user, employee_id):
     row = db.get(m.Employee, employee_id)
     if not row or row.organization_id != org_id(user):
