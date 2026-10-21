@@ -107,6 +107,16 @@ def request_leave(employee_id: str, data: s.LeaveRequestInput, user=Depends(curr
     db.add(leave); audit(db, user.id, "leave.requested", leave.id, employee_id=row.id); db.commit(); db.refresh(leave)
     return {"id": leave.id, "status": leave.status}
 
+@router.get("/leave/requests")
+def leave_requests(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.LeaveRequest)
+        .join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id)
+        .where(m.Employee.organization_id == org_id(user))
+        .order_by(m.LeaveRequest.created_at.desc())
+    ).all()
+    return {"items": [{"id": x.id, "employee_id": x.employee_id, "policy_id": x.policy_id, "status": x.status, "days": x.days, "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat(), "reason": x.reason} for x in rows]}
+
 @router.get("/payroll/runs")
 def payroll_runs(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(select(m.PayrollRun).where(m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc())).all()
