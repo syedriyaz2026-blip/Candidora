@@ -5,7 +5,7 @@ from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
 from backend.rbac import assign_role_to_user, get_user_primary_role, remove_role_from_user
-from backend.security import audit, current_user, require_permission
+from backend.security import audit, require_permission
 from backend.services import notify
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])

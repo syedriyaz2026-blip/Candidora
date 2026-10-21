@@ -20,11 +20,11 @@ from backend.api import (
     billing,
     company,
     hr_foundation,
-    people,
     jobs,
     messages,
     operations,
     outreach,
+    people,
     resources,
     webhooks,
 )
