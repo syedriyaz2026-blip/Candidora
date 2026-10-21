@@ -2,7 +2,7 @@ import { useState } from "react";
 import { send } from "../api";
 import { Badge, Button, Empty, Panel, useAction, useQuery } from "../ui";
 
-const checks = ["staging_deployment", "legal_signoff", "external_penetration_test", "backup_restore_rehearsal"] as const;
+const checks = ["staging_deployment", "hosted_ci", "browser_e2e", "legal_signoff", "external_penetration_test", "backup_restore_rehearsal"] as const;
 export function LaunchControls({ visible }: { visible: boolean }) {
   const readiness = useQuery<{ checks: Record<string, boolean>; evidence: Record<string, { evidence?: string }> }>(visible ? "/people/launch-readiness" : "");
   const [evidence, setEvidence] = useState<Record<string, string>>({});

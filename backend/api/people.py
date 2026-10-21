@@ -14,6 +14,14 @@ from backend.security import audit, current_user, require_permission
 from backend.services import notify
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
+LAUNCH_CONTROL_KEYS = {
+    "staging_deployment",
+    "hosted_ci",
+    "browser_e2e",
+    "legal_signoff",
+    "external_penetration_test",
+    "backup_restore_rehearsal",
+}
 
 
 def org_id(user):
@@ -474,6 +482,8 @@ def launch_readiness(user=Depends(require_permission("reports.read")), db=Depend
             or 0
         ),
         "staging_deployment": bool(launch_controls.get("staging_deployment", {}).get("complete")),
+        "hosted_ci": bool(launch_controls.get("hosted_ci", {}).get("complete")),
+        "browser_e2e": bool(launch_controls.get("browser_e2e", {}).get("complete")),
         "legal_signoff": bool(launch_controls.get("legal_signoff", {}).get("complete")),
         "external_penetration_test": bool(launch_controls.get("external_penetration_test", {}).get("complete")),
         "backup_restore_rehearsal": bool(launch_controls.get("backup_restore_rehearsal", {}).get("complete")),
@@ -492,6 +502,8 @@ def update_launch_control(
 ):
     organization_id = org_id(user)
     org = db.get(m.Organization, organization_id)
+    if data.check not in LAUNCH_CONTROL_KEYS:
+        raise HTTPException(422, "Unknown launch control")
     if data.complete and not data.evidence.strip():
         raise HTTPException(422, "Evidence is required when marking a launch control complete")
     controls = {**((org.org_metadata or {}).get("launch_controls", {}))}

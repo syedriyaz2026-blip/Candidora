@@ -56,6 +56,15 @@ def test_launch_evidence_is_recorded_and_revocable(client, db):
     assert audit_page.json()["items"] and audit_page.json()["items"][0]["action"] == "launch.control.updated"
 
 
+def test_launch_control_rejects_unknown_gate(client, db):
+    register_company(client, db)
+    response = client.patch(
+        "/api/people/launch-controls",
+        json={"check": "invented_gate", "complete": True, "evidence": "not-valid"},
+    )
+    assert response.status_code == 422
+
+
 def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
     user = register_company(client, db)
     members = client.get("/api/hr/members")
