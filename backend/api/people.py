@@ -499,7 +499,9 @@ def self_service_exit(data: s.ExitCaseInput, user=Depends(current_user), db=Depe
         raise HTTPException(409, "An exit request is already active for this employee")
     case = m.ExitCase(employee_id=employee.id, requested_at=m.utcnow(), **data.model_dump())
     employee.status = "EXIT_PENDING"
-    db.add(case); audit(db, user.id, "employee.self_service.exit_requested", case.id, employee_id=employee.id); db.commit(); db.refresh(case)
+    db.add(case); db.flush()
+    queue_approval(db, user.id, org_id(user), "EXIT", "EXIT_CASE", case.id, data.reason, {"employee_id": employee.id, "last_working_day": data.last_working_day.isoformat() if data.last_working_day else None})
+    audit(db, user.id, "employee.self_service.exit_requested", case.id, employee_id=employee.id); db.commit(); db.refresh(case)
     return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 @router.post("/employees/{employee_id}/performance", status_code=201)
@@ -565,7 +567,9 @@ def open_exit(employee_id: str, data: s.ExitCaseInput, user=Depends(require_perm
         raise HTTPException(409, "Employee has already exited")
     case = m.ExitCase(employee_id=employee_id, requested_at=m.utcnow(), **data.model_dump())
     employee.status = "EXIT_PENDING"
-    db.add(case); audit(db, user.id, "employee.exit.requested", case.id, employee_id=employee_id); db.commit(); db.refresh(case)
+    db.add(case); db.flush()
+    queue_approval(db, user.id, org_id(user), "EXIT", "EXIT_CASE", case.id, data.reason, {"employee_id": employee.id, "last_working_day": data.last_working_day.isoformat() if data.last_working_day else None})
+    audit(db, user.id, "employee.exit.requested", case.id, employee_id=employee_id); db.commit(); db.refresh(case)
     return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 @router.get("/exit-cases")

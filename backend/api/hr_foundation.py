@@ -112,6 +112,13 @@ def decide_approval(approval_id: str, data: s.ApprovalDecisionInput, user=Depend
         if target.status != "CALCULATED":
             raise HTTPException(409, "Payroll run is no longer awaiting approval")
         target.status = data.decision
+    elif row.target_type == "EXIT_CASE":
+        target = db.get(m.ExitCase, row.target_id)
+        if not target or not db.scalar(select(m.Employee.id).where(m.Employee.id == target.employee_id, m.Employee.organization_id == row.organization_id)):
+            raise HTTPException(404, "Exit case not found")
+        if target.status not in {"REQUESTED", "APPROVED"}:
+            raise HTTPException(409, "Exit case is no longer awaiting approval")
+        target.status = "APPROVED" if data.decision == "APPROVED" else "CANCELLED"
     audit(db, user.id, "approval.decided", row.id, decision=data.decision, target_type=row.target_type, target_id=row.target_id)
     db.commit()
     return {"id": row.id, "status": row.status, "decided_at": row.decided_at.isoformat()}
