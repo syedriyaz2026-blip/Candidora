@@ -536,7 +536,7 @@ class CandidateTag(Record, Base):
     candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     tag: Mapped[str] = mapped_column(String(50), index=True)
     color: Mapped[str] = mapped_column(String(20), default="#3b82f6")
-    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class CandidateRating(Record, Base):
@@ -561,7 +561,7 @@ class CandidateDocument(Record, Base):
     name: Mapped[str] = mapped_column(String(200))
     file_type: Mapped[str] = mapped_column(String(50))
     storage_key: Mapped[str] = mapped_column(String(64))
-    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    uploaded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class ClientContract(Record, Base):
