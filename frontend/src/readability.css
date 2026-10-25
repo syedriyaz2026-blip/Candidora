@@ -1,10 +1,10 @@
 /* Keep supporting copy legible at ordinary desktop and mobile zoom levels. */
 :root {
-  --muted: #738173;
+  --muted: #666666;
 }
 .field > label {
   font-size: 12px;
-  color: #526b50;
+  color: #1b2024;
   font-weight: 550;
 }
 .contact-suggestions {
