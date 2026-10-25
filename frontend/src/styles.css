@@ -5090,6 +5090,125 @@ dialog.modal::backdrop {
   color: #e4f0e9;
 }
 
+/* Final shared polish: applies consistently to every workspace route. */
+:root {
+  --green: #0a66c2;
+  --green-hover: #084f99;
+  --green-light: #e8f1fb;
+  --focus: #265df5;
+  --orange: #ff4500;
+  --line: #e0e0e0;
+  --muted: #666666;
+}
+
+body {
+  letter-spacing: -0.005em;
+}
+
+.button {
+  min-height: 42px;
+  border-radius: 10px;
+  font-weight: 700;
+  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.button.primary {
+  background: #0a66c2;
+  box-shadow: 0 6px 16px rgb(10 102 194 / 18%);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: #084f99;
+  box-shadow: 0 9px 20px rgb(10 102 194 / 24%);
+}
+
+.button.secondary,
+.button.ghost {
+  background: #ffffff;
+  border-color: #e0e0e0;
+  color: #0a66c2;
+}
+
+.button.secondary:hover:not(:disabled),
+.button.ghost:hover:not(:disabled) {
+  background: #e8f1fb;
+  border-color: #b9d4ef;
+}
+
+input:not([type="checkbox"], [type="range"], [type="file"]),
+select,
+textarea {
+  border-color: #e0e0e0;
+  color: #1b2024;
+  background: #ffffff;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #265df5;
+  box-shadow: 0 0 0 4px rgb(38 93 245 / 14%);
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid rgb(38 93 245 / 45%);
+  outline-offset: 3px;
+}
+
+.panel,
+.stat-card,
+.setup-card {
+  border-color: #e0e0e0;
+  box-shadow: 0 8px 24px rgb(27 32 36 / 5%);
+}
+
+.panel-heading {
+  gap: 12px;
+}
+
+table tbody tr:hover {
+  background: #f5f8fc;
+}
+
+.toast {
+  border-color: #b9d4ef;
+  box-shadow: 0 18px 44px rgb(27 32 36 / 18%);
+}
+
+dialog.modal::backdrop {
+  background: rgb(27 32 36 / 48%);
+}
+
+[data-theme="dark"] {
+  --bg: #101820;
+  --surface: #17232e;
+  --surface-alt: #1d2b38;
+  --text: #e8eef4;
+  --muted: #aab8c4;
+  --line: #304150;
+  --green: #4d9bea;
+  --green-hover: #75b3f2;
+  --green-light: #1d3852;
+  --focus: #75a7ff;
+}
+
+[data-theme="dark"] input:not([type="checkbox"], [type="range"], [type="file"]),
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  color: #e8eef4;
+  background: #14212c;
+  border-color: #3a4b5b;
+}
+
+[data-theme="dark"] .button.secondary,
+[data-theme="dark"] .button.ghost {
+  color: #75b3f2;
+  background: #17232e;
+  border-color: #3a4b5b;
+}
+
 @media (max-width: 720px) {
   .page-content {
     padding: 24px 16px;
