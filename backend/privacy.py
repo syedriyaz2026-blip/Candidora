@@ -34,6 +34,13 @@ PURPOSES = (
         version="2026-01",
         required_for="session-dependent",
     ),
+    PrivacyPurpose(
+        key="workforce_monitoring",
+        label="Workforce monitoring signals",
+        description="Process visible, policy-controlled attendance and work-session signals for workforce administration. This purpose excludes passwords, keystrokes, clipboard contents, private messages, and screen capture.",
+        version="2026-01",
+        required_for="organization-policy-dependent",
+    ),
 )
 
 PURPOSE_BY_KEY = {purpose.key: purpose for purpose in PURPOSES}
