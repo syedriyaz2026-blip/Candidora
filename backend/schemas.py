@@ -177,6 +177,14 @@ class AttendanceInput(Input):
         return self
 
 
+class WorkforceMonitoringPolicyInput(Input):
+    collection_mode: str = Field(default="ATTENDANCE_ONLY", max_length=30)
+    consent_required: bool = True
+    idle_threshold_minutes: int = Field(default=15, ge=1, le=240)
+    retention_days: int = Field(default=90, ge=1, le=3650)
+    allowed_signals: list[str] = Field(default_factory=lambda: ["attendance", "work_sessions"])
+
+
 class StatusDecisionInput(Input):
     decision: Literal["APPROVED", "REJECTED", "COMPLETED", "CANCELLED", "PAID"]
     note: str = Field(default="", max_length=1000)

@@ -30,6 +30,49 @@ def org_id(user):
     return user.organization_id
 
 
+@router.get("/monitoring/policy")
+def get_monitoring_policy(user=Depends(require_permission("settings.read")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    if not policy:
+        policy = m.WorkforceMonitoringPolicy(organization_id=organization_id)
+        db.add(policy)
+        db.flush()
+    return {"data": {"id": policy.id, "version": policy.version, "status": policy.status, "collection_mode": policy.collection_mode, "consent_required": policy.consent_required, "idle_threshold_minutes": policy.idle_threshold_minutes, "retention_days": policy.retention_days, "allowed_signals": policy.allowed_signals, "prohibited_signals": policy.prohibited_signals, "published_at": policy.published_at}}
+
+
+@router.put("/monitoring/policy")
+def update_monitoring_policy(data: s.WorkforceMonitoringPolicyInput, user=Depends(require_permission("settings.update")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    if not policy:
+        policy = m.WorkforceMonitoringPolicy(organization_id=organization_id)
+        db.add(policy)
+    policy.version += 1
+    policy.status = "DRAFT"
+    policy.collection_mode = data.collection_mode
+    policy.consent_required = data.consent_required
+    policy.idle_threshold_minutes = data.idle_threshold_minutes
+    policy.retention_days = data.retention_days
+    policy.allowed_signals = data.allowed_signals
+    audit(db, user.id, "monitoring.policy.updated", policy.id, version=policy.version)
+    db.flush()
+    return {"data": {"id": policy.id, "version": policy.version, "status": policy.status}}
+
+
+@router.post("/monitoring/policy/publish")
+def publish_monitoring_policy(user=Depends(require_permission("settings.update")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    if not policy:
+        raise HTTPException(404, "Create a monitoring policy before publishing")
+    policy.status = "ACTIVE"
+    policy.published_by = user.id
+    policy.published_at = m.utcnow()
+    audit(db, user.id, "monitoring.policy.published", policy.id, version=policy.version)
+    return {"data": {"id": policy.id, "version": policy.version, "status": policy.status, "published_at": policy.published_at}}
+
+
 def queue_approval(
     db,
     user_id: str,

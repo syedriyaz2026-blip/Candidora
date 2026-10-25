@@ -178,6 +178,23 @@ class AttendanceRecord(Record, Base):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class WorkforceMonitoringPolicy(Record, Base):
+    """Tenant policy for visible, consent-based workforce signals."""
+    __tablename__ = "workforce_monitoring_policies"
+    __table_args__ = (UniqueConstraint("organization_id"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    collection_mode: Mapped[str] = mapped_column(String(30), default="ATTENDANCE_ONLY")
+    consent_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    idle_threshold_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    retention_days: Mapped[int] = mapped_column(Integer, default=90)
+    allowed_signals: Mapped[list] = mapped_column(JSON, default=lambda: ["attendance", "work_sessions"])
+    prohibited_signals: Mapped[list] = mapped_column(JSON, default=lambda: ["passwords", "keystrokes", "clipboard", "private_messages", "screen_capture"])
+    published_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    published_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
 class SalaryStructure(Record, Base):
     __tablename__ = "salary_structures"
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
