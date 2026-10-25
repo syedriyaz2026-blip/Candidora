@@ -91,6 +91,7 @@ def seed():
         )
         db.add(user)
         db.flush()
+        assign_role_to_user(db, user.id, "candidate", is_primary=True)
         agency_user = m.User(
             email=DEMO_AGENCY_EMAIL,
             name="Candidora Demo Agency",

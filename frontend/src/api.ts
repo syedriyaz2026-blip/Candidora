@@ -9,7 +9,7 @@ export type User = {
   name: string;
   email: string;
   is_admin: boolean;
-  account_type?: "candidate" | "agency" | "super_admin";
+  account_type?: "candidate" | "agency" | "company" | "super_admin";
   role?: string;
   primary_role?: string;
   organization_id?: string;

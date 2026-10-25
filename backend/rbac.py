@@ -27,6 +27,11 @@ SYSTEM_ROLES = {
         "description": "User belonging to an agency with permissions on assigned companies",
         "is_system": True,
     },
+    "candidate": {
+        "display_name": "Candidate",
+        "description": "Job seeker managing a profile, applications, and interviews",
+        "is_system": True,
+    },
 }
 
 PERMISSIONS = {
@@ -157,6 +162,17 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+    ],
+    "candidate": [
+        "jobs.read",
+        "applications.read",
+        "applications.update",
+        "uploads.create",
+        "uploads.read",
+        "uploads.delete",
+        "profile.read",
+        "profile.update",
+        "notifications.read",
     ],
 }
 

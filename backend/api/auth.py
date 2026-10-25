@@ -63,6 +63,8 @@ def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
 def get_default_role_for_registration(account_type: str) -> str:
     if account_type == "agency":
         return "agency_user"
+    if account_type == "candidate":
+        return "candidate"
     return "company_user"
 
 
