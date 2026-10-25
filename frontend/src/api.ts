@@ -173,7 +173,7 @@ export function isAdmin(user: User | null): boolean {
 }
 
 export function isCompanyUser(user: User | null): boolean {
-  return hasRole(user, "company_user") || isAdmin(user);
+  return hasRole(user, "company_user") || hasRole(user, "manager") || isAdmin(user);
 }
 
 export function isAgencyUser(user: User | null): boolean {

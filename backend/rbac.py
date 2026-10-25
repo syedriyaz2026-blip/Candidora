@@ -22,6 +22,11 @@ SYSTEM_ROLES = {
         "description": "End user belonging to an organization",
         "is_system": True,
     },
+    "manager": {
+        "display_name": "Manager",
+        "description": "Organization-scoped manager with authorized team visibility",
+        "is_system": True,
+    },
     "agency_user": {
         "display_name": "Agency User",
         "description": "User belonging to an agency with permissions on assigned companies",
@@ -148,6 +153,17 @@ ROLE_PERMISSIONS = {
         "performance.manage",
         "exit.manage",
         "approvals.manage",
+    ],
+    "manager": [
+        "organizations.read",
+        "employees.read",
+        "documents.read",
+        "leave.read",
+        "reports.read",
+        "applications.read",
+        "notifications.read",
+        "profile.read",
+        "profile.update",
     ],
     "agency_user": [
         "jobs.read",

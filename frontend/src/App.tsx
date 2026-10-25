@@ -408,11 +408,12 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "agency_user" | "candidate">; children: ReactNode }) {
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "manager" | "agency_user" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
     if (r === "admin") return isAdmin(user);
     if (r === "company_user") return isCompanyUser(user);
+    if (r === "manager") return hasRole(user, "manager");
     if (r === "agency_user") return isAgencyUser(user);
     if (r === "candidate") return user.account_type === "candidate" || hasRole(user, "candidate");
     return hasRole(user, r);
@@ -748,7 +749,7 @@ return (
               <Route path="/company" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
-              <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
+              <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "manager", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}

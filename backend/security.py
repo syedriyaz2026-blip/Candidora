@@ -142,6 +142,7 @@ def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_d
 def company_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     if not (
         user_has_role(db, user.id, "company_user")
+        or user_has_role(db, user.id, "manager")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):
