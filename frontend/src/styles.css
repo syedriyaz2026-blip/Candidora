@@ -4691,19 +4691,28 @@ td a:hover {
   }
 }
 
-/* Candidora design system: calm surfaces, stronger hierarchy, clearer actions. */
+/* Candidora design system: blended professional blue with selective orange accents. */
 :root {
-  --bg: #f3f6f4;
+  --bg: #f3f2ef;
   --surface: #ffffff;
-  --surface-alt: #f7faf8;
-  --text: #19352b;
-  --muted: #61736b;
-  --line: #dce7e1;
-  --green: #176b52;
-  --green-hover: #0f553f;
-  --green-light: #e5f3ec;
-  --focus: #0b8b67;
-  --shadow: 0 14px 40px rgba(22, 57, 43, 0.08);
+  --surface-alt: #fafafa;
+  --text: #1b2024;
+  --muted: #666666;
+  --line: #e0e0e0;
+  --green: #0a66c2;
+  --green-hover: #084f99;
+  --green-light: #e8f1fb;
+  --focus: #265df5;
+  --orange: #ff4500;
+  --blue: #265df5;
+  --blue-light: #edf1ff;
+  --primary: #0a66c2;
+  --secondary: #265df5;
+  --border: #e0e0e0;
+  --fg: #1b2024;
+  --danger: #c9372c;
+  --success: #16803c;
+  --shadow: 0 14px 40px rgb(27 32 36 / 8%);
   --radius: 16px;
 }
 
