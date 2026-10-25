@@ -1,7 +1,9 @@
 // Candidora Service Worker
 // Provides offline support and caching for PWA
 
-const CACHE_NAME = 'candidora-v1';
+// Bump this whenever the application shell/theme changes so installed PWAs do
+// not keep serving stale CSS and JavaScript after a deployment.
+const CACHE_NAME = 'candidora-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
