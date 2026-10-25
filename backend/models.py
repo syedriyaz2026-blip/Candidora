@@ -195,6 +195,32 @@ class WorkforceMonitoringPolicy(Record, Base):
     published_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+class WorkforceDevice(Record, Base):
+    __tablename__ = "workforce_devices"
+    __table_args__ = (UniqueConstraint("organization_id", "device_key"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    device_key: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str] = mapped_column(String(160), default="")
+    platform: Mapped[str] = mapped_column(String(40), default="unknown")
+    agent_version: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING_CONSENT", index=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+
+
+class WorkforceWorkSession(Record, Base):
+    __tablename__ = "workforce_work_sessions"
+    __table_args__ = (UniqueConstraint("device_id", "client_event_id"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("workforce_devices.id", ondelete="CASCADE"), index=True)
+    client_event_id: Mapped[str] = mapped_column(String(120))
+    started_at: Mapped[datetime] = mapped_column(Timestamp, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    active_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(30), default="DESKTOP_AGENT")
+
+
 class SalaryStructure(Record, Base):
     __tablename__ = "salary_structures"
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)

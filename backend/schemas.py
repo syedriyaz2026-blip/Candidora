@@ -185,6 +185,21 @@ class WorkforceMonitoringPolicyInput(Input):
     allowed_signals: list[str] = Field(default_factory=lambda: ["attendance", "work_sessions"])
 
 
+class WorkforceDeviceInput(Input):
+    device_key: str = Field(min_length=8, max_length=120)
+    name: str = Field(default="", max_length=160)
+    platform: str = Field(default="unknown", max_length=40)
+    agent_version: str = Field(default="", max_length=40)
+
+
+class WorkforceSessionInput(Input):
+    device_key: str = Field(min_length=8, max_length=120)
+    client_event_id: str = Field(min_length=8, max_length=120)
+    started_at: datetime
+    ended_at: datetime | None = None
+    active_minutes: int = Field(default=0, ge=0, le=1440)
+
+
 class StatusDecisionInput(Input):
     decision: Literal["APPROVED", "REJECTED", "COMPLETED", "CANCELLED", "PAID"]
     note: str = Field(default="", max_length=1000)

@@ -22,6 +22,7 @@ from backend.api import (
     hr_foundation,
     jobs,
     messages,
+    monitoring,
     operations,
     outreach,
     people,
@@ -75,6 +76,7 @@ for router in (
     admin.router,
     ai.router,
     messages.router,
+    monitoring.router,
     billing.router,
     webhooks.router,
 ):
