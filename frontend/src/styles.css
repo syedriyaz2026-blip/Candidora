@@ -5135,6 +5135,12 @@ body {
   border-color: #b9d4ef;
 }
 
+.install-button {
+  min-height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
 input:not([type="checkbox"], [type="range"], [type="file"]),
 select,
 textarea {

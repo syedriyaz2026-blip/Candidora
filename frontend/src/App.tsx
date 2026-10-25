@@ -22,6 +22,7 @@ import {
   CircleHelp,
   Command,
   CreditCard,
+  Download,
   FileText,
   Globe2,
   LayoutDashboard,
@@ -402,6 +403,11 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
 
 import { hasRole, isSuperAdmin, isAdmin, isCompanyUser, isAgencyUser } from "./api";
 
+type BeforeInstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
 function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "agency_user" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
@@ -431,6 +437,7 @@ export default function App() {
   );
   const [search, setSearch] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const login = (data: { user: User; csrf: string }) => {
@@ -475,6 +482,14 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  useEffect(() => {
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
   }, []);
   if (loading)
     return (
@@ -619,6 +634,17 @@ return (
               <strong>{title}</strong>
             </div>
             <div className="topbar-actions">
+              {installPrompt && (
+                <button
+                  className="button ghost install-button"
+                  onClick={async () => {
+                    await installPrompt.prompt();
+                    setInstallPrompt(null);
+                  }}
+                >
+                  <Download size={16} /> Install app
+                </button>
+              )}
               <form
                 className="global-search"
                 onSubmit={(e) => {
