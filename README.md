@@ -51,7 +51,7 @@ Set-Location ..
 .\scripts\start-local.ps1 -Seed
 ```
 
-Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. The current installation is configured for the portable MySQL instance on port 13367.
+Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. The current installation is configured for the portable MySQL instance on port 13367. Database access is local-only: SQLite and loopback MySQL hosts are accepted; remote database hosts are rejected during startup.
 
 ## Docker
 

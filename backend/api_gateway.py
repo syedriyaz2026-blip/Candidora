@@ -4,6 +4,7 @@ import logging
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from backend.config import settings
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 limiter = Limiter(
     key_func=get_remote_address,
     default_limits=["100/minute"],
-    storage_uri="memory://",
+    storage_uri=settings().rate_limit_storage_uri,
 )
 
 # Per-endpoint rate limits
@@ -52,9 +53,12 @@ API_GATEWAY_CONFIG = {
         "burst_limit": "20/second",
     },
     "cors": {
-        "allow_origins": ["*"],
+        # Keep this configuration aligned with the credentialed cookie-based
+        # API. Wildcard origins are unsafe and are rejected by browsers when
+        # credentials are enabled anyway.
+        "allow_origins": [settings().frontend_origin],
         "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        "allow_headers": ["*"],
+        "allow_headers": ["Content-Type", "X-CSRF-Token"],
     },
     "security": {
         "api_key_header": "X-API-Key",

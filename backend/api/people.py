@@ -2,7 +2,7 @@ import base64
 import binascii
 import csv
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -786,6 +786,29 @@ def it_declarations(user=Depends(require_permission("payroll.read")), db=Depends
     return {"items": [{"id": row.id, "employee_id": row.employee_id, "financial_year": row.financial_year, "tax_regime": row.tax_regime, "components": row.components, "total_declared": row.total_declared, "status": row.status, "review_note": row.review_note} for row in rows]}
 
 
+@router.get("/it-declarations/{employee_id}/form16")
+def form16_summary(employee_id: str, financial_year: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    employee_for(db, user, employee_id)
+    try:
+        start_year = int(financial_year[:4])
+        if financial_year != f"{start_year}-{str((start_year + 1) % 100).zfill(2)}":
+            raise ValueError
+    except (ValueError, IndexError):
+        raise HTTPException(422, "Financial year must use YYYY-YY format") from None
+    start = datetime(start_year, 4, 1)
+    end = datetime(start_year + 1, 4, 1)
+    entries = db.scalars(
+        select(m.PayrollEntry, m.PayrollRun)
+        .join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id)
+        .where(m.PayrollEntry.employee_id == employee_id, m.PayrollRun.organization_id == org_id(user), m.PayrollRun.period_end >= start, m.PayrollRun.period_end < end, m.PayrollRun.status.in_(["APPROVED", "PAID"]))
+    ).all()
+    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee_id, m.ItDeclaration.financial_year == financial_year, m.ItDeclaration.status == "APPROVED"))
+    gross = round(sum(entry.gross for entry, _ in entries), 2)
+    deductions = round(sum(sum((entry.deductions or {}).values()) for entry, _ in entries), 2)
+    net = round(sum(entry.net for entry, _ in entries), 2)
+    return {"employee_id": employee_id, "financial_year": financial_year, "payroll_periods": len(entries), "gross_income": gross, "payroll_deductions": deductions, "net_income": net, "approved_declarations": declaration.components if declaration else {}, "approved_declaration_total": declaration.total_declared if declaration else 0}
+
+
 @router.post("/self-service/it-declarations", status_code=201)
 def submit_it_declaration(data: s.ItDeclarationInput, user=Depends(current_user), db=Depends(get_db)):
     employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
@@ -826,6 +849,43 @@ def decide_it_declaration(declaration_id: str, data: s.ItDeclarationDecisionInpu
     audit(db, user.id, "payroll.it_declaration.reviewed", row.id, decision=data.decision)
     db.commit()
     return {"id": row.id, "status": row.status, "review_note": row.review_note}
+
+
+@router.get("/it-declarations/{declaration_id}/proofs")
+def list_it_proofs(declaration_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)))
+    if not declaration:
+        raise HTTPException(404, "IT declaration not found")
+    rows = db.scalars(select(m.ItProofDocument).where(m.ItProofDocument.declaration_id == declaration_id).order_by(m.ItProofDocument.created_at)).all()
+    return {"items": [{"id": x.id, "component": x.component, "file_name": x.file_name, "vouched_amount": x.vouched_amount, "status": x.status, "review_note": x.review_note} for x in rows]}
+
+
+@router.post("/self-service/it-declarations/proofs", status_code=201)
+def submit_it_proof(data: s.ItProofDocumentInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == data.declaration_id, m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id if employee else ""))
+    if not employee or not declaration:
+        raise HTTPException(404, "IT declaration not found")
+    if declaration.status not in {"SUBMITTED", "APPROVED"}:
+        raise HTTPException(409, "Submit the IT declaration before uploading proof")
+    row = m.ItProofDocument(organization_id=org_id(user), declaration_id=declaration.id, employee_id=employee.id, **data.model_dump())
+    db.add(row); audit(db, user.id, "payroll.it_proof.submitted", row.id, declaration_id=declaration.id); db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/it-declarations/proofs/{proof_id}/decision")
+def decide_it_proof(proof_id: str, data: s.ItProofDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    row = db.scalar(select(m.ItProofDocument).where(m.ItProofDocument.id == proof_id, m.ItProofDocument.organization_id == org_id(user)))
+    if not row:
+        raise HTTPException(404, "IT proof document not found")
+    if row.status not in {"SUBMITTED", "PENDING"}:
+        raise HTTPException(409, "IT proof document was already reviewed")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection note is required")
+    row.status, row.review_note = data.decision, data.note
+    if data.vouched_amount is not None: row.vouched_amount = data.vouched_amount
+    audit(db, user.id, "payroll.it_proof.reviewed", row.id, decision=data.decision); db.commit()
+    return {"id": row.id, "status": row.status, "vouched_amount": row.vouched_amount, "review_note": row.review_note}
 
 
 @router.patch("/employees/{employee_id}")
@@ -1350,6 +1410,11 @@ def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(ge
     items = []
     for employee in employees:
         for policy in policies:
+            allowance = policy.annual_days
+            if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == datetime.utcnow().year:
+                allowance = round(policy.annual_days * (12 - employee.joined_at.month + 1) / 12, 2)
+            if policy.grant_frequency == "MONTHLY":
+                allowance = round(policy.annual_days / 12 * datetime.utcnow().month, 2)
             used = (
                 db.scalar(
                     select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
@@ -1366,9 +1431,9 @@ def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(ge
                     "employee_number": employee.employee_number,
                     "policy_id": policy.id,
                     "policy_name": policy.name,
-                    "annual_days": policy.annual_days,
+                    "annual_days": allowance,
                     "used_days": float(used),
-                    "remaining_days": remaining_leave_days(policy.annual_days, used),
+                    "remaining_days": remaining_leave_days(allowance, used),
                 }
             )
     return {"items": items}
@@ -1760,10 +1825,10 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user) or not policy.active:
         raise HTTPException(404, "Leave policy not found")
-    if data.end_date < data.start_date:
-        raise HTTPException(422, "Leave end date must be on or after the start date")
-    if data.days > (data.end_date.date() - data.start_date.date()).days + 1:
-        raise HTTPException(422, "Leave days cannot exceed the requested date range")
+    allowance = policy.annual_days
+    if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == data.start_date.year:
+        remaining_months = 12 - employee.joined_at.month + 1
+        allowance = round(policy.annual_days * remaining_months / 12, 2)
     used_days = (
         db.scalar(
             select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
@@ -1774,8 +1839,7 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
         )
         or 0
     )
-    if used_days + data.days > policy.annual_days:
-        raise HTTPException(422, "Requested leave exceeds the remaining policy balance")
+    validate_leave_request(data.start_date, data.end_date, data.days, allowance, used_days, policy.weekend_rule)
     overlap = (
         db.scalar(
             select(func.count())
@@ -2264,6 +2328,47 @@ def import_attendance(data: s.AttendanceBulkImportInput, user=Depends(require_pe
         items.append({"id": record.id, "employee_id": employee_id, "work_date": record.work_date.isoformat(), "status": record.status})
     db.commit()
     return {"dry_run": False, "total": len(items), "valid": len(items), "invalid": 0, "items": items}
+
+
+@router.get("/attendance/shifts")
+def attendance_shifts(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+    rows = db.scalars(select(m.WorkShift).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)).order_by(m.WorkShift.name)).all()
+    return {"items": [{"id": row.id, "code": row.code, "name": row.name, "start_time": row.start_time, "end_time": row.end_time, "active": row.active} for row in rows]}
+
+
+@router.post("/attendance/shifts", status_code=201)
+def create_attendance_shift(data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+    if db.scalar(select(m.WorkShift.id).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.code == data.code)):
+        raise HTTPException(409, "Shift code already exists")
+    row = m.WorkShift(organization_id=org_id(user), **data.model_dump())
+    db.add(row)
+    audit(db, user.id, "attendance.shift.created", row.id, code=row.code)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name}
+
+
+@router.post("/attendance/shifts/assign", status_code=201)
+def assign_attendance_shift(data: s.EmployeeShiftAssignmentInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+    employee = employee_for(db, user, data.employee_id)
+    shift = db.scalar(select(m.WorkShift).where(m.WorkShift.id == data.shift_id, m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)))
+    if not shift:
+        raise HTTPException(404, "Shift not found")
+    row = m.EmployeeShiftAssignment(organization_id=org_id(user), employee_id=employee.id, shift_id=shift.id, effective_from=data.effective_from.astimezone().replace(tzinfo=None), effective_to=data.effective_to.astimezone().replace(tzinfo=None) if data.effective_to else None)
+    db.add(row)
+    audit(db, user.id, "attendance.shift.assigned", row.id, employee_id=employee.id, shift_id=shift.id)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "employee_id": row.employee_id, "shift_id": row.shift_id, "active": row.active}
+
+
+@router.get("/attendance/shifts/{shift_id}/assignments")
+def shift_assignments(shift_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+    shift = db.scalar(select(m.WorkShift).where(m.WorkShift.id == shift_id, m.WorkShift.organization_id == org_id(user)))
+    if not shift:
+        raise HTTPException(404, "Shift not found")
+    rows = db.scalars(select(m.EmployeeShiftAssignment).where(m.EmployeeShiftAssignment.shift_id == shift_id, m.EmployeeShiftAssignment.organization_id == org_id(user), m.EmployeeShiftAssignment.active.is_(True))).all()
+    return {"shift_id": shift_id, "items": [{"id": row.id, "employee_id": row.employee_id, "effective_from": row.effective_from.isoformat(), "effective_to": row.effective_to.isoformat() if row.effective_to else None} for row in rows]}
 
 
 @router.get("/employees/{employee_id}/attendance")

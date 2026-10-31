@@ -28,6 +28,8 @@ from backend.security import (
 from backend.services import notify, quota
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+TOKEN_ISSUER = "job-agent"
+TOKEN_AUDIENCE = "job-agent-auth"
 
 
 def recovery_digest(token: str) -> str:
@@ -41,6 +43,8 @@ def verification_token(user):
             "purpose": "email_verification",
             "exp": int(time.time()) + 86400,
             "nonce": secrets.token_urlsafe(16),
+            "iss": TOKEN_ISSUER,
+            "aud": TOKEN_AUDIENCE,
         },
         settings().jwt_secret,
         algorithm="HS256",
@@ -158,7 +162,7 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     )
     if mfa_setting and mfa_setting.value.get("enabled"):
         challenge = jwt.encode(
-            {"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300}, settings().jwt_secret, algorithm="HS256"
+            {"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300, "iss": TOKEN_ISSUER, "aud": TOKEN_AUDIENCE}, settings().jwt_secret, algorithm="HS256"
         )
         return {"mfa_required": True, "challenge": challenge}
     session = make_session(db, user, response)
@@ -186,6 +190,8 @@ def request_password_recovery(data: s.PasswordRecoveryRequest, request: Request,
                 "purpose": "password_recovery",
                 "exp": int(time.time()) + 900,
                 "nonce": secrets.token_urlsafe(16),
+                "iss": TOKEN_ISSUER,
+                "aud": TOKEN_AUDIENCE,
             },
             settings().jwt_secret,
             algorithm="HS256",
@@ -247,7 +253,7 @@ def request_email_verification(user=Depends(current_user), db=Depends(get_db)):
 @router.post("/email-verification/confirm")
 def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
     try:
-        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"])
+        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]})
         if payload.get("purpose") != "email_verification":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):
@@ -279,7 +285,7 @@ def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
 @router.post("/password/recovery/reset")
 def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends(get_db)):
     try:
-        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"])
+        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]})
         user_id = payload.get("sub")
         if payload.get("purpose") != "password_recovery":
             raise ValueError
@@ -315,7 +321,7 @@ def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends
 @router.post("/mfa/verify")
 def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
     try:
-        payload = jwt.decode(data.challenge or "", settings().jwt_secret, algorithms=["HS256"])
+        payload = jwt.decode(data.challenge or "", settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud"]})
         if payload.get("purpose") != "mfa":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):

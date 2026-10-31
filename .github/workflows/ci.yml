@@ -83,6 +83,20 @@ jobs:
         run: |
           docker build -f docker/Dockerfile.backend -t jobagent-api:ci .
           docker build -f docker/Dockerfile.frontend -t jobagent-ui:ci .
+      - name: Scan deployment images
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: jobagent-api:ci
+          format: table
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: jobagent-api:ci
+          format: cyclonedx-json
+          artifact-name: jobagent-api-sbom.cdx.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

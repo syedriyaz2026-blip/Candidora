@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     antivirus_command: str = ""
     retention_enforcement_enabled: bool = False
     session_hours: int = 12
+    session_idle_minutes: int = Field(default=30, ge=5, le=1440)
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_from: str = ""
@@ -47,6 +49,8 @@ class Settings(BaseSettings):
     rate_limit_default: int = 100
     rate_limit_window: int = 60
     rate_limit_burst: int = 20
+    rate_limit_storage_uri: str = "memory://"
+    require_admin_mfa: bool = False
     api_gateway_enabled: bool = False
     api_gateway_host: str = ""
     api_gateway_port: int = 8080
@@ -58,6 +62,10 @@ class Settings(BaseSettings):
         from cryptography.fernet import Fernet
 
         Fernet(self.encryption_key.encode())
+        if not self.database_url.startswith("sqlite"):
+            database_host = urlparse(self.database_url).hostname
+            if database_host not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("This application is restricted to a local database; remote database hosts are not allowed")
         if self.app_env == "production":
             if not self.cookie_secure or not self.database_url.startswith("mysql"):
                 raise ValueError("Production requires secure cookies and MySQL")
@@ -67,6 +75,9 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires configured S3-compatible object storage")
             if not self.antivirus_command.strip():
                 raise ValueError("Production requires a configured antivirus scanner command")
+            if self.rate_limit_storage_uri == "memory://":
+                raise ValueError("Production requires shared Redis-backed rate limiting")
+            self.require_admin_mfa = True
         if not self.storage_path.is_absolute():
             self.storage_path = ROOT / self.storage_path
         return self

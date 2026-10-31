@@ -683,6 +683,26 @@ def test_it_declaration_submission_and_hr_review(client, db):
     history = client.get("/api/people/self-service/it-declarations")
     assert history.status_code == 200
     assert history.json()["items"][0]["status"] == "APPROVED"
+    form16 = client.get(f"/api/people/it-declarations/{employee.id}/form16?financial_year=2026-27")
+    assert form16.status_code == 200
+    assert form16.json()["approved_declaration_total"] == 330000
+
+
+def test_attendance_shift_creation_and_assignment(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SHIFT-EMP", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    shift = client.post("/api/people/attendance/shifts", json={"code": "GEN", "name": "General", "start_time": "09:00", "end_time": "18:00"})
+    assert shift.status_code == 201, shift.text
+    assigned = client.post("/api/people/attendance/shifts/assign", json={"employee_id": employee.id, "shift_id": shift.json()["id"], "effective_from": "2026-11-01T00:00:00+05:30"})
+    assert assigned.status_code == 201, assigned.text
+    listed = client.get("/api/people/attendance/shifts")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["code"] == "GEN"
+    assignments = client.get(f"/api/people/attendance/shifts/{shift.json()['id']}/assignments")
+    assert assignments.status_code == 200
+    assert assignments.json()["items"][0]["employee_id"] == employee.id
 
 
 def test_payroll_advance_create_list_and_release(client, db):

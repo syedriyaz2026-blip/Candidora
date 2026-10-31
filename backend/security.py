@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from backend.config import settings
 from backend.db import get_db
-from backend.models import Agency, AgencyMember, Audit, AuthAttempt, Session, SystemRole, User, utcnow
+from backend.models import Agency, AgencyMember, Audit, AuthAttempt, Session, SystemRole, SystemSetting, User, utcnow
 from backend.rbac import (
     can_access_agency,
     can_access_organization,
@@ -52,8 +52,9 @@ def check_auth_rate(db, request):
 
 
 def make_session(db, user, response):
-    expires = utcnow() + timedelta(hours=settings().session_hours)
-    session = Session(user_id=user.id, csrf=secrets.token_urlsafe(32), expires_at=expires)
+    now = utcnow()
+    expires = now + timedelta(hours=settings().session_hours)
+    session = Session(user_id=user.id, csrf=secrets.token_urlsafe(32), expires_at=expires, last_activity_at=now)
     db.add(session)
     db.flush()
     token = jwt.encode(
@@ -85,8 +86,14 @@ def current_user(request: Request, db: DBSession = Depends(get_db)) -> User:
             options={"require": ["sub", "sid", "exp"]},
         )
         session = db.get(Session, payload["sid"])
-        if not session or session.revoked or session.expires_at <= utcnow() or session.user_id != payload["sub"]:
+        now = utcnow()
+        idle_deadline = now - timedelta(minutes=settings().session_idle_minutes)
+        if not session or session.revoked or session.expires_at <= now or session.user_id != payload["sub"]:
             raise ValueError("Expired session")
+        if session.last_activity_at and session.last_activity_at <= idle_deadline:
+            session.revoked = True
+            db.commit()
+            raise ValueError("Idle session expired")
         user = db.get(User, session.user_id)
         if not user or not user.active:
             raise ValueError("Inactive account")
@@ -97,6 +104,11 @@ def current_user(request: Request, db: DBSession = Depends(get_db)) -> User:
         if not secrets.compare_digest(csrf, session.csrf):
             raise HTTPException(403, "Invalid CSRF token")
     request.state.session = session
+    # Refresh activity without extending the absolute expiry. Throttle writes
+    # so normal polling does not turn every request into a database write.
+    if not session.last_activity_at or session.last_activity_at <= now - timedelta(minutes=1):
+        session.last_activity_at = now
+        db.commit()
     return user
 
 
@@ -128,14 +140,25 @@ def require_role(role_name: str):
 
 
 def super_admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if not (user.is_admin or user_has_role(db, user.id, "super_admin")):
+    # Authorization is derived only from the audited RBAC assignments.  The
+    # legacy User.is_admin flag is intentionally not accepted as a privilege
+    # boundary because it has no scope, expiry, or assignment audit trail.
+    if not user_has_role(db, user.id, "super_admin"):
         raise HTTPException(403, "Super administrator access required")
+    if settings().require_admin_mfa:
+        mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+        if not mfa_setting or not mfa_setting.value.get("enabled"):
+            raise HTTPException(403, "MFA must be enabled for administrator access")
     return user
 
 
 def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    if not (user.is_admin or user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+    if not (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
         raise HTTPException(403, "Administrator access required")
+    if settings().require_admin_mfa:
+        mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+        if not mfa_setting or not mfa_setting.value.get("enabled"):
+            raise HTTPException(403, "MFA must be enabled for administrator access")
     return user
 
 

@@ -21,6 +21,33 @@ from backend.statutory_service import (
 router = APIRouter(prefix="/api/statutory", tags=["Statutory compliance"])
 
 
+@router.get("/locations")
+def statutory_locations(user=Depends(require_permission("organization.read")), db=Depends(get_db)):
+    rows = db.scalars(select(m.StatutoryLocation).where(m.StatutoryLocation.organization_id == organization_id_for(user), m.StatutoryLocation.active.is_(True)).order_by(m.StatutoryLocation.name)).all()
+    return {"items": [{"id": x.id, "code": x.code, "name": x.name, "state": x.state, "address": x.address, "active": x.active} for x in rows]}
+
+
+@router.put("/locations")
+def save_statutory_location(data: s.StatutoryLocationInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    organization_id = organization_id_for(user)
+    row = db.scalar(select(m.StatutoryLocation).where(m.StatutoryLocation.organization_id == organization_id, m.StatutoryLocation.code == data.code))
+    if row is None:
+        row = m.StatutoryLocation(organization_id=organization_id, code=data.code)
+        db.add(row)
+    row.name, row.state, row.address, row.active = data.name, data.state, data.address, data.active
+    audit(db, user.id, "statutory.location.saved", row.id, code=row.code)
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name, "state": row.state, "address": row.address, "active": row.active}
+
+
+@router.delete("/locations/{location_id}")
+def archive_statutory_location(location_id: str, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    row = db.scalar(select(m.StatutoryLocation).where(m.StatutoryLocation.id == location_id, m.StatutoryLocation.organization_id == organization_id_for(user)))
+    if not row: raise HTTPException(404, "Statutory location not found")
+    row.active = False; audit(db, user.id, "statutory.location.archived", row.id); db.commit()
+    return {"id": row.id, "active": row.active}
+
+
 @router.post("/it/hra-calculate")
 def calculate_hra(data: s.HraCalculationInput, user=Depends(require_permission("payroll.read"))):
     """Calculate the three-way HRA exemption limit used by the IT calculator."""

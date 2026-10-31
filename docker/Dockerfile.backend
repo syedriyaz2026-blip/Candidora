@@ -1,14 +1,19 @@
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 jobagent
 COPY pyproject.toml requirements.lock ./
 COPY backend ./backend
 COPY workers ./workers
 COPY scheduler ./scheduler
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock && pip install --no-cache-dir --no-deps . && useradd --create-home --uid 10001 jobagent
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock && pip install --no-cache-dir --no-deps .
 COPY database ./database
 COPY alembic.ini ./
 RUN mkdir -p /app/.runtime/uploads && chown -R jobagent:jobagent /app/.runtime
 USER jobagent
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8177/api/health', timeout=3)"
 EXPOSE 8177
 CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8177", "--no-access-log"]

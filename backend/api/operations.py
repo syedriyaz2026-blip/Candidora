@@ -21,6 +21,7 @@ from backend.security import (
     require_permission,
     require_role,
 )
+from backend.rbac import user_has_role
 from backend.workflow_engine import validate_definition
 from scheduler.service import next_occurrence
 
@@ -621,7 +622,7 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
 
 @router.get("/agency/dashboard")
 def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
-    if user.is_admin or user.account_type != "agency":
+    if (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")) or user.account_type != "agency":
         raise HTTPException(403, "Agency access required")
     from backend.security import agency_membership
 

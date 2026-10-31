@@ -30,6 +30,7 @@ import { MonitoringPolicyPanel } from "../components/MonitoringPolicyPanel";
 import { EmployeeConfirmationPanel } from "../components/EmployeeConfirmationPanel";
 import { StatutoryConfigurationPanel } from "../components/StatutoryConfigurationPanel";
 import { StatutoryHolidayPanel } from "../components/StatutoryHolidayPanel";
+import { StatutoryLocationPanel } from "../components/StatutoryLocationPanel";
 import { PayrollAdjustmentPanel } from "../components/PayrollAdjustmentPanel";
 import { EmployeePfProfilePanel } from "../components/EmployeePfProfilePanel";
 import { EmployeeImportPanel } from "../components/EmployeeImportPanel";
@@ -37,6 +38,8 @@ import { EmployeeBenefitsPanel } from "../components/EmployeeBenefitsPanel";
 import { AttendanceImportPanel } from "../components/AttendanceImportPanel";
 import { ItDeclarationPanel } from "../components/ItDeclarationPanel";
 import { ItDeclarationSelfServicePanel } from "../components/ItDeclarationSelfServicePanel";
+import { AttendanceShiftPanel } from "../components/AttendanceShiftPanel";
+import { ItProofReviewPanel } from "../components/ItProofReviewPanel";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -96,6 +99,7 @@ export function HRWorkspace() {
     <PayrollAdjustmentPanel visible={tab === "payroll"} employees={employees} />
     <EmployeePfProfilePanel visible={tab === "payroll"} employees={employees} />
     <ItDeclarationPanel visible={tab === "payroll"} />
+    <ItProofReviewPanel visible={tab === "payroll"} />
     <SelfServiceSummary visible={tab === "self"} />
     <SelfServiceExitRequest visible={tab === "self"} onSaved={self.reload} />
     <PerformanceReviewQueue visible={tab === "performance"} />
@@ -111,6 +115,7 @@ export function HRWorkspace() {
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />
     <AttendanceImportPanel visible={tab === "leave"} onImported={() => { attendance.reload(); audits.reload(); }} />
+    <AttendanceShiftPanel visible={tab === "leave"} employees={employees} />
     <SelfServiceSettlement visible={tab === "self"} />
     <ItDeclarationSelfServicePanel visible={tab === "self"} />
     <ComplianceSummary visible={tab === "compliance"} />
@@ -122,5 +127,6 @@ export function HRWorkspace() {
     <RetentionPolicyEditor visible={tab === "compliance"} />
     <StatutoryConfigurationPanel visible={tab === "compliance"} />
     <StatutoryHolidayPanel visible={tab === "compliance"} />
+    <StatutoryLocationPanel visible={tab === "compliance"} />
   </div>;
 }

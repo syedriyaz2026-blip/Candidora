@@ -11,6 +11,7 @@ from backend.interviews import add_event, build_report, candidate_session, compl
 from backend.recruiting_views import agency_job_view
 from backend.recruitment_policy import PUBLIC_JOB_STATES
 from backend.security import agency_membership, audit, current_user, owned, public
+from backend.rbac import user_has_role
 from backend.security import workspace_user as company_user
 from backend.services import (
     create_application,
@@ -306,7 +307,7 @@ def accessible_application(db, application_id, user):
     if row.user_id == user.id:
         return row
     job = db.get(m.Job, row.job_id)
-    if user.is_admin:
+    if user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin"):
         return row
     if job and user.account_type == "agency" and job.agency_id:
         agency_membership(db, user, job.agency_id)
@@ -815,7 +816,7 @@ def prepare(application_id: str, user=Depends(company_user), db=Depends(get_db))
 @router.patch("/applications/{application_id}")
 def update_application(application_id: str, data: s.ApplicationUpdate, user=Depends(current_user), db=Depends(get_db)):
     row = accessible_application(db, application_id, user)
-    if row.user_id != user.id and not user.is_admin and user.account_type != "agency":
+    if row.user_id != user.id and not (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")) and user.account_type != "agency":
         raise HTTPException(403, "You cannot update this application")
     if row.user_id != user.id:
         raise HTTPException(403, "Use the agency decision endpoint for recruiter decisions")

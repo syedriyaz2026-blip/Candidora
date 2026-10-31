@@ -166,6 +166,17 @@ class StatutoryHoliday(Record, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
+class StatutoryLocation(Record, Base):
+    __tablename__ = "statutory_locations"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(80), default="")
+    address: Mapped[str] = mapped_column(String(500), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
 class PfMonthlyBatch(Record, Base):
     __tablename__ = "pf_monthly_batches"
     __table_args__ = (UniqueConstraint("organization_id", "period_year", "period_month"),)
@@ -213,6 +224,19 @@ class ItDeclaration(Record, Base):
     review_note: Mapped[str] = mapped_column(Text, default="")
 
 
+class ItProofDocument(Record, Base):
+    __tablename__ = "it_proof_documents"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    declaration_id: Mapped[str] = mapped_column(ForeignKey("it_declarations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    component: Mapped[str] = mapped_column(String(100))
+    file_name: Mapped[str] = mapped_column(String(255))
+    content_base64: Mapped[str] = mapped_column(Text)
+    vouched_amount: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="SUBMITTED", index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+
+
 class LeavePolicy(Record, Base):
     __tablename__ = "leave_policies"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -250,6 +274,28 @@ class AttendanceRecord(Record, Base):
     hours: Mapped[float] = mapped_column(Float, default=0)
     source: Mapped[str] = mapped_column(String(30), default="MANUAL")
     note: Mapped[str] = mapped_column(Text, default="")
+
+
+class WorkShift(Record, Base):
+    __tablename__ = "work_shifts"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+    start_time: Mapped[str] = mapped_column(String(5))
+    end_time: Mapped[str] = mapped_column(String(5))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class EmployeeShiftAssignment(Record, Base):
+    __tablename__ = "employee_shift_assignments"
+    __table_args__ = (UniqueConstraint("employee_id", "shift_id"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("work_shifts.id", ondelete="CASCADE"), index=True)
+    effective_from: Mapped[datetime] = mapped_column(Timestamp)
+    effective_to: Mapped[datetime | None] = mapped_column(Timestamp)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
 class AttendanceRegularization(Record, Base):
@@ -447,6 +493,7 @@ class Session(Owned, Base):
     __tablename__ = "sessions"
     csrf: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    last_activity_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 

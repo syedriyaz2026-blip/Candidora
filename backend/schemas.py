@@ -80,6 +80,28 @@ class ItDeclarationDecisionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class ItProofDocumentInput(Input):
+    declaration_id: str
+    component: str = Field(min_length=2, max_length=100)
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
+    vouched_amount: float = Field(default=0, ge=0)
+
+
+class ItProofDecisionInput(Input):
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=1000)
+    vouched_amount: float | None = Field(default=None, ge=0)
+
+
+class StatutoryLocationInput(Input):
+    code: str = Field(min_length=2, max_length=40)
+    name: str = Field(min_length=2, max_length=120)
+    state: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=500)
+    active: bool = True
+
+
 class EmployeeBulkImportInput(Input):
     rows: list[EmployeeInput] = Field(min_length=1, max_length=1000)
     dry_run: bool = True
@@ -410,6 +432,28 @@ class AttendanceBulkImportInput(Input):
             AttendanceInput.model_validate({key: value for key, value in row.items() if key != "employee_id"})
             if not row.get("employee_id"):
                 raise ValueError("Each attendance row requires employee_id")
+        return self
+
+
+class WorkShiftInput(Input):
+    code: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=2, max_length=120)
+    start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class EmployeeShiftAssignmentInput(Input):
+    employee_id: str
+    shift_id: str
+    effective_from: datetime
+    effective_to: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.effective_from.tzinfo is None or (self.effective_to and self.effective_to.tzinfo is None):
+            raise ValueError("Shift assignment dates must include a timezone")
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("Shift assignment end must be after its start")
         return self
 
 

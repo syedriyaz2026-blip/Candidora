@@ -70,6 +70,17 @@ def test_database_pool_settings_are_bounded():
         Settings(**values, db_max_overflow=1001)
 
 
+def test_database_configuration_rejects_remote_hosts():
+    values = {
+        "_env_file": None,
+        "jwt_secret": "x" * 40,
+        "encryption_key": Fernet.generate_key().decode(),
+        "database_url": "mysql+pymysql://test:test@db.example.com/jobagent",
+    }
+    with pytest.raises(ValidationError, match="local database"):
+        Settings(**values)
+
+
 def test_authentication_rate_limit_applies(client, db):
     db.add_all([m.AuthAttempt(key=hashlib.sha256(b"testclient").hexdigest()) for _ in range(20)])
     db.commit()

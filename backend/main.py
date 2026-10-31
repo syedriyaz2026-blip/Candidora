@@ -146,6 +146,7 @@ async def guard_and_log(request: Request, call_next):
             "X-Request-ID": request_id,
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
             "Referrer-Policy": "strict-origin-when-cross-origin",
             "Cache-Control": "no-store",
             "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self), geolocation=()",
