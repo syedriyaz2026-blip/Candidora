@@ -144,6 +144,18 @@ class EmployeeDocument(Record, Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class StatutoryConfiguration(Record, Base):
+    __tablename__ = "statutory_configurations"
+    __table_args__ = (UniqueConstraint("organization_id", "config_type", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    config_type: Mapped[str] = mapped_column(String(40), index=True)
+    code: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(80), default="ALL")
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
 class LeavePolicy(Record, Base):
     __tablename__ = "leave_policies"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -176,6 +188,19 @@ class AttendanceRecord(Record, Base):
     hours: Mapped[float] = mapped_column(Float, default=0)
     source: Mapped[str] = mapped_column(String(30), default="MANUAL")
     note: Mapped[str] = mapped_column(Text, default="")
+
+
+class AttendanceRegularization(Record, Base):
+    __tablename__ = "attendance_regularizations"
+    attendance_id: Mapped[str] = mapped_column(ForeignKey("attendance_records.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    requested_status: Mapped[str] = mapped_column(String(30))
+    requested_hours: Mapped[float] = mapped_column(Float, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decision_note: Mapped[str] = mapped_column(Text, default="")
 
 
 class WorkforceMonitoringPolicy(Record, Base):

@@ -1,3 +1,5 @@
+import base64
+import binascii
 import csv
 import io
 from datetime import timedelta
@@ -9,9 +11,15 @@ from sqlalchemy import func, select, union
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
+from backend.config import settings
+from backend.hr_access import employee_for, organization_id_for
+from backend.hr_approvals import queue_approval
+from backend.hr_lifecycle import validate_employee_status_transition
+from backend.leave_service import remaining_leave_days, validate_leave_request
+from backend.payroll_service import calculate_salary_components
 from backend.rbac import user_has_permission
 from backend.security import audit, current_user, require_permission
-from backend.services import notify
+from backend import storage
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
 LAUNCH_CONTROL_KEYS = {
@@ -24,10 +32,7 @@ LAUNCH_CONTROL_KEYS = {
 }
 
 
-def org_id(user):
-    if not user.organization_id:
-        raise HTTPException(403, "Organization access is required")
-    return user.organization_id
+org_id = organization_id_for
 
 
 @router.get("/monitoring/policy")
@@ -71,53 +76,6 @@ def publish_monitoring_policy(user=Depends(require_permission("settings.update")
     policy.published_at = m.utcnow()
     audit(db, user.id, "monitoring.policy.published", policy.id, version=policy.version)
     return {"data": {"id": policy.id, "version": policy.version, "status": policy.status, "published_at": policy.published_at}}
-
-
-def queue_approval(
-    db,
-    user_id: str,
-    organization_id: str,
-    request_type: str,
-    target_type: str,
-    target_id: str,
-    reason: str,
-    payload: dict | None = None,
-):
-    existing = db.scalar(
-        select(m.ApprovalRequest).where(
-            m.ApprovalRequest.organization_id == organization_id,
-            m.ApprovalRequest.target_type == target_type,
-            m.ApprovalRequest.target_id == target_id,
-            m.ApprovalRequest.status == "PENDING",
-        )
-    )
-    if existing:
-        return existing
-    row = m.ApprovalRequest(
-        organization_id=organization_id,
-        requester_id=user_id,
-        request_type=request_type,
-        target_type=target_type,
-        target_id=target_id,
-        reason=reason,
-        payload=payload or {},
-    )
-    db.add(row)
-    members = db.scalars(
-        select(m.User).where(m.User.organization_id == organization_id, m.User.active.is_(True), m.User.id != user_id)
-    ).all()
-    for member in members:
-        if not user_has_permission(db, member.id, "approvals.manage"):
-            continue
-        notify(
-            db,
-            member.id,
-            f"{request_type.title()} approval needed",
-            reason or f"A {request_type.lower()} request needs your review.",
-            "/hr",
-            "approval",
-        )
-    return row
 
 
 @router.get("/dashboard")
@@ -628,13 +586,6 @@ def save_retention_policy(
     }
 
 
-def employee_for(db, user, employee_id):
-    row = db.get(m.Employee, employee_id)
-    if not row or row.organization_id != org_id(user):
-        raise HTTPException(404, "Employee not found")
-    return row
-
-
 @router.get("/employees")
 def employees(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     rows = db.scalars(
@@ -663,6 +614,31 @@ def employees(user=Depends(require_permission("employees.read")), db=Depends(get
                 "joined_at": x.joined_at.isoformat() if x.joined_at else None,
             }
             for x in rows
+        ]
+    }
+
+
+@router.get("/onboarding")
+def onboarding_queue(
+    status: str | None = Query(default=None),
+    user=Depends(require_permission("employees.read")),
+    db=Depends(get_db),
+):
+    """List organization-scoped pre-onboarding records for the HR queue."""
+    query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
+    if status:
+        query = query.where(m.Employee.status == status.upper())
+    rows = db.scalars(query.order_by(m.Employee.created_at.desc())).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "joined_at": row.joined_at.isoformat() if row.joined_at else None,
+                "onboarding_review": (row.profile or {}).get("onboarding_review"),
+            }
+            for row in rows
         ]
     }
 
@@ -772,18 +748,10 @@ def update_employee(
     values = data.model_dump(exclude_unset=True)
     requested_status = values.get("status")
     if requested_status and requested_status != row.status:
-        allowed = {
-            "ONBOARDING": {"EXIT_PENDING"},
-            "ACTIVE": {"EXIT_PENDING"},
-            "EXIT_PENDING": {"ACTIVE", "EXITED"},
-            "EXITED": set(),
-        }
-        if requested_status not in allowed.get(row.status, set()):
-            raise HTTPException(409, f"Invalid employee status transition: {row.status} to {requested_status}")
-        if requested_status == "EXITED" and not db.scalar(
-            select(m.ExitCase.id).where(m.ExitCase.employee_id == row.id, m.ExitCase.status == "COMPLETED")
-        ):
-            raise HTTPException(409, "Employee can be marked exited only after completing an exit case")
+        exit_completed = bool(
+            db.scalar(select(m.ExitCase.id).where(m.ExitCase.employee_id == row.id, m.ExitCase.status == "COMPLETED"))
+        )
+        validate_employee_status_transition(row.status, requested_status, exit_completed)
     if values.get("unit_id") and not db.scalar(
         select(m.OrganizationUnit).where(
             m.OrganizationUnit.id == values["unit_id"], m.OrganizationUnit.organization_id == org_id(user)
@@ -829,6 +797,98 @@ def complete_onboarding(
     audit(db, user.id, "employee.onboarding.completed", row.id, checklist=data.checklist)
     db.commit()
     return {"id": row.id, "status": row.status, "profile": row.profile}
+
+
+@router.post("/employees/{employee_id}/confirmation/submit", status_code=201)
+def submit_employee_confirmation(
+    employee_id: str,
+    data: s.EmployeeConfirmationInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    """Submit an employee confirmation evaluation for independent HR approval."""
+    row = employee_for(db, user, employee_id)
+    if row.status != "ONBOARDING":
+        raise HTTPException(409, "Only onboarding employees can be submitted for confirmation")
+    evaluation = data.model_dump(mode="json")
+    row.profile = {**(row.profile or {}), "confirmation_evaluation": evaluation}
+    approval = queue_approval(
+        db,
+        user.id,
+        org_id(user),
+        "EMPLOYEE_CONFIRMATION",
+        "EMPLOYEE_CONFIRMATION",
+        row.id,
+        f"Confirmation review submitted for employee {row.employee_number}",
+        evaluation,
+    )
+    audit(db, user.id, "employee.confirmation.submitted", row.id, recommendation=data.recommendation)
+    db.commit()
+    return {"employee_id": row.id, "approval_id": approval.id, "status": approval.status, "evaluation": evaluation}
+
+
+@router.put("/employees/{employee_id}/onboarding/review")
+def save_onboarding_review(
+    employee_id: str,
+    data: s.OnboardingReviewInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    """Save the reviewed pre-onboarding form without activating the employee."""
+    row = employee_for(db, user, employee_id)
+    if row.status in {"EXIT_PENDING", "EXITED"}:
+        raise HTTPException(409, "Exited employees cannot be edited through onboarding")
+    onboarding = data.model_dump(mode="json")
+    if data.same_as_permanent_address:
+        onboarding["present_address"] = data.permanent_address
+    row.profile = {**(row.profile or {}), "onboarding_review": onboarding}
+    if data.joining_date is not None:
+        row.joined_at = data.joining_date
+    audit(db, user.id, "employee.onboarding.review_saved", row.id, fields=list(onboarding.keys()))
+    db.commit()
+    return {"id": row.id, "status": row.status, "onboarding_review": onboarding}
+
+
+@router.get("/employees/{employee_id}/onboarding/letters")
+def onboarding_letters(
+    employee_id: str,
+    user=Depends(require_permission("employees.read")),
+    db=Depends(get_db),
+):
+    row = employee_for(db, user, employee_id)
+    letters = (row.profile or {}).get("onboarding_letters", {})
+    return {"employee_id": row.id, "items": [{"letter_type": key, **value} for key, value in letters.items()]}
+
+
+@router.post("/employees/{employee_id}/onboarding/letters/release")
+def release_onboarding_letter(
+    employee_id: str,
+    data: s.OnboardingLetterReleaseInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    row = employee_for(db, user, employee_id)
+    source_offer_id = (row.profile or {}).get("source_offer_id")
+    if not source_offer_id:
+        raise HTTPException(409, "Employee is not linked to an accepted offer")
+    offer = db.get(m.Offer, source_offer_id)
+    if not offer or offer.status != "ACCEPTED":
+        raise HTTPException(409, "An accepted offer is required before releasing onboarding letters")
+    letters = dict((row.profile or {}).get("onboarding_letters", {}))
+    if data.letter_type in letters and letters[data.letter_type].get("status") == "RELEASED":
+        raise HTTPException(409, "This onboarding letter has already been released")
+    letters[data.letter_type] = {
+        "status": "RELEASED",
+        "released_at": m.utcnow().isoformat(),
+        "released_by": user.id,
+        "mail_cc": data.mail_cc,
+        "note": data.note,
+        "offer_id": offer.id,
+    }
+    row.profile = {**(row.profile or {}), "onboarding_letters": letters}
+    audit(db, user.id, "employee.onboarding.letter_released", row.id, letter_type=data.letter_type)
+    db.commit()
+    return {"employee_id": row.id, "letter_type": data.letter_type, **letters[data.letter_type]}
 
 
 @router.post("/employees/{employee_id}/salary", status_code=201)
@@ -884,6 +944,56 @@ def create_leave_policy(data: s.LeavePolicyInput, user=Depends(require_permissio
     }
 
 
+@router.get("/leave/policies/{policy_id}")
+def leave_policy_details(policy_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+    policy = db.get(m.LeavePolicy, policy_id)
+    if not policy or policy.organization_id != org_id(user):
+        raise HTTPException(404, "Leave policy not found")
+    return {
+        "id": policy.id,
+        "name": policy.name,
+        "leave_type": policy.leave_type,
+        "annual_days": policy.annual_days,
+        "requires_approval": policy.requires_approval,
+        "active": policy.active,
+    }
+
+
+@router.put("/leave/policies/{policy_id}")
+def update_leave_policy(
+    policy_id: str,
+    data: s.LeavePolicyInput,
+    user=Depends(require_permission("leave.manage")),
+    db=Depends(get_db),
+):
+    policy = db.get(m.LeavePolicy, policy_id)
+    if not policy or policy.organization_id != org_id(user):
+        raise HTTPException(404, "Leave policy not found")
+    for key, value in data.model_dump().items():
+        setattr(policy, key, value)
+    audit(db, user.id, "leave.policy.updated", policy.id, name=policy.name)
+    db.commit()
+    return {
+        "id": policy.id,
+        "name": policy.name,
+        "leave_type": policy.leave_type,
+        "annual_days": policy.annual_days,
+        "requires_approval": policy.requires_approval,
+        "active": policy.active,
+    }
+
+
+@router.delete("/leave/policies/{policy_id}")
+def archive_leave_policy(policy_id: str, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+    policy = db.get(m.LeavePolicy, policy_id)
+    if not policy or policy.organization_id != org_id(user):
+        raise HTTPException(404, "Leave policy not found")
+    policy.active = False
+    audit(db, user.id, "leave.policy.archived", policy.id, name=policy.name)
+    db.commit()
+    return {"id": policy.id, "active": policy.active}
+
+
 @router.post("/employees/{employee_id}/leave", status_code=201)
 def request_leave(
     employee_id: str, data: s.LeaveRequestInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
@@ -892,12 +1002,6 @@ def request_leave(
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user):
         raise HTTPException(404, "Leave policy not found")
-    if data.end_date < data.start_date:
-        raise HTTPException(422, "Leave end date must be on or after the start date")
-    if data.days > (data.end_date.date() - data.start_date.date()).days + 1:
-        raise HTTPException(422, "Leave days cannot exceed the requested date range")
-    if data.days > policy.annual_days:
-        raise HTTPException(422, "Requested leave exceeds the policy allowance")
     used_days = (
         db.scalar(
             select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
@@ -908,8 +1012,7 @@ def request_leave(
         )
         or 0
     )
-    if used_days + data.days > policy.annual_days:
-        raise HTTPException(422, "Requested leave exceeds the remaining policy balance")
+    validate_leave_request(data.start_date, data.end_date, data.days, policy.annual_days, used_days)
     overlap = (
         db.scalar(
             select(func.count())
@@ -969,6 +1072,46 @@ def leave_requests(user=Depends(require_permission("leave.read")), db=Depends(ge
     }
 
 
+@router.post("/leave/{leave_id}/cancel")
+def cancel_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)):
+    """Cancel an owned or HR-managed pending/approved leave request."""
+    leave = db.get(m.LeaveRequest, leave_id)
+    employee = db.get(m.Employee, leave.employee_id) if leave else None
+    if not leave or not employee or employee.organization_id != org_id(user):
+        raise HTTPException(404, "Leave request not found")
+    can_manage = user_has_permission(db, user.id, "leave.manage")
+    owns_request = employee.user_id == user.id
+    if not owns_request and not can_manage:
+        raise HTTPException(403, "You cannot cancel this leave request")
+    if leave.status not in {"PENDING", "APPROVED"}:
+        raise HTTPException(409, "Only pending or approved leave can be cancelled")
+    leave.status = "CANCELLED"
+    leave.decision_note = "Cancelled by employee" if owns_request else "Cancelled by HR"
+    leave.decided_by = user.id
+    audit(db, user.id, "leave.cancelled", leave.id, employee_id=employee.id)
+    db.commit()
+    return {"id": leave.id, "status": leave.status}
+
+
+@router.post("/leave/{leave_id}/withdraw")
+def withdraw_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)):
+    """Withdraw an owned request before HR has made a decision."""
+    leave = db.get(m.LeaveRequest, leave_id)
+    employee = db.get(m.Employee, leave.employee_id) if leave else None
+    if not leave or not employee or employee.organization_id != org_id(user):
+        raise HTTPException(404, "Leave request not found")
+    if employee.user_id != user.id:
+        raise HTTPException(403, "Only the employee can withdraw this request")
+    if leave.status != "PENDING":
+        raise HTTPException(409, "Only pending leave can be withdrawn")
+    leave.status = "WITHDRAWN"
+    leave.decision_note = "Withdrawn by employee"
+    leave.decided_by = user.id
+    audit(db, user.id, "leave.withdrawn", leave.id, employee_id=employee.id)
+    db.commit()
+    return {"id": leave.id, "status": leave.status}
+
+
 @router.get("/leave/balances")
 def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employees = db.scalars(
@@ -1000,7 +1143,7 @@ def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(ge
                     "policy_name": policy.name,
                     "annual_days": policy.annual_days,
                     "used_days": float(used),
-                    "remaining_days": max(0.0, float(policy.annual_days) - float(used)),
+                    "remaining_days": remaining_leave_days(policy.annual_days, used),
                 }
             )
     return {"items": items}
@@ -1163,15 +1306,11 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         )
         if not salary:
             continue
-        raw_components = {key: float(value) for key, value in (salary.components or {}).items()}
-        deductions = {
-            key.removeprefix("deduction_"): value
-            for key, value in raw_components.items()
-            if key.startswith("deduction_")
-        }
-        earnings = {key: value for key, value in raw_components.items() if not key.startswith("deduction_")}
-        gross = sum(earnings.values())
-        net = gross - sum(deductions.values())
+        calculated = calculate_salary_components(salary.components)
+        earnings = calculated["earnings"]
+        deductions = calculated["deductions"]
+        gross = calculated["gross"]
+        net = calculated["net"]
         entry = db.scalar(
             select(m.PayrollEntry).where(
                 m.PayrollEntry.payroll_run_id == run.id, m.PayrollEntry.employee_id == employee.id
@@ -1676,6 +1815,42 @@ def add_document(
     return {"id": doc.id, "status": doc.status, "document_type": doc.document_type}
 
 
+@router.post("/employees/{employee_id}/onboarding/documents", status_code=201)
+def upload_onboarding_document(
+    employee_id: str,
+    data: s.OnboardingDocumentUploadInput,
+    user=Depends(require_permission("documents.manage")),
+    db=Depends(get_db),
+):
+    """Store an encrypted additional onboarding document and create its review record."""
+    employee_for(db, user, employee_id)
+    try:
+        content = base64.b64decode(data.base64_data, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise HTTPException(422, "base64_data must contain valid base64") from error
+    max_bytes = settings().max_upload_mb * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(413, "Document exceeds the configured upload limit")
+    key = f"employee-{employee_id}-{data.file_name}"
+    try:
+        storage.put(key, content)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid document file name") from error
+    doc = m.EmployeeDocument(
+        employee_id=employee_id,
+        organization_id=org_id(user),
+        document_type=data.document_type,
+        storage_key=key,
+        expires_at=data.expires_at,
+        metadata_json={"original_file_name": data.file_name, "source": "ONBOARDING"},
+    )
+    db.add(doc)
+    audit(db, user.id, "employee.onboarding.document_uploaded", doc.id, employee_id=employee_id)
+    db.commit()
+    db.refresh(doc)
+    return {"id": doc.id, "status": doc.status, "document_type": doc.document_type, "storage_key": key}
+
+
 @router.patch("/documents/{document_id}")
 def replace_document(
     document_id: str,
@@ -1831,6 +2006,73 @@ def organization_attendance(user=Depends(require_permission("leave.read")), db=D
                 "status": x.status,
                 "hours": x.hours,
                 "note": x.note,
+            }
+            for x in rows
+        ]
+    }
+
+
+@router.post("/attendance/{attendance_id}/regularize", status_code=201)
+def request_attendance_regularization(
+    attendance_id: str,
+    data: s.AttendanceRegularizationInput,
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    attendance = db.get(m.AttendanceRecord, attendance_id)
+    employee = db.get(m.Employee, attendance.employee_id) if attendance else None
+    if not attendance or not employee or employee.organization_id != org_id(user):
+        raise HTTPException(404, "Attendance record not found")
+    if employee.user_id != user.id and not user_has_permission(db, user.id, "leave.manage"):
+        raise HTTPException(403, "You cannot regularize this attendance record")
+    existing = db.scalar(
+        select(m.AttendanceRegularization).where(
+            m.AttendanceRegularization.attendance_id == attendance.id,
+            m.AttendanceRegularization.status == "PENDING",
+        )
+    )
+    if existing:
+        raise HTTPException(409, "A regularization request is already pending")
+    request = m.AttendanceRegularization(
+        attendance_id=attendance.id,
+        employee_id=employee.id,
+        organization_id=employee.organization_id,
+        **data.model_dump(),
+    )
+    db.add(request)
+    db.flush()
+    queue_approval(
+        db,
+        user.id,
+        org_id(user),
+        "ATTENDANCE_REGULARIZATION",
+        "ATTENDANCE_REGULARIZATION",
+        request.id,
+        data.reason,
+    )
+    audit(db, user.id, "attendance.regularization.requested", request.id, attendance_id=attendance.id)
+    db.commit()
+    return {"id": request.id, "status": request.status}
+
+
+@router.get("/attendance/regularizations")
+def attendance_regularizations(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.AttendanceRegularization)
+        .where(m.AttendanceRegularization.organization_id == org_id(user))
+        .order_by(m.AttendanceRegularization.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "attendance_id": x.attendance_id,
+                "employee_id": x.employee_id,
+                "requested_status": x.requested_status,
+                "requested_hours": x.requested_hours,
+                "reason": x.reason,
+                "status": x.status,
+                "decision_note": x.decision_note,
             }
             for x in rows
         ]

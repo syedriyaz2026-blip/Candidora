@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { send } from "../api";
-import { Building2, CheckCircle2, FileText, HeartPulse, WalletCards, UsersRound, Star, LogOut } from "lucide-react";
+import { UsersRound } from "lucide-react";
 import { Badge, Button, Empty, PageHeader, Panel, useAction, useQuery } from "../ui";
 import type { Row } from "../api";
 import { PayrollRegister } from "../components/PayrollRegister";
@@ -16,6 +16,8 @@ import { LeaveBalanceReport } from "../components/LeaveBalanceReport";
 import { SelfServiceSettlement } from "../components/SelfServiceSettlement";
 import { ComplianceSummary } from "../components/ComplianceSummary";
 import { SelfServicePayslipHistory } from "../components/SelfServicePayslipHistory";
+import { HR_TABS } from "../hr/tabs";
+import { hrPaths } from "../hr/paths";
 import { ComplianceReviewQueue } from "../components/ComplianceReviewQueue";
 import { OrganizationMembers } from "../components/OrganizationMembers";
 import { LaunchControls } from "../components/LaunchControls";
@@ -25,6 +27,8 @@ import { OfferOnboardingQueue } from "../components/OfferOnboardingQueue";
 import { RetentionPolicyEditor } from "../components/RetentionPolicyEditor";
 import { AuditExportButton } from "../components/AuditExportButton";
 import { MonitoringPolicyPanel } from "../components/MonitoringPolicyPanel";
+import { EmployeeConfirmationPanel } from "../components/EmployeeConfirmationPanel";
+import { StatutoryConfigurationPanel } from "../components/StatutoryConfigurationPanel";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -47,31 +51,26 @@ export function HRWorkspace() {
   const [employeeForm, setEmployeeForm] = useState({ user_id: "", employee_number: "", unit_id: "", position_id: "", employment_type: "FULL_TIME", joined_at: "" });
   const [selfLeaveForm, setSelfLeaveForm] = useState({ policy_id: "", start_date: "", end_date: "", days: "1", reason: "" });
   const [selfAttendanceForm, setSelfAttendanceForm] = useState({ work_date: "", status: "PRESENT", hours: "8", note: "" });
-  const org = useQuery<OrgData>("/hr/organization");
-  const people = useQuery<{ items: Row[] }>("/people/employees");
-  const approvals = useQuery<{ items: Row[] }>("/hr/approvals");
-  const payroll = useQuery<Payroll>("/people/payroll/runs");
-  const self = useQuery<any>("/people/self-service");
-  const exits = useQuery<{ items: Row[] }>("/people/exit-cases");
-  const compliance = useQuery<{ items: Row[] }>("/people/compliance");
-  const cycles = useQuery<{ items: Row[] }>("/people/performance/cycles");
-  const policies = useQuery<{ items: Row[] }>("/people/leave/policies");
-  const leaveRequests = useQuery<{ items: Row[] }>("/people/leave/requests");
-  const attendance = useQuery<{ items: Row[] }>("/people/attendance");
-  const audits = useQuery<{ items: Row[] }>("/people/audit");
-  const readiness = useQuery<{ ready: boolean; checks: Record<string, boolean>; blocking_checks: string[] }>("/people/launch-readiness");
-  const workforceReport = useQuery<{ employee_status: Record<string, number>; leave_status: Record<string, number>; payroll_status: Record<string, number>; job_lifecycle: Record<string, number>; application_status: Record<string, number>; offer_status: Record<string, number> }>("/people/reports/workforce");
-  const dashboard = useQuery<any>("/people/dashboard");
+  const org = useQuery<OrgData>(hrPaths.organization);
+  const people = useQuery<{ items: Row[] }>(hrPaths.employees);
+  const approvals = useQuery<{ items: Row[] }>(hrPaths.approvals);
+  const payroll = useQuery<Payroll>(hrPaths.payrollRuns);
+  const self = useQuery<any>(hrPaths.selfService);
+  const exits = useQuery<{ items: Row[] }>(hrPaths.exitCases);
+  const compliance = useQuery<{ items: Row[] }>(hrPaths.compliance);
+  const cycles = useQuery<{ items: Row[] }>(hrPaths.performanceCycles);
+  const policies = useQuery<{ items: Row[] }>(hrPaths.leavePolicies);
+  const leaveRequests = useQuery<{ items: Row[] }>(hrPaths.leaveRequests);
+  const attendance = useQuery<{ items: Row[] }>(hrPaths.attendance);
+  const audits = useQuery<{ items: Row[] }>(hrPaths.audit);
+  const readiness = useQuery<{ ready: boolean; checks: Record<string, boolean>; blocking_checks: string[] }>(hrPaths.launchReadiness);
+  const workforceReport = useQuery<{ employee_status: Record<string, number>; leave_status: Record<string, number>; payroll_status: Record<string, number>; job_lifecycle: Record<string, number>; application_status: Record<string, number>; offer_status: Record<string, number> }>(hrPaths.workforceReport);
+  const dashboard = useQuery<any>(hrPaths.dashboard);
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
-  const tabs = [
-    ["people", "People", UsersRound], ["organization", "Organization", Building2], ["monitoring", "Monitoring", HeartPulse], ["reports", "Reports", FileText],
-    ["approvals", "Approvals", CheckCircle2], ["audit", "Audit", FileText], ["launch", "Launch gate", CheckCircle2], ["compliance", "Compliance", FileText],
-    ["payroll", "Salary & payroll", WalletCards], ["leave", "Attendance & leave", HeartPulse], ["performance", "Performance", Star], ["exit", "Exit", LogOut], ["self", "My HR", UsersRound],
-  ] as const;
   return <div className="page-stack">{tab === "monitoring" && <MonitoringPolicyPanel />}
     <PageHeader eyebrow="PEOPLE OPERATIONS" title="HR command center" description="One connected panel for organization structure, employee lifecycle, approvals, compliance, leave, and payroll."><Badge><UsersRound size={14} /> {employees.length} people</Badge></PageHeader>
-    <div className="tabs" role="tablist">{tabs.map(([key, label, Icon]) => <button key={key} className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)} role="tab"><Icon size={15} /> {label}</button>)}</div>
+    <div className="tabs" role="tablist">{HR_TABS.map(([key, label, Icon]) => <button key={key} className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)} role="tab"><Icon size={15} /> {label}</button>)}</div>
     {tab === "people" && <><Panel title="Workforce overview" subtitle="Current organization metrics and launch-readiness checks."><div className="metric-grid">{Object.entries(dashboard.data?.metrics || {}).map(([key, value]) => <div className="metric-card" key={key}><span>{key.replaceAll("_", " ")}</span><strong>{String(value)}</strong><small>Organization scoped</small></div>)}</div></Panel><Panel title="Add employee" subtitle="Create an employee master record for a direct hire or a hire not yet linked from recruitment."><form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/people/employees", { user_id: employeeForm.user_id, employee_number: employeeForm.employee_number, unit_id: employeeForm.unit_id || null, position_id: employeeForm.position_id || null, employment_type: employeeForm.employment_type, joined_at: employeeForm.joined_at ? new Date(employeeForm.joined_at).toISOString() : null }); setEmployeeForm({ user_id: "", employee_number: "", unit_id: "", position_id: "", employment_type: "FULL_TIME", joined_at: "" }); people.reload(); dashboard.reload(); audits.reload(); }, "Employee created"); }}><input required placeholder="User ID" aria-label="User ID" value={employeeForm.user_id} onChange={(e) => setEmployeeForm({ ...employeeForm, user_id: e.target.value })} /><input required placeholder="Employee number" aria-label="Employee number" value={employeeForm.employee_number} onChange={(e) => setEmployeeForm({ ...employeeForm, employee_number: e.target.value })} /><select aria-label="Employee unit" value={employeeForm.unit_id} onChange={(e) => setEmployeeForm({ ...employeeForm, unit_id: e.target.value })}><option value="">No unit</option>{(org.data?.units || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select aria-label="Employee position" value={employeeForm.position_id} onChange={(e) => setEmployeeForm({ ...employeeForm, position_id: e.target.value })}><option value="">No position</option>{(org.data?.positions || []).map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select><select aria-label="Employment type" value={employeeForm.employment_type} onChange={(e) => setEmployeeForm({ ...employeeForm, employment_type: e.target.value })}><option value="FULL_TIME">Full time</option><option value="PART_TIME">Part time</option><option value="CONTRACT">Contract</option><option value="INTERN">Intern</option></select><input type="date" aria-label="Join date" value={employeeForm.joined_at} onChange={(e) => setEmployeeForm({ ...employeeForm, joined_at: e.target.value })} /><Button type="submit">Create employee</Button></form></Panel><Panel title="Employee master" subtitle="Recruitment-to-employee records remain connected.">{employees.length ? <div className="table-wrap"><table><thead><tr><th>Employee number</th><th>Status</th><th>Employment</th><th>Joined</th><th>Lifecycle</th></tr></thead><tbody>{employees.map((x) => <tr key={x.id}><td>{x.employee_number}</td><td><Badge>{x.status}</Badge></td><td>{x.employment_type}</td><td>{x.joined_at ? new Date(x.joined_at).toLocaleDateString() : "—"}</td><td>{x.status === "ONBOARDING" ? <Button onClick={() => act(async () => { await send(`/people/employees/${x.id}/onboarding/complete`, { checklist: { identity_verified: true, contract_signed: true, payroll_setup: true }, note: "Completed from HR command center" }); people.reload(); dashboard.reload(); }, "Onboarding completed")}>Complete onboarding</Button> : "Active"}</td></tr>)}</tbody></table></div> : <Empty title="No employees yet" text="Accepted offers can be converted into employee records here." />}</Panel></>}
     {tab === "monitoring" && <><Panel title="Employee monitoring" subtitle="Authorized managers and administrators can review attendance and work-status signals after onboarding. Collection is policy-controlled and auditable."><div className="metric-grid"><div className="metric-card"><span>Onboarded employees</span><strong>{employees.filter((x) => x.status === "ACTIVE").length}</strong><small>Active employee records</small></div><div className="metric-card"><span>Attendance records</span><strong>{attendance.data?.items?.length || 0}</strong><small>Reported records in scope</small></div><div className="metric-card"><span>Leave exceptions</span><strong>{(leaveRequests.data?.items || []).filter((x) => x.status === "PENDING").length}</strong><small>Pending review</small></div><div className="metric-card"><span>Monitoring mode</span><strong>Policy-based</strong><small>No hidden screen or keystroke capture</small></div></div></Panel><Panel title="Monitoring policy boundary" subtitle="The current module uses HR records only. A future desktop agent must be separately consented, signed, revocable, and tenant-scoped."><div className="list-row"><span>Visible to</span><Badge>Manager / Admin</Badge></div><div className="list-row"><span>Employee visibility</span><Badge>Own records and corrections</Badge></div><div className="list-row"><span>Current data sources</span><span>Onboarding, attendance, leave, audit events</span></div></Panel></>}
     {tab === "reports" && <Panel title="Workforce reports" subtitle="Organization-scoped status distributions for operational decisions."><div className="metric-grid"><div className="metric-card"><span>Employee status</span><strong>{Object.entries(workforceReport.data?.employee_status || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Current workforce</small></div><div className="metric-card"><span>Leave status</span><strong>{Object.entries(workforceReport.data?.leave_status || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Requests by status</small></div><div className="metric-card"><span>Payroll status</span><strong>{Object.entries(workforceReport.data?.payroll_status || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Runs by status</small></div><div className="metric-card"><span>Job lifecycle</span><strong>{Object.entries(workforceReport.data?.job_lifecycle || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Postings by lifecycle</small></div><div className="metric-card"><span>Application funnel</span><strong>{Object.entries(workforceReport.data?.application_status || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Applications by status</small></div><div className="metric-card"><span>Offer funnel</span><strong>{Object.entries(workforceReport.data?.offer_status || {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "No data"}</strong><small>Offers by status</small></div></div></Panel>}
@@ -104,6 +103,8 @@ export function HRWorkspace() {
     <ComplianceReviewQueue visible={tab === "compliance"} />
     <ComplianceDocumentEditor visible={tab === "compliance"} />
     <OfferOnboardingQueue visible={tab === "people"} />
+    <EmployeeConfirmationPanel visible={tab === "people"} />
     <RetentionPolicyEditor visible={tab === "compliance"} />
+    <StatutoryConfigurationPanel visible={tab === "compliance"} />
   </div>;
 }

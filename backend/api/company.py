@@ -7,9 +7,9 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
-from backend.api.agency import agency_job_view, clean_url, job_values
 from backend.db import get_db
 from backend.matching import analyze_job_description
+from backend.recruiting_views import agency_job_view, clean_url, job_values
 from backend.recruitment_policy import enforce_posting_limit
 from backend.security import audit, company_user, public
 from backend.services import record_application_decision, rescore_job_applications

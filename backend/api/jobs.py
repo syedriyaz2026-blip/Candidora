@@ -8,6 +8,7 @@ from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
 from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
+from backend.recruiting_views import agency_job_view
 from backend.recruitment_policy import PUBLIC_JOB_STATES
 from backend.security import agency_membership, audit, current_user, owned, public
 from backend.security import workspace_user as company_user
@@ -69,8 +70,6 @@ def job_view(db, job, role_id=None):
 
 
 def public_agency_job_view(db, job, user_id):
-    from backend.api.agency import agency_job_view
-
     result = agency_job_view(db, job)
     application = db.scalar(
         select(m.Application).where(m.Application.user_id == user_id, m.Application.job_id == job.id)

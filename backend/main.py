@@ -27,6 +27,7 @@ from backend.api import (
     outreach,
     people,
     resources,
+    statutory,
     webhooks,
 )
 from backend.api_gateway import limiter, rate_limit_exceeded_handler
@@ -79,6 +80,7 @@ for router in (
     monitoring.router,
     billing.router,
     webhooks.router,
+    statutory.router,
 ):
     app.include_router(router)
 app.include_router(oauth_router)

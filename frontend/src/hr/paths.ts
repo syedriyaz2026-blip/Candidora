@@ -1,0 +1,17 @@
+export const hrPaths = {
+  organization: "/hr/organization",
+  approvals: "/hr/approvals",
+  employees: "/people/employees",
+  payrollRuns: "/people/payroll/runs",
+  selfService: "/people/self-service",
+  exitCases: "/people/exit-cases",
+  compliance: "/people/compliance",
+  performanceCycles: "/people/performance/cycles",
+  leavePolicies: "/people/leave/policies",
+  leaveRequests: "/people/leave/requests",
+  attendance: "/people/attendance",
+  audit: "/people/audit",
+  launchReadiness: "/people/launch-readiness",
+  workforceReport: "/people/reports/workforce",
+  dashboard: "/people/dashboard",
+} as const;

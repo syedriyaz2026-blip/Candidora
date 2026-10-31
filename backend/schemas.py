@@ -48,6 +48,39 @@ class EmployeeProfileUpdateInput(Input):
     manager_id: str | None = None
 
 
+class OnboardingReviewInput(Input):
+    """Structured pre-onboarding data used by HR review and offer preparation."""
+
+    first_name: str = Field(min_length=1, max_length=80)
+    last_name: str = Field(default="", max_length=80)
+    full_name: str = Field(min_length=1, max_length=160)
+    father_name: str = Field(default="", max_length=160)
+    gender: str = Field(default="", max_length=40)
+    permanent_address: str = Field(default="", max_length=1000)
+    present_address: str = Field(default="", max_length=1000)
+    same_as_permanent_address: bool = False
+    blood_group: str = Field(default="", max_length=10)
+    mobile: str = Field(default="", max_length=40)
+    email: EmailStr | None = None
+    ctc: float | None = Field(default=None, ge=0)
+    location: str = Field(default="", max_length=160)
+    grade: str = Field(default="", max_length=40)
+    reporting_manager: str = Field(default="", max_length=160)
+    designation: str = Field(default="", max_length=160)
+    department: str = Field(default="", max_length=160)
+    candidate_type: str = Field(default="", max_length=40)
+    employee_type: str = Field(default="FULL_TIME", max_length=40)
+    joining_date: datetime | None = None
+    laptop_required: bool = False
+    additional_requirements: dict[str, bool | str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.joining_date is not None and self.joining_date.tzinfo is None:
+            raise ValueError("Joining date must include a timezone")
+        return self
+
+
 class SelfServiceProfileInput(Input):
     phone: str = Field(default="", max_length=40)
     location: str = Field(default="", max_length=160)
@@ -164,6 +197,83 @@ class EmployeeDocumentUpdateInput(Input):
         return self
 
 
+class StatutoryConfigurationInput(Input):
+    config_type: Literal["ESTABLISHMENT", "LAW", "ACT", "FORM", "LOCATION", "HOLIDAY"]
+    code: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=2, max_length=200)
+    state: str = Field(default="ALL", max_length=80)
+    settings: dict = Field(default_factory=dict)
+    active: bool = True
+
+
+class HraCalculationInput(Input):
+    basic_salary_monthly: float = Field(gt=0)
+    hra_received_monthly: float = Field(ge=0)
+    rent_paid_monthly: float = Field(ge=0)
+    city_type: Literal["METRO", "NON_METRO"] = "NON_METRO"
+    months: int = Field(default=12, ge=1, le=12)
+
+    @model_validator(mode="after")
+    def validate_rent(self):
+        if self.rent_paid_monthly == 0 and self.hra_received_monthly > 0:
+            raise ValueError("Rent paid is required when HRA is received")
+        return self
+
+
+class PfContributionInput(Input):
+    gross_basic_monthly: float = Field(gt=0)
+    wage_ceiling: float = Field(default=15000, gt=0)
+    employee_rate: float = Field(default=0.12, gt=0, le=1)
+    employer_rate: float = Field(default=0.12, gt=0, le=1)
+    eps_rate: float = Field(default=0.0833, ge=0, le=1)
+    months: int = Field(default=1, ge=1, le=12)
+    use_ceiling: bool = True
+
+    @model_validator(mode="after")
+    def validate_rates(self):
+        if self.eps_rate > self.employer_rate:
+            raise ValueError("EPS rate cannot exceed employer PF rate")
+        return self
+
+
+class OnboardingDocumentUploadInput(Input):
+    document_type: str = Field(min_length=2, max_length=50)
+    file_name: str = Field(min_length=1, max_length=180)
+    base64_data: str = Field(min_length=1)
+    expires_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_upload(self):
+        if self.expires_at is not None and self.expires_at.tzinfo is None:
+            raise ValueError("Document expiry must include a timezone")
+        if "/" in self.file_name or "\\" in self.file_name or self.file_name in {".", ".."}:
+            raise ValueError("File name must not contain a path")
+        return self
+
+
+class OnboardingLetterReleaseInput(Input):
+    letter_type: Literal["OFFER", "APPOINTMENT", "IT_ACCESS"]
+    mail_cc: str = Field(default="", max_length=1000)
+    note: str = Field(default="", max_length=1000)
+
+
+class EmployeeConfirmationInput(Input):
+    recommendation: Literal["CONFIRM", "EXTEND", "DO_NOT_CONFIRM"]
+    rating: float | None = Field(default=None, ge=0, le=5)
+    strengths: str = Field(default="", max_length=4000)
+    improvement_areas: str = Field(default="", max_length=4000)
+    review_period_end: datetime | None = None
+    note: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_review_date(self):
+        if self.review_period_end is not None and self.review_period_end.tzinfo is None:
+            raise ValueError("Review period end must include a timezone")
+        if self.recommendation == "CONFIRM" and self.rating is None:
+            raise ValueError("A rating is required for confirmation")
+        return self
+
+
 class AttendanceInput(Input):
     work_date: datetime
     status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"] = "PRESENT"
@@ -175,6 +285,12 @@ class AttendanceInput(Input):
         if self.work_date.tzinfo is None:
             raise ValueError("Attendance date must include a timezone")
         return self
+
+
+class AttendanceRegularizationInput(Input):
+    requested_status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"]
+    requested_hours: float = Field(default=0, ge=0, le=24)
+    reason: str = Field(min_length=2, max_length=1000)
 
 
 class WorkforceMonitoringPolicyInput(Input):

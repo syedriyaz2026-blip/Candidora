@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".runtime/tests/uploads").mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_URL"] = os.environ.get(
-    "TEST_DATABASE_URL", "sqlite:///" + (ROOT / ".runtime/tests/test.db").as_posix()
+    "TEST_DATABASE_URL", "sqlite:///" + (ROOT / f".runtime/tests/test-{os.getpid()}.db").as_posix()
 )
 os.environ["JWT_SECRET"] = secrets.token_urlsafe(48)
 os.environ["ENCRYPTION_KEY"] = Fernet.generate_key().decode()
@@ -26,8 +26,23 @@ if engine.dialect.name != "sqlite" and not (engine.url.database or "").endswith(
 
 @pytest.fixture(autouse=True)
 def database():
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    # SQLite cannot reliably drop a partially-created schema while foreign-key
+    # enforcement is enabled (for example, after an interrupted HR migration).
+    # Disable constraints only for this isolated test-schema reset, then restore
+    # them before application code runs.
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            existing_tables = connection.exec_driver_sql(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            ).scalars().all()
+            for table_name in existing_tables:
+                connection.exec_driver_sql(f'DROP TABLE IF EXISTS "{table_name.replace(chr(34), chr(34) * 2)}"')
+            Base.metadata.create_all(connection)
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+    else:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
     yield
 
 

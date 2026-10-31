@@ -221,6 +221,38 @@ def decide_approval(
         if target.status not in {"REQUESTED", "APPROVED"}:
             raise HTTPException(409, "Exit case is no longer awaiting approval")
         target.status = "APPROVED" if data.decision == "APPROVED" else "CANCELLED"
+    elif row.target_type == "EMPLOYEE_CONFIRMATION":
+        target = db.get(m.Employee, row.target_id)
+        if not target or target.organization_id != row.organization_id:
+            raise HTTPException(404, "Employee confirmation target not found")
+        if target.status != "ONBOARDING":
+            raise HTTPException(409, "Employee is no longer awaiting confirmation")
+        recommendation = (row.payload or {}).get("recommendation")
+        if data.decision == "APPROVED" and recommendation == "CONFIRM":
+            target.status = "ACTIVE"
+            target.confirmed_at = m.utcnow()
+        elif data.decision == "APPROVED" and recommendation == "EXTEND":
+            target.profile = {**(target.profile or {}), "confirmation_extended": True}
+        elif data.decision == "APPROVED" and recommendation == "DO_NOT_CONFIRM":
+            target.status = "EXIT_PENDING"
+        target.profile = {
+            **(target.profile or {}),
+            "confirmation_decision": data.decision,
+            "confirmation_decision_note": data.note,
+        }
+    elif row.target_type == "ATTENDANCE_REGULARIZATION":
+        target = db.get(m.AttendanceRegularization, row.target_id)
+        if not target or target.organization_id != row.organization_id:
+            raise HTTPException(404, "Attendance regularization not found")
+        if target.status != "PENDING":
+            raise HTTPException(409, "Attendance regularization is no longer pending")
+        target.status = data.decision
+        target.decided_by = user.id
+        target.decision_note = data.note
+        if data.decision == "APPROVED":
+            attendance = db.get(m.AttendanceRecord, target.attendance_id)
+            attendance.status = target.requested_status
+            attendance.hours = target.requested_hours
     audit(
         db,
         user.id,

@@ -130,103 +130,10 @@ def executive_dashboard(db, days=30):
 
 
 def agency_dashboard(db, agency_id, days=30):
-    """Agency-specific dashboard metrics."""
-    agency = db.get(m.Agency, agency_id)
-    if not agency:
-        return None
+    """Backward-compatible import path for the recruiting dashboard query."""
+    from backend.recruiting_dashboard import agency_dashboard as recruiting_agency_dashboard
 
-    cutoff = m.utcnow() - timedelta(days=days)
-
-    # Agency jobs
-    total_jobs = db.scalar(select(func.count()).select_from(m.Job).where(m.Job.agency_id == agency_id))
-    active_jobs = db.scalar(
-        select(func.count())
-        .select_from(m.Job)
-        .where(
-            m.Job.agency_id == agency_id,
-            m.Job.lifecycle_status.in_(["PUBLISHED", "APPROVED"]),
-        )
-    )
-    expired_jobs = db.scalar(
-        select(func.count())
-        .select_from(m.Job)
-        .where(
-            m.Job.agency_id == agency_id,
-            m.Job.lifecycle_status.in_(["EXPIRED", "CLOSED"]),
-        )
-    )
-
-    # Applications
-    total_applications = db.scalar(
-        select(func.count())
-        .select_from(m.Application)
-        .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.agency_id == agency_id)
-    )
-    recent_applications = db.scalar(
-        select(func.count())
-        .select_from(m.Application)
-        .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.agency_id == agency_id, m.Application.created_at >= cutoff)
-    )
-
-    # Application funnel
-    funnel = db.execute(
-        select(m.Application.status, func.count())
-        .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.agency_id == agency_id, m.Application.created_at >= cutoff)
-        .group_by(m.Application.status)
-    ).all()
-    funnel_data = {status: count for status, count in funnel}
-
-    # Placements
-    placements = db.scalar(
-        select(func.count())
-        .select_from(m.Application)
-        .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.agency_id == agency_id, m.Application.status == "HIRED", m.Application.updated_at >= cutoff)
-    )
-
-    # Recruiter performance
-    recruiters = db.scalars(
-        select(m.User)
-        .join(m.AgencyMember, m.AgencyMember.user_id == m.User.id)
-        .where(m.AgencyMember.agency_id == agency_id, m.AgencyMember.active.is_(True))
-    ).all()
-
-    recruiter_stats = []
-    for recruiter in recruiters:
-        apps_handled = db.scalar(
-            select(func.count())
-            .select_from(m.Application)
-            .join(m.Job, m.Job.id == m.Application.job_id)
-            .where(
-                m.Job.agency_id == agency_id, m.Application.stage_id.is_not(None), m.Application.updated_at >= cutoff
-            )
-        )
-        recruiter_stats.append(
-            {
-                "recruiter": public(recruiter),
-                "applications_handled": apps_handled or 0,
-            }
-        )
-
-    return {
-        "agency": public(agency),
-        "period_days": days,
-        "jobs": {
-            "total": total_jobs,
-            "active": active_jobs,
-            "expired": expired_jobs,
-        },
-        "applications": {
-            "total": total_applications,
-            "recent": recent_applications,
-            "funnel": funnel_data,
-        },
-        "placements": placements,
-        "recruiters": recruiter_stats,
-    }
+    return recruiting_agency_dashboard(db, agency_id, days)
 
 
 def candidate_dashboard(db, user_id, days=30):

@@ -1234,7 +1234,7 @@ def get_agency_dashboard(
     user=Depends(require_permission("agencies.read")),
     db=Depends(get_db),
 ):
-    from backend.summary import agency_dashboard
+    from backend.recruiting_dashboard import agency_dashboard
 
     result = agency_dashboard(db, agency_id, days)
     if not result:
