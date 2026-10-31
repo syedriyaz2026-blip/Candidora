@@ -35,6 +35,8 @@ import { EmployeePfProfilePanel } from "../components/EmployeePfProfilePanel";
 import { EmployeeImportPanel } from "../components/EmployeeImportPanel";
 import { EmployeeBenefitsPanel } from "../components/EmployeeBenefitsPanel";
 import { AttendanceImportPanel } from "../components/AttendanceImportPanel";
+import { ItDeclarationPanel } from "../components/ItDeclarationPanel";
+import { ItDeclarationSelfServicePanel } from "../components/ItDeclarationSelfServicePanel";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -93,6 +95,7 @@ export function HRWorkspace() {
     <PayrollRegister visible={tab === "payroll"} />
     <PayrollAdjustmentPanel visible={tab === "payroll"} employees={employees} />
     <EmployeePfProfilePanel visible={tab === "payroll"} employees={employees} />
+    <ItDeclarationPanel visible={tab === "payroll"} />
     <SelfServiceSummary visible={tab === "self"} />
     <SelfServiceExitRequest visible={tab === "self"} onSaved={self.reload} />
     <PerformanceReviewQueue visible={tab === "performance"} />
@@ -109,6 +112,7 @@ export function HRWorkspace() {
     <LeaveBalanceReport visible={tab === "leave"} />
     <AttendanceImportPanel visible={tab === "leave"} onImported={() => { attendance.reload(); audits.reload(); }} />
     <SelfServiceSettlement visible={tab === "self"} />
+    <ItDeclarationSelfServicePanel visible={tab === "self"} />
     <ComplianceSummary visible={tab === "compliance"} />
     <SelfServicePayslipHistory visible={tab === "self"} />
     <ComplianceReviewQueue visible={tab === "compliance"} />

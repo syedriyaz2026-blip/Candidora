@@ -200,6 +200,19 @@ class EmployeeStatutoryProfile(Record, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
+class ItDeclaration(Record, Base):
+    __tablename__ = "it_declarations"
+    __table_args__ = (UniqueConstraint("organization_id", "employee_id", "financial_year"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str] = mapped_column(String(12), index=True)
+    tax_regime: Mapped[str] = mapped_column(String(20), default="OLD")
+    components: Mapped[dict] = mapped_column(JSON, default=dict)
+    total_declared: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+
+
 class LeavePolicy(Record, Base):
     __tablename__ = "leave_policies"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)

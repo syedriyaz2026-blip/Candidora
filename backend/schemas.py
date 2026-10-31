@@ -63,6 +63,23 @@ class EmployeeBenefitsInput(Input):
         return value
 
 
+class ItDeclarationInput(Input):
+    financial_year: str = Field(pattern=r"^\d{4}-\d{2}$")
+    tax_regime: Literal["OLD", "NEW"] = "OLD"
+    components: dict[str, float] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_components(self):
+        if any(value < 0 for value in self.components.values()):
+            raise ValueError("Tax declaration amounts cannot be negative")
+        return self
+
+
+class ItDeclarationDecisionInput(Input):
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class EmployeeBulkImportInput(Input):
     rows: list[EmployeeInput] = Field(min_length=1, max_length=1000)
     dry_run: bool = True

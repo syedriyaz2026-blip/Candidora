@@ -11,6 +11,7 @@ from sqlalchemy import func, select, union
 from backend import models as m
 from backend import schemas as s
 from backend import storage
+from backend.benefits_service import benefits_from_profile, merge_benefits
 from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import employee_for, organization_id_for
@@ -766,17 +767,65 @@ def employee(employee_id: str, user=Depends(require_permission("employees.read")
 @router.get("/employees/{employee_id}/benefits")
 def employee_benefits(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
-    return {"employee_id": row.id, "benefits": (row.profile or {}).get("benefits", {})}
+    return {"employee_id": row.id, "benefits": benefits_from_profile(row.profile)}
 
 
 @router.put("/employees/{employee_id}/benefits")
 def save_employee_benefits(employee_id: str, data: s.EmployeeBenefitsInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     benefits = data.model_dump()
-    row.profile = {**(row.profile or {}), "benefits": benefits}
+    row.profile = merge_benefits(row.profile, benefits)
     audit(db, user.id, "employee.benefits.updated", row.id, employee_id=row.id)
     db.commit()
     return {"employee_id": row.id, "benefits": benefits}
+
+
+@router.get("/it-declarations")
+def it_declarations(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    rows = db.scalars(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user)).order_by(m.ItDeclaration.created_at.desc())).all()
+    return {"items": [{"id": row.id, "employee_id": row.employee_id, "financial_year": row.financial_year, "tax_regime": row.tax_regime, "components": row.components, "total_declared": row.total_declared, "status": row.status, "review_note": row.review_note} for row in rows]}
+
+
+@router.post("/self-service/it-declarations", status_code=201)
+def submit_it_declaration(data: s.ItDeclarationInput, user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id, m.ItDeclaration.financial_year == data.financial_year))
+    if row and row.status in {"SUBMITTED", "APPROVED"}:
+        raise HTTPException(409, "A submitted declaration already exists for this financial year")
+    row = row or m.ItDeclaration(organization_id=org_id(user), employee_id=employee.id, financial_year=data.financial_year)
+    row.tax_regime, row.components = data.tax_regime, data.components
+    row.total_declared, row.status, row.review_note = round(sum(data.components.values()), 2), "SUBMITTED", ""
+    db.add(row)
+    audit(db, user.id, "payroll.it_declaration.submitted", row.id, employee_id=employee.id, financial_year=data.financial_year)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "financial_year": row.financial_year, "total_declared": row.total_declared, "status": row.status}
+
+
+@router.get("/self-service/it-declarations")
+def self_service_it_declarations(user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    rows = db.scalars(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id).order_by(m.ItDeclaration.financial_year.desc())).all()
+    return {"items": [{"id": row.id, "financial_year": row.financial_year, "tax_regime": row.tax_regime, "components": row.components, "total_declared": row.total_declared, "status": row.status, "review_note": row.review_note} for row in rows]}
+
+
+@router.post("/it-declarations/{declaration_id}/decision")
+def decide_it_declaration(declaration_id: str, data: s.ItDeclarationDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)))
+    if not row:
+        raise HTTPException(404, "IT declaration not found")
+    if row.status != "SUBMITTED":
+        raise HTTPException(409, "Only submitted declarations can be reviewed")
+    if data.decision == "REJECTED" and not data.note.strip():
+        raise HTTPException(422, "A rejection note is required")
+    row.status, row.review_note = data.decision, data.note
+    audit(db, user.id, "payroll.it_declaration.reviewed", row.id, decision=data.decision)
+    db.commit()
+    return {"id": row.id, "status": row.status, "review_note": row.review_note}
 
 
 @router.patch("/employees/{employee_id}")
@@ -1989,6 +2038,25 @@ def exit_cases(user=Depends(require_permission("exit.manage")), db=Depends(get_d
             for x in rows
         ]
     }
+
+
+@router.post("/exit-cases/{case_id}/withdraw")
+def withdraw_exit_case(case_id: str, user=Depends(current_user), db=Depends(get_db)):
+    case = db.get(m.ExitCase, case_id)
+    employee = db.get(m.Employee, case.employee_id) if case else None
+    if not case or not employee or employee.organization_id != org_id(user):
+        raise HTTPException(404, "Exit case not found")
+    can_manage = user_has_permission(db, user.id, "exit.manage")
+    if employee.user_id != user.id and not can_manage:
+        raise HTTPException(403, "You cannot withdraw this exit case")
+    if case.status not in {"REQUESTED", "PENDING"}:
+        raise HTTPException(409, "Only an open exit case can be withdrawn")
+    case.status = "WITHDRAWN"
+    employee.status = "ACTIVE"
+    case.checklist = {**(case.checklist or {}), "withdrawn_by": user.id, "withdrawn_at": m.utcnow().isoformat()}
+    audit(db, user.id, "employee.exit.withdrawn", case.id, employee_id=employee.id)
+    db.commit()
+    return {"id": case.id, "status": case.status, "employee_status": employee.status}
 
 
 @router.post("/employees/{employee_id}/documents", status_code=201)

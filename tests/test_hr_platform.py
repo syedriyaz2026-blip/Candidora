@@ -654,6 +654,37 @@ def test_attendance_bulk_import_supports_preview_and_commit(client, db):
     assert committed.json()["items"][0]["status"] == "PRESENT"
 
 
+def test_exit_case_can_be_withdrawn_before_decision(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-WD", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    opened = client.post(f"/api/people/employees/{employee.id}/exit", json={"reason": "Personal", "checklist": {}})
+    assert opened.status_code == 201, opened.text
+    withdrawn = client.post(f"/api/people/exit-cases/{opened.json()['id']}/withdraw")
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "WITHDRAWN"
+    assert withdrawn.json()["employee_status"] == "ACTIVE"
+
+
+def test_it_declaration_submission_and_hr_review(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="IT-DECL", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    submitted = client.post("/api/people/self-service/it-declarations", json={"financial_year": "2026-27", "tax_regime": "OLD", "components": {"hra": 100000, "section_80c": 150000, "section_24": 80000}})
+    assert submitted.status_code == 201, submitted.text
+    assert submitted.json()["total_declared"] == 330000
+    listed = client.get("/api/people/it-declarations")
+    assert listed.status_code == 200
+    reviewed = client.post(f"/api/people/it-declarations/{submitted.json()['id']}/decision", json={"decision": "APPROVED", "note": "Proofs reviewed"})
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["status"] == "APPROVED"
+    history = client.get("/api/people/self-service/it-declarations")
+    assert history.status_code == 200
+    assert history.json()["items"][0]["status"] == "APPROVED"
+
+
 def test_payroll_advance_create_list_and_release(client, db):
     user = register_company(client, db)
     employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADV-1", status="ACTIVE")
