@@ -111,6 +111,11 @@ class LeavePolicyInput(Input):
     leave_type: str = Field(min_length=2, max_length=40)
     annual_days: float = Field(ge=0, le=366)
     requires_approval: bool = True
+    grant_frequency: Literal["ANNUAL", "MONTHLY", "QUARTERLY"] = "ANNUAL"
+    carry_forward_days: float = Field(default=0, ge=0, le=366)
+    weekend_rule: Literal["CALENDAR_DAYS", "EXCLUDE_WEEKENDS"] = "CALENDAR_DAYS"
+    prorate_enabled: bool = False
+    year_end_action: Literal["EXPIRE", "CARRY_FORWARD"] = "EXPIRE"
 
 
 class PayrollRunInput(Input):
@@ -136,6 +141,22 @@ class SalaryInput(Input):
         if self.effective_from.tzinfo is None:
             raise ValueError("Salary effective date must include a timezone")
         return self
+
+
+class PayrollAdvanceInput(Input):
+    employee_id: str
+    amount: float = Field(gt=0)
+    installments: int = Field(default=1, ge=1, le=120)
+    note: str = Field(default="", max_length=2000)
+
+
+class PayrollAdjustmentInput(Input):
+    employee_id: str
+    adjustment_type: Literal["ARREAR", "REIMBURSEMENT", "LOP", "OVERRIDE"]
+    amount: float = Field(ge=0)
+    period_year: int = Field(ge=2000, le=2100)
+    period_month: int = Field(ge=1, le=12)
+    note: str = Field(default="", max_length=2000)
 
 
 class PerformanceReviewInput(Input):
@@ -206,6 +227,19 @@ class StatutoryConfigurationInput(Input):
     active: bool = True
 
 
+class StatutoryHolidayInput(Input):
+    holiday_date: datetime
+    name: str = Field(min_length=2, max_length=160)
+    state: str = Field(default="ALL", min_length=2, max_length=80)
+    active: bool = True
+
+    @model_validator(mode="after")
+    def validate_date(self):
+        if self.holiday_date.tzinfo is None:
+            raise ValueError("Holiday date must include a timezone")
+        return self
+
+
 class HraCalculationInput(Input):
     basic_salary_monthly: float = Field(gt=0)
     hra_received_monthly: float = Field(ge=0)
@@ -234,6 +268,48 @@ class PfContributionInput(Input):
         if self.eps_rate > self.employer_rate:
             raise ValueError("EPS rate cannot exceed employer PF rate")
         return self
+
+
+class PfMonthlyInputRow(Input):
+    employee_number: str = Field(min_length=1, max_length=40)
+    uan: str | None = Field(default=None, max_length=30)
+    gross_basic_monthly: float = Field(gt=0)
+    working_days: float = Field(default=26, gt=0, le=31)
+    employee_pf: float | None = Field(default=None, ge=0)
+    employer_pf: float | None = Field(default=None, ge=0)
+
+
+class PfMonthlyValidationInput(Input):
+    rows: list[PfMonthlyInputRow] = Field(min_length=1, max_length=5000)
+    wage_ceiling: float = Field(default=15000, gt=0)
+    employee_rate: float = Field(default=0.12, gt=0, le=1)
+    employer_rate: float = Field(default=0.12, gt=0, le=1)
+    eps_rate: float = Field(default=0.0833, ge=0, le=1)
+    use_ceiling: bool = True
+
+    @model_validator(mode="after")
+    def validate_rates(self):
+        if self.eps_rate > self.employer_rate:
+            raise ValueError("EPS rate cannot exceed employer PF rate")
+        return self
+
+
+class PfMonthlyBatchInput(PfMonthlyValidationInput):
+    period_year: int = Field(ge=2000, le=2100)
+    period_month: int = Field(ge=1, le=12)
+
+
+class PfPortalCredentialInput(Input):
+    portal: Literal["EPFO"] = "EPFO"
+    username: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=1, max_length=500)
+
+
+class EmployeeStatutoryProfileInput(Input):
+    uan: str = Field(default="", max_length=30)
+    pf_number: str = Field(default="", max_length=40)
+    esi_number: str = Field(default="", max_length=40)
+    pf_eligible: bool = True
 
 
 class OnboardingDocumentUploadInput(Input):

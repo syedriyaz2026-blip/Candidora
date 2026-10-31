@@ -156,6 +156,50 @@ class StatutoryConfiguration(Record, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
+class StatutoryHoliday(Record, Base):
+    __tablename__ = "statutory_holidays"
+    __table_args__ = (UniqueConstraint("organization_id", "holiday_date", "state"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    holiday_date: Mapped[datetime] = mapped_column(Timestamp, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    state: Mapped[str] = mapped_column(String(80), default="ALL")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class PfMonthlyBatch(Record, Base):
+    __tablename__ = "pf_monthly_batches"
+    __table_args__ = (UniqueConstraint("organization_id", "period_year", "period_month"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    period_year: Mapped[int] = mapped_column(Integer)
+    period_month: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30), default="UPLOADED", index=True)
+    rows: Mapped[list] = mapped_column(JSON, default=list)
+    errors: Mapped[list] = mapped_column(JSON, default=list)
+    totals: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class PfPortalCredential(Record, Base):
+    __tablename__ = "pf_portal_credentials"
+    __table_args__ = (UniqueConstraint("organization_id", "portal"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    portal: Mapped[str] = mapped_column(String(40))
+    username: Mapped[str] = mapped_column(String(160))
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class EmployeeStatutoryProfile(Record, Base):
+    __tablename__ = "employee_statutory_profiles"
+    __table_args__ = (UniqueConstraint("organization_id", "employee_id"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    uan: Mapped[str] = mapped_column(String(30), default="")
+    pf_number: Mapped[str] = mapped_column(String(40), default="")
+    esi_number: Mapped[str] = mapped_column(String(40), default="")
+    pf_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
 class LeavePolicy(Record, Base):
     __tablename__ = "leave_policies"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
@@ -164,6 +208,11 @@ class LeavePolicy(Record, Base):
     annual_days: Mapped[float] = mapped_column(Float, default=0)
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    grant_frequency: Mapped[str] = mapped_column(String(20), default="ANNUAL")
+    carry_forward_days: Mapped[float] = mapped_column(Float, default=0)
+    weekend_rule: Mapped[str] = mapped_column(String(30), default="CALENDAR_DAYS")
+    prorate_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    year_end_action: Mapped[str] = mapped_column(String(20), default="EXPIRE")
 
 
 class LeaveRequest(Record, Base):
@@ -255,6 +304,29 @@ class SalaryStructure(Record, Base):
     effective_from: Mapped[datetime] = mapped_column(Timestamp)
     effective_to: Mapped[datetime | None] = mapped_column(Timestamp)
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+
+
+class PayrollAdvance(Record, Base):
+    __tablename__ = "payroll_advances"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[float] = mapped_column(Float)
+    installments: Mapped[int] = mapped_column(Integer, default=1)
+    outstanding: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class PayrollAdjustment(Record, Base):
+    __tablename__ = "payroll_adjustments"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    adjustment_type: Mapped[str] = mapped_column(String(30), index=True)
+    amount: Mapped[float] = mapped_column(Float)
+    period_year: Mapped[int] = mapped_column(Integer)
+    period_month: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
 
 
 class PayrollRun(Record, Base):

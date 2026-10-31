@@ -1,0 +1,110 @@
+"""Pure statutory payroll calculations.
+
+No database, authentication, or HTTP concerns belong in this module.
+"""
+
+
+def calculate_hra_values(
+    basic_salary_monthly: float,
+    hra_received_monthly: float,
+    rent_paid_monthly: float,
+    city_type: str,
+    months: int,
+) -> dict:
+    annual_basic = basic_salary_monthly * months
+    annual_hra = hra_received_monthly * months
+    annual_rent = rent_paid_monthly * months
+    rent_excess = max(0.0, annual_rent - (annual_basic * 0.10))
+    salary_limit = annual_basic * (0.50 if city_type == "METRO" else 0.40)
+    exemption = min(annual_hra, rent_excess, salary_limit)
+    taxable_hra = max(0.0, annual_hra - exemption)
+    return {
+        "city_type": city_type,
+        "months": months,
+        "annual_basic": round(annual_basic, 2),
+        "annual_hra": round(annual_hra, 2),
+        "annual_rent": round(annual_rent, 2),
+        "limits": {
+            "rent_excess": round(rent_excess, 2),
+            "salary_percentage": round(salary_limit, 2),
+            "hra_received": round(annual_hra, 2),
+        },
+        "exempt_hra": round(exemption, 2),
+        "taxable_hra": round(taxable_hra, 2),
+    }
+
+
+def calculate_pf_values(
+    gross_basic_monthly: float,
+    wage_ceiling: float,
+    use_ceiling: bool,
+    employee_rate: float,
+    employer_rate: float,
+    eps_rate: float,
+    months: int,
+) -> dict:
+    pensionable_wage = min(gross_basic_monthly, wage_ceiling) if use_ceiling else gross_basic_monthly
+    employee_monthly = pensionable_wage * employee_rate
+    employer_monthly = pensionable_wage * employer_rate
+    eps_monthly = pensionable_wage * eps_rate
+    epf_employer_monthly = max(0.0, employer_monthly - eps_monthly)
+    return {
+        "pensionable_wage_monthly": round(pensionable_wage, 2),
+        "months": months,
+        "monthly": {
+            "employee_pf": round(employee_monthly, 2),
+            "employer_pf": round(employer_monthly, 2),
+            "employer_eps": round(eps_monthly, 2),
+            "employer_epf": round(epf_employer_monthly, 2),
+        },
+        "period": {
+            "employee_pf": round(employee_monthly * months, 2),
+            "employer_pf": round(employer_monthly * months, 2),
+            "employer_eps": round(eps_monthly * months, 2),
+            "employer_epf": round(epf_employer_monthly * months, 2),
+        },
+        "inputs": {
+            "gross_basic_monthly": round(gross_basic_monthly, 2),
+            "wage_ceiling": round(wage_ceiling, 2),
+            "use_ceiling": use_ceiling,
+            "employee_rate": employee_rate,
+            "employer_rate": employer_rate,
+            "eps_rate": eps_rate,
+        },
+    }
+
+
+def validate_pf_rows(rows, wage_ceiling: float, use_ceiling: bool, employee_rate: float, employer_rate: float) -> dict:
+    """Normalize PF upload rows and return reviewable row-level errors."""
+    seen: set[str] = set()
+    valid_rows = []
+    errors = []
+    for index, row in enumerate(rows, start=1):
+        row_errors = []
+        employee_number = row.employee_number.strip()
+        if not employee_number:
+            row_errors.append("Employee number is required")
+        elif employee_number in seen:
+            row_errors.append("Duplicate employee number in upload")
+        seen.add(employee_number)
+        pensionable_wage = min(row.gross_basic_monthly, wage_ceiling) if use_ceiling else row.gross_basic_monthly
+        expected_employee = round(pensionable_wage * employee_rate, 2)
+        expected_employer = round(pensionable_wage * employer_rate, 2)
+        if row.employee_pf is not None and abs(row.employee_pf - expected_employee) > 0.01:
+            row_errors.append(f"Employee PF must be {expected_employee:.2f}")
+        if row.employer_pf is not None and abs(row.employer_pf - expected_employer) > 0.01:
+            row_errors.append(f"Employer PF must be {expected_employer:.2f}")
+        normalized = {
+            "employee_number": employee_number,
+            "uan": row.uan,
+            "gross_basic_monthly": round(row.gross_basic_monthly, 2),
+            "working_days": row.working_days,
+            "pensionable_wage": round(pensionable_wage, 2),
+            "employee_pf": expected_employee,
+            "employer_pf": expected_employer,
+        }
+        if row_errors:
+            errors.append({"row": index, "employee_number": employee_number, "errors": row_errors})
+        else:
+            valid_rows.append(normalized)
+    return {"total": len(rows), "valid": len(valid_rows), "invalid": len(errors), "rows": valid_rows, "errors": errors}

@@ -10,16 +10,17 @@ from sqlalchemy import func, select, union
 
 from backend import models as m
 from backend import schemas as s
-from backend.db import get_db
+from backend import storage
 from backend.config import settings
+from backend.db import get_db
 from backend.hr_access import employee_for, organization_id_for
 from backend.hr_approvals import queue_approval
 from backend.hr_lifecycle import validate_employee_status_transition
 from backend.leave_service import remaining_leave_days, validate_leave_request
 from backend.payroll_service import calculate_salary_components
+from backend.performance_service import validate_performance_cycle
 from backend.rbac import user_has_permission
 from backend.security import audit, current_user, require_permission
-from backend import storage
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
 LAUNCH_CONTROL_KEYS = {
@@ -918,13 +919,124 @@ def add_salary(
     return {"id": salary.id, "status": salary.status}
 
 
+@router.get("/employees/{employee_id}/salary/history")
+def salary_history(employee_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    row = employee_for(db, user, employee_id)
+    salaries = db.scalars(
+        select(m.SalaryStructure)
+        .where(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.organization_id == org_id(user))
+        .order_by(m.SalaryStructure.effective_from.desc(), m.SalaryStructure.created_at.desc())
+    ).all()
+    return {
+        "employee_id": row.id,
+        "items": [
+            {
+                "id": salary.id,
+                "currency": salary.currency,
+                "components": salary.components,
+                "effective_from": salary.effective_from.isoformat(),
+                "effective_to": salary.effective_to.isoformat() if salary.effective_to else None,
+                "status": salary.status,
+            }
+            for salary in salaries
+        ],
+    }
+
+
+@router.post("/employees/{employee_id}/salary/{salary_id}/release")
+def release_salary(employee_id: str, salary_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    row = employee_for(db, user, employee_id)
+    salary = db.scalar(
+        select(m.SalaryStructure).where(
+            m.SalaryStructure.id == salary_id,
+            m.SalaryStructure.employee_id == row.id,
+            m.SalaryStructure.organization_id == org_id(user),
+        )
+    )
+    if not salary:
+        raise HTTPException(404, "Salary structure not found")
+    if salary.status != "ACTIVE":
+        raise HTTPException(409, "Only an active salary structure can be released")
+    salary.status = "RELEASED"
+    salary.effective_to = m.utcnow()
+    audit(db, user.id, "employee.salary.released", salary.id, employee_id=row.id)
+    db.commit()
+    return {"id": salary.id, "status": salary.status, "effective_to": salary.effective_to.isoformat()}
+
+
+@router.get("/payroll/advances")
+def payroll_advances(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    query = select(m.PayrollAdvance).where(m.PayrollAdvance.organization_id == org_id(user))
+    if employee_id:
+        query = query.where(m.PayrollAdvance.employee_id == employee_id)
+    rows = db.scalars(query.order_by(m.PayrollAdvance.created_at.desc())).all()
+    return {"items": [{"id": row.id, "employee_id": row.employee_id, "amount": row.amount, "installments": row.installments, "outstanding": row.outstanding, "status": row.status, "note": row.note} for row in rows]}
+
+
+@router.get("/payroll/adjustments")
+def payroll_adjustments(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    query = select(m.PayrollAdjustment).where(m.PayrollAdjustment.organization_id == org_id(user))
+    if employee_id:
+        query = query.where(m.PayrollAdjustment.employee_id == employee_id)
+    rows = db.scalars(query.order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())).all()
+    return {"items": [{"id": row.id, "employee_id": row.employee_id, "adjustment_type": row.adjustment_type, "amount": row.amount, "period_year": row.period_year, "period_month": row.period_month, "status": row.status, "note": row.note} for row in rows]}
+
+
+@router.post("/payroll/adjustments", status_code=201)
+def create_payroll_adjustment(data: s.PayrollAdjustmentInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    employee = employee_for(db, user, data.employee_id)
+    adjustment = m.PayrollAdjustment(organization_id=org_id(user), **data.model_dump())
+    db.add(adjustment)
+    audit(db, user.id, "payroll.adjustment.created", adjustment.id, employee_id=employee.id, adjustment_type=data.adjustment_type, amount=data.amount)
+    db.commit()
+    db.refresh(adjustment)
+    return {"id": adjustment.id, "employee_id": adjustment.employee_id, "adjustment_type": adjustment.adjustment_type, "amount": adjustment.amount, "status": adjustment.status}
+
+
+@router.post("/payroll/adjustments/{adjustment_id}/approve")
+def approve_payroll_adjustment(adjustment_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    adjustment = db.scalar(select(m.PayrollAdjustment).where(m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)))
+    if not adjustment:
+        raise HTTPException(404, "Payroll adjustment not found")
+    if adjustment.status != "PENDING":
+        raise HTTPException(409, "Only pending payroll adjustments can be approved")
+    adjustment.status = "APPROVED"
+    audit(db, user.id, "payroll.adjustment.approved", adjustment.id, employee_id=adjustment.employee_id)
+    db.commit()
+    return {"id": adjustment.id, "status": adjustment.status}
+
+
+@router.post("/payroll/advances", status_code=201)
+def create_payroll_advance(data: s.PayrollAdvanceInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    employee = employee_for(db, user, data.employee_id)
+    advance = m.PayrollAdvance(organization_id=org_id(user), employee_id=employee.id, amount=data.amount, installments=data.installments, outstanding=data.amount, note=data.note)
+    db.add(advance)
+    audit(db, user.id, "payroll.advance.created", advance.id, employee_id=employee.id, amount=data.amount)
+    db.commit()
+    db.refresh(advance)
+    return {"id": advance.id, "employee_id": advance.employee_id, "amount": advance.amount, "outstanding": advance.outstanding, "status": advance.status}
+
+
+@router.post("/payroll/advances/{advance_id}/release")
+def release_payroll_advance(advance_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+    advance = db.scalar(select(m.PayrollAdvance).where(m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)))
+    if not advance:
+        raise HTTPException(404, "Payroll advance not found")
+    if advance.status != "ACTIVE":
+        raise HTTPException(409, "Only an active payroll advance can be released")
+    advance.status = "RELEASED"
+    audit(db, user.id, "payroll.advance.released", advance.id, employee_id=advance.employee_id)
+    db.commit()
+    return {"id": advance.id, "status": advance.status}
+
+
 @router.get("/leave/policies")
 def leave_policies(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     rows = db.scalars(
         select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True))
     ).all()
     return {
-        "items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days} for x in rows]
+        "items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days, "requires_approval": x.requires_approval, "grant_frequency": x.grant_frequency, "carry_forward_days": x.carry_forward_days, "weekend_rule": x.weekend_rule, "prorate_enabled": x.prorate_enabled, "year_end_action": x.year_end_action} for x in rows]
     }
 
 
@@ -941,6 +1053,11 @@ def create_leave_policy(data: s.LeavePolicyInput, user=Depends(require_permissio
         "leave_type": policy.leave_type,
         "annual_days": policy.annual_days,
         "requires_approval": policy.requires_approval,
+        "grant_frequency": policy.grant_frequency,
+        "carry_forward_days": policy.carry_forward_days,
+        "weekend_rule": policy.weekend_rule,
+        "prorate_enabled": policy.prorate_enabled,
+        "year_end_action": policy.year_end_action,
     }
 
 
@@ -956,6 +1073,11 @@ def leave_policy_details(policy_id: str, user=Depends(require_permission("leave.
         "annual_days": policy.annual_days,
         "requires_approval": policy.requires_approval,
         "active": policy.active,
+        "grant_frequency": policy.grant_frequency,
+        "carry_forward_days": policy.carry_forward_days,
+        "weekend_rule": policy.weekend_rule,
+        "prorate_enabled": policy.prorate_enabled,
+        "year_end_action": policy.year_end_action,
     }
 
 
@@ -1012,7 +1134,13 @@ def request_leave(
         )
         or 0
     )
-    validate_leave_request(data.start_date, data.end_date, data.days, policy.annual_days, used_days)
+    allowance = policy.annual_days
+    if policy.prorate_enabled and row.joined_at:
+        joined = row.joined_at.date()
+        if joined.year == data.start_date.year:
+            months_remaining = 12 - joined.month + 1
+            allowance = round(policy.annual_days * months_remaining / 12, 2)
+    validate_leave_request(data.start_date, data.end_date, data.days, allowance, used_days, policy.weekend_rule)
     overlap = (
         db.scalar(
             select(func.count())
@@ -1309,8 +1437,25 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         calculated = calculate_salary_components(salary.components)
         earnings = calculated["earnings"]
         deductions = calculated["deductions"]
+        adjustments = db.scalars(
+            select(m.PayrollAdjustment).where(
+                m.PayrollAdjustment.organization_id == org_id(user),
+                m.PayrollAdjustment.employee_id == employee.id,
+                m.PayrollAdjustment.period_year == run.period_end.year,
+                m.PayrollAdjustment.period_month == run.period_end.month,
+                m.PayrollAdjustment.status == "APPROVED",
+            )
+        ).all()
+        for adjustment in adjustments:
+            key = f"{adjustment.adjustment_type.lower()}_{adjustment.id[:8]}"
+            if adjustment.adjustment_type == "LOP":
+                deductions[key] = adjustment.amount
+            else:
+                earnings[key] = adjustment.amount
         gross = calculated["gross"]
-        net = calculated["net"]
+        gross = sum(earnings.values())
+        calculated_deductions = sum(deductions.values())
+        net = gross - calculated_deductions
         entry = db.scalar(
             select(m.PayrollEntry).where(
                 m.PayrollEntry.payroll_run_id == run.id, m.PayrollEntry.employee_id == employee.id
@@ -1649,8 +1794,7 @@ def create_review(
 def create_performance_cycle(
     data: s.PerformanceCycleInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)
 ):
-    if data.ends_at <= data.starts_at:
-        raise HTTPException(422, "Performance cycle end must be after its start")
+    validate_performance_cycle(data.starts_at, data.ends_at)
     cycle = m.PerformanceCycle(organization_id=org_id(user), **data.model_dump())
     db.add(cycle)
     audit(db, user.id, "performance.cycle.created", cycle.id, name=cycle.name)

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import select
 
 from backend import models as m
@@ -5,7 +7,9 @@ from backend import schemas as s
 from backend.hr_lifecycle import validate_employee_status_transition
 from backend.leave_service import remaining_leave_days, validate_leave_request
 from backend.payroll_service import calculate_salary_components
+from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user
+from backend.statutory_service import calculate_hra_values, calculate_pf_values, validate_pf_rows
 
 
 def register_company(client, db):
@@ -146,7 +150,7 @@ def test_self_service_leave_is_queued_for_hr_approval(client, db):
 
 
 def test_leave_policy_can_be_inspected_updated_and_archived(client, db):
-    user = register_company(client, db)
+    register_company(client, db)
     created = client.post(
         "/api/people/leave/policies",
         json={"name": "Annual", "leave_type": "ANNUAL", "annual_days": 20, "requires_approval": True},
@@ -484,6 +488,229 @@ def test_pf_calculator_returns_employee_and_employer_split(client, db):
     assert result["period"]["employer_pf"] == 3600.0
 
 
+def test_pf_monthly_input_validation_returns_row_level_errors(client, db):
+    register_company(client, db)
+    response = client.post(
+        "/api/statutory/pf/validate-input",
+        json={
+            "rows": [
+                {"employee_number": "EMP-1", "gross_basic_monthly": 20000, "employee_pf": 1800},
+                {"employee_number": "EMP-1", "gross_basic_monthly": 15000, "employee_pf": 1000},
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["total"] == 2
+    assert result["valid"] == 1
+    assert result["invalid"] == 1
+    assert "Duplicate employee number in upload" in result["errors"][0]["errors"]
+    assert result["rows"][0]["employee_pf"] == 1800.0
+
+
+def test_pf_monthly_batch_upload_and_working_generation(client, db):
+    register_company(client, db)
+    uploaded = client.post(
+        "/api/statutory/pf/monthly-batches",
+        json={
+            "period_year": 2026,
+            "period_month": 10,
+            "rows": [{"employee_number": "EMP-1", "gross_basic_monthly": 20000}],
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    batch_id = uploaded.json()["id"]
+    assert uploaded.json()["status"] == "UPLOADED"
+    working = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/generate-working")
+    assert working.status_code == 200, working.text
+    assert working.json()["totals"] == {"employees": 1, "employee_pf": 1800.0, "employer_pf": 1800.0}
+    listed = client.get("/api/statutory/pf/monthly-batches")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["status"] == "WORKING_GENERATED"
+    ecr = client.get(f"/api/statutory/pf/monthly-batches/{batch_id}/ecr")
+    assert ecr.status_code == 200
+    assert "EMPLOYEE_NUMBER" in ecr.text
+    assert "EMP-1" in ecr.text
+    assert "attachment" in ecr.headers["content-disposition"]
+    challan = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/challan")
+    assert challan.status_code == 200, challan.text
+    assert challan.json()["status"] == "CHALLAN_READY"
+    assert challan.json()["challan"]["total_payable"] == 3600.0
+
+
+def test_pf_portal_credentials_are_stored_without_returning_secret(client, db):
+    register_company(client, db)
+    saved = client.put("/api/statutory/pf/portal-credentials", json={"portal": "EPFO", "username": "employer-1", "password": "very-secret"})
+    assert saved.status_code == 200, saved.text
+    assert "password" not in saved.json()
+    listed = client.get("/api/statutory/pf/portal-credentials")
+    assert listed.status_code == 200
+    assert listed.json()["items"] == [{"id": saved.json()["id"], "portal": "EPFO", "username": "employer-1", "configured": True, "active": True}]
+
+
+def test_salary_revision_history_and_release_lifecycle(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SAL-1", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    first = client.post(
+        f"/api/people/employees/{employee.id}/salary",
+        json={"currency": "INR", "components": {"basic": 50000}, "effective_from": "2026-10-01T00:00:00+05:30"},
+    )
+    assert first.status_code == 201, first.text
+    second = client.post(
+        f"/api/people/employees/{employee.id}/salary",
+        json={"currency": "INR", "components": {"basic": 60000}, "effective_from": "2026-11-01T00:00:00+05:30"},
+    )
+    assert second.status_code == 201, second.text
+    history = client.get(f"/api/people/employees/{employee.id}/salary/history")
+    assert history.status_code == 200
+    assert [item["status"] for item in history.json()["items"]] == ["ACTIVE", "SUPERSEDED"]
+    released = client.post(f"/api/people/employees/{employee.id}/salary/{second.json()['id']}/release")
+    assert released.status_code == 200, released.text
+    assert released.json()["status"] == "RELEASED"
+
+
+def test_statutory_holiday_save_filter_and_archive(client, db):
+    register_company(client, db)
+    saved = client.put(
+        "/api/statutory/holidays",
+        json={"holiday_date": "2026-10-02T00:00:00+05:30", "name": "Gandhi Jayanti", "state": "ALL"},
+    )
+    assert saved.status_code == 200, saved.text
+    holiday_id = saved.json()["id"]
+    listed = client.get("/api/statutory/holidays?year=2026")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["name"] == "Gandhi Jayanti"
+    archived = client.delete(f"/api/statutory/holidays/{holiday_id}")
+    assert archived.status_code == 200
+    assert archived.json()["active"] is False
+
+
+def test_statutory_dashboard_includes_migrated_workflow_counts(client, db):
+    user = register_company(client, db)
+    db.add(m.StatutoryHoliday(organization_id=user.organization_id, holiday_date=datetime(2026, 12, 25), name="Christmas", state="ALL"))
+    db.add(m.PfMonthlyBatch(organization_id=user.organization_id, period_year=2026, period_month=12, status="CHALLAN_READY", rows=[], errors=[], totals={"challan": {}}))
+    db.commit()
+    response = client.get("/api/statutory/dashboard")
+    assert response.status_code == 200
+    assert response.json()["active_holidays"] == 1
+    assert response.json()["pf_batches"] == 1
+    assert response.json()["pf_challans_ready"] == 1
+
+
+def test_payroll_advance_create_list_and_release(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADV-1", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    created = client.post("/api/people/payroll/advances", json={"employee_id": employee.id, "amount": 12000, "installments": 3, "note": "Emergency advance"})
+    assert created.status_code == 201, created.text
+    advance_id = created.json()["id"]
+    assert created.json()["outstanding"] == 12000
+    listed = client.get(f"/api/people/payroll/advances?employee_id={employee.id}")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["installments"] == 3
+    released = client.post(f"/api/people/payroll/advances/{advance_id}/release")
+    assert released.status_code == 200, released.text
+    assert released.json()["status"] == "RELEASED"
+
+
+def test_payroll_adjustment_create_list_and_approve(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADJ-1", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    created = client.post("/api/people/payroll/adjustments", json={"employee_id": employee.id, "adjustment_type": "ARREAR", "amount": 2500, "period_year": 2026, "period_month": 10, "note": "Backdated increment"})
+    assert created.status_code == 201, created.text
+    adjustment_id = created.json()["id"]
+    listed = client.get(f"/api/people/payroll/adjustments?employee_id={employee.id}")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["adjustment_type"] == "ARREAR"
+    approved = client.post(f"/api/people/payroll/adjustments/{adjustment_id}/approve")
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "APPROVED"
+
+
+def test_approved_payroll_adjustments_change_payroll_totals(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CALC-ADJ", status="ACTIVE")
+    db.add(employee)
+    db.flush()
+    salary = m.SalaryStructure(
+        employee_id=employee.id,
+        organization_id=user.organization_id,
+        currency="INR",
+        components={"basic": 10000},
+        effective_from=datetime(2026, 10, 1),
+    )
+    db.add(salary)
+    db.add_all([
+        m.PayrollAdjustment(organization_id=user.organization_id, employee_id=employee.id, adjustment_type="ARREAR", amount=5000, period_year=2026, period_month=10, status="APPROVED"),
+        m.PayrollAdjustment(organization_id=user.organization_id, employee_id=employee.id, adjustment_type="LOP", amount=1000, period_year=2026, period_month=10, status="APPROVED"),
+    ])
+    db.commit()
+    run = client.post("/api/people/payroll/runs", json={"period_start": "2026-10-01T00:00:00+05:30", "period_end": "2026-10-31T23:59:59+05:30"})
+    assert run.status_code == 201, run.text
+    calculated = client.post(f"/api/people/payroll/runs/{run.json()['id']}/calculate")
+    assert calculated.status_code == 200, calculated.text
+    assert calculated.json()["totals"]["gross"] == 15000
+    assert calculated.json()["totals"]["net"] == 14000
+
+
+def test_employee_pf_profile_is_saved_and_listed(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PF-EMP", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    saved = client.put(f"/api/statutory/pf/employee-profiles/{employee.id}", json={"uan": "100012345678", "pf_number": "MH/123/456", "esi_number": "ESI-001", "pf_eligible": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["uan"] == "100012345678"
+    listed = client.get("/api/statutory/pf/employee-profiles")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["pf_number"] == "MH/123/456"
+
+
+def test_leave_policy_configuration_rules_are_persisted(client, db):
+    register_company(client, db)
+    created = client.post(
+        "/api/people/leave/policies",
+        json={"name": "Earned Leave", "leave_type": "EARNED", "annual_days": 24, "grant_frequency": "MONTHLY", "carry_forward_days": 10, "weekend_rule": "EXCLUDE_WEEKENDS", "prorate_enabled": True, "year_end_action": "CARRY_FORWARD"},
+    )
+    assert created.status_code == 201, created.text
+    details = client.get(f"/api/people/leave/policies/{created.json()['id']}")
+    assert details.status_code == 200
+    assert details.json()["grant_frequency"] == "MONTHLY"
+    assert details.json()["carry_forward_days"] == 10
+    assert details.json()["weekend_rule"] == "EXCLUDE_WEEKENDS"
+    assert details.json()["prorate_enabled"] is True
+    assert details.json()["year_end_action"] == "CARRY_FORWARD"
+
+
+def test_leave_policy_excluding_weekends_limits_requested_days(client, db):
+    user = register_company(client, db)
+    policy = m.LeavePolicy(organization_id=user.organization_id, name="Working Days", leave_type="ANNUAL", annual_days=10, weekend_rule="EXCLUDE_WEEKENDS")
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="LEAVE-WE", status="ACTIVE")
+    db.add_all([policy, employee])
+    db.commit()
+    response = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-10-02T00:00:00+05:30", "end_date": "2026-10-04T00:00:00+05:30", "days": 1, "reason": "Working-day leave"})
+    assert response.status_code == 201, response.text
+    rejected = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-10-02T00:00:00+05:30", "end_date": "2026-10-04T00:00:00+05:30", "days": 2, "reason": "Over request"})
+    assert rejected.status_code == 422
+
+
+def test_prorated_leave_policy_uses_join_month_allowance(client, db):
+    user = register_company(client, db)
+    policy = m.LeavePolicy(organization_id=user.organization_id, name="Prorated", leave_type="ANNUAL", annual_days=12, prorate_enabled=True)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="LEAVE-PR", status="ACTIVE", joined_at=datetime(2026, 10, 15))
+    db.add_all([policy, employee])
+    db.commit()
+    accepted = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-11-01T00:00:00+05:30", "end_date": "2026-11-03T00:00:00+05:30", "days": 3, "reason": "Within prorated balance"})
+    assert accepted.status_code == 201, accepted.text
+    rejected = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-12-01T00:00:00+05:30", "end_date": "2026-12-04T00:00:00+05:30", "days": 4, "reason": "Beyond prorated balance"})
+    assert rejected.status_code == 422
+
+
 def test_salary_effective_date_requires_timezone():
     try:
         s.SalaryInput(components={"basic": 1}, effective_from="2026-12-01T00:00:00")
@@ -529,3 +756,37 @@ def test_leave_policy_validation_and_balance():
     end = datetime(2026, 1, 12, tzinfo=timezone.utc)
     validate_leave_request(start, end, 3, 10, 4)
     assert remaining_leave_days(10, 4) == 6.0
+
+
+def test_performance_cycle_requires_positive_duration():
+    from datetime import datetime, timezone
+
+    starts_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    try:
+        validate_performance_cycle(starts_at, starts_at)
+    except Exception as exc:
+        assert "after its start" in exc.detail
+    else:
+        raise AssertionError("Expected performance cycle duration validation")
+
+
+def test_statutory_calculators_are_transport_independent():
+    hra = calculate_hra_values(50000, 20000, 18000, "METRO", 12)
+    pf = calculate_pf_values(20000, 15000, True, 0.12, 0.12, 0.0833, 2)
+
+    assert hra["exempt_hra"] == 156000.0
+    assert hra["taxable_hra"] == 84000.0
+    assert pf["pensionable_wage_monthly"] == 15000.0
+    assert pf["period"]["employee_pf"] == 3600.0
+
+
+def test_pf_row_validation_normalizes_rows_and_detects_duplicates():
+    rows = [
+        s.PfMonthlyInputRow(employee_number="E-1", gross_basic_monthly=20000, working_days=26),
+        s.PfMonthlyInputRow(employee_number="E-1", gross_basic_monthly=20000, working_days=26),
+    ]
+    result = validate_pf_rows(rows, 15000, True, 0.12, 0.12)
+
+    assert result["valid"] == 1
+    assert result["invalid"] == 1
+    assert "Duplicate employee number in upload" in result["errors"][0]["errors"]
