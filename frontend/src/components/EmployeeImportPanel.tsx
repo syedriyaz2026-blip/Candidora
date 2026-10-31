@@ -1,0 +1,16 @@
+import { useState } from "react";
+import { send } from "../api";
+import { Button, Panel, useAction } from "../ui";
+
+export function EmployeeImportPanel({ visible, onImported }: { visible: boolean; onImported: () => void }) {
+  const [raw, setRaw] = useState('[{"user_id":"USER_ID","employee_number":"EMP-001","employment_type":"FULL_TIME"}]');
+  const [dryRun, setDryRun] = useState(true);
+  const { act } = useAction();
+  if (!visible) return null;
+  return <Panel title="Bulk employee import" subtitle="Preview employee imports before committing them to the organization.">
+    <form onSubmit={(event) => { event.preventDefault(); act(async () => { let rows: unknown; try { rows = JSON.parse(raw); } catch { throw new Error("Import data must be valid JSON"); } if (!Array.isArray(rows)) throw new Error("Import data must be a JSON array"); const result = await send("/people/employees/import", { rows, dry_run: dryRun }); if (!dryRun) onImported(); return result; }, dryRun ? "Import preview generated" : "Employees imported"); }}>
+      <textarea aria-label="Employee import JSON" rows={6} value={raw} onChange={(event) => setRaw(event.target.value)} />
+      <div className="inline-actions"><label><input type="checkbox" checked={dryRun} onChange={(event) => setDryRun(event.target.checked)} /> Preview only</label><Button type="submit">{dryRun ? "Preview import" : "Commit import"}</Button></div>
+    </form>
+  </Panel>;
+}

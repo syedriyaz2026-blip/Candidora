@@ -108,3 +108,28 @@ def validate_pf_rows(rows, wage_ceiling: float, use_ceiling: bool, employee_rate
         else:
             valid_rows.append(normalized)
     return {"total": len(rows), "valid": len(valid_rows), "invalid": len(errors), "rows": valid_rows, "errors": errors}
+
+
+def calculate_pf_working_totals(rows: list[dict]) -> dict:
+    return {
+        "employees": len(rows),
+        "employee_pf": round(sum(row["employee_pf"] for row in rows), 2),
+        "employer_pf": round(sum(row["employer_pf"] for row in rows), 2),
+    }
+
+
+def calculate_pf_challan(totals: dict, period_year: int, period_month: int) -> dict:
+    employee_pf = float(totals.get("employee_pf", 0))
+    employer_pf = float(totals.get("employer_pf", 0))
+    eps = round(employer_pf * (0.0833 / 0.12), 2) if employer_pf else 0.0
+    epf = round(employer_pf - eps, 2)
+    return {
+        "period_year": period_year,
+        "period_month": period_month,
+        "employees": int(totals.get("employees", 0)),
+        "employee_pf": round(employee_pf, 2),
+        "employer_epf": epf,
+        "employer_eps": eps,
+        "total_payable": round(employee_pf + employer_pf, 2),
+        "status": "READY_FOR_PAYMENT",
+    }

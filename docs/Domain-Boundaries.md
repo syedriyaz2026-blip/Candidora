@@ -25,6 +25,12 @@ hr
 ├── attendance     leave, attendance, workforce policy and sessions
 ├── compensation   salary structures, payroll runs and entries
 └── performance    cycles, reviews, approvals
+
+statutory
+├── calculations   HRA, PF contribution, PF row validation, totals, challans
+├── compliance     statutory configurations, holidays, employee statutory profiles
+├── batch-lifecycle PF upload, working generation, challan readiness
+└── credentials    encrypted portal credentials and organization scope
 ```
 
 ## Ownership rules
@@ -78,6 +84,9 @@ These are known seams in the current implementation and are intentionally record
 | `backend.models` contains all domains in one module | High merge risk and unclear ownership | Split models by domain gradually while preserving table names and imports |
 | `backend.api.people` contains most HR workflows | Large change surface and difficult testing | Extract HR services by lifecycle, attendance, compensation, and performance |
 | `frontend/src/pages/Operations.tsx` mixes operations/admin/system views | Navigation and permission complexity | Split screens by user journey after backend contracts stabilize |
+| `backend/api/people.py` now contains onboarding, benefits, salary history, advances, adjustments, leave, payroll, statutory profiles, attendance, performance, exit, and documents | Very large HR transport surface and high regression risk | Extract one capability family at a time behind domain services; keep organization checks at the boundary |
+| `backend/api/statutory.py` mixes pure calculations, PF batch lifecycle, credentials, holidays, and configuration | Compliance arithmetic can become coupled to persistence and secrets | Keep calculations in `statutory_service.py`; split persistence workflows separately |
+| `frontend/src/pages/HR.tsx` owns HR navigation, queries, mutations, and multiple inline workflows | Large render surface and shared refresh-state coupling | Extract complete tab sections only when their query/mutation contract is explicit |
 
 ## Refactoring sequence
 
@@ -90,5 +99,7 @@ The safe order is:
 5. Split frontend pages along the same capability boundaries.
 6. Split model files only after import paths and migration behavior are covered.
 7. Verify SQLite and MySQL migration paths, tenant isolation, permissions, and end-to-end workflows.
+
+Statutory compliance follows an additional rule: calculation output must remain usable without a database or authenticated request context, while credential and batch lifecycle operations must remain organization-scoped and audited.
 
 No table should be renamed, dropped, or re-keyed as part of a structural refactor unless a separate migration plan and rollback path exist.

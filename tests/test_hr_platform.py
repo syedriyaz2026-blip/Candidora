@@ -9,7 +9,13 @@ from backend.leave_service import remaining_leave_days, validate_leave_request
 from backend.payroll_service import calculate_salary_components
 from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user
-from backend.statutory_service import calculate_hra_values, calculate_pf_values, validate_pf_rows
+from backend.statutory_service import (
+    calculate_hra_values,
+    calculate_pf_challan,
+    calculate_pf_values,
+    calculate_pf_working_totals,
+    validate_pf_rows,
+)
 
 
 def register_company(client, db):
@@ -508,6 +514,15 @@ def test_pf_monthly_input_validation_returns_row_level_errors(client, db):
     assert result["rows"][0]["employee_pf"] == 1800.0
 
 
+def test_pf_working_and_challan_calculations_are_deterministic():
+    totals = calculate_pf_working_totals([{"employee_pf": 1800, "employer_pf": 1800}, {"employee_pf": 1200, "employer_pf": 1200}])
+    challan = calculate_pf_challan(totals, 2026, 10)
+
+    assert totals == {"employees": 2, "employee_pf": 3000, "employer_pf": 3000}
+    assert challan["total_payable"] == 6000.0
+    assert challan["status"] == "READY_FOR_PAYMENT"
+
+
 def test_pf_monthly_batch_upload_and_working_generation(client, db):
     register_company(client, db)
     uploaded = client.post(
@@ -597,6 +612,46 @@ def test_statutory_dashboard_includes_migrated_workflow_counts(client, db):
     assert response.json()["active_holidays"] == 1
     assert response.json()["pf_batches"] == 1
     assert response.json()["pf_challans_ready"] == 1
+
+
+def test_employee_bulk_import_supports_dry_run_and_commit(client, db):
+    user = register_company(client, db)
+    payload = {"rows": [{"user_id": user.id, "employee_number": "IMPORT-1", "employment_type": "FULL_TIME"}], "dry_run": True}
+    preview = client.post("/api/people/employees/import", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["valid"] == 1
+    assert db.scalar(select(m.Employee).where(m.Employee.employee_number == "IMPORT-1")) is None
+    payload["dry_run"] = False
+    committed = client.post("/api/people/employees/import", json=payload)
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["items"][0]["employee_number"] == "IMPORT-1"
+
+
+def test_employee_benefits_profile_supports_family_and_insurance(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="BEN-1", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    saved = client.put(f"/api/people/employees/{employee.id}/benefits", json={"insurance_provider": "HealthCo", "insurance_policy_number": "POL-1", "insurance_sum_insured": 500000, "family_members": [{"name": "Asha", "relationship": "SPOUSE"}]})
+    assert saved.status_code == 200, saved.text
+    details = client.get(f"/api/people/employees/{employee.id}/benefits")
+    assert details.status_code == 200
+    assert details.json()["benefits"]["family_members"][0]["relationship"] == "SPOUSE"
+
+
+def test_attendance_bulk_import_supports_preview_and_commit(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ATT-IMP", status="ACTIVE")
+    db.add(employee)
+    db.commit()
+    payload = {"rows": [{"employee_id": employee.id, "work_date": "2026-10-05T00:00:00+05:30", "status": "PRESENT", "hours": 8}], "dry_run": True}
+    preview = client.post("/api/people/attendance/import", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["valid"] == 1
+    payload["dry_run"] = False
+    committed = client.post("/api/people/attendance/import", json=payload)
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["items"][0]["status"] == "PRESENT"
 
 
 def test_payroll_advance_create_list_and_release(client, db):

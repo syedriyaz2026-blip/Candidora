@@ -32,6 +32,9 @@ import { StatutoryConfigurationPanel } from "../components/StatutoryConfiguratio
 import { StatutoryHolidayPanel } from "../components/StatutoryHolidayPanel";
 import { PayrollAdjustmentPanel } from "../components/PayrollAdjustmentPanel";
 import { EmployeePfProfilePanel } from "../components/EmployeePfProfilePanel";
+import { EmployeeImportPanel } from "../components/EmployeeImportPanel";
+import { EmployeeBenefitsPanel } from "../components/EmployeeBenefitsPanel";
+import { AttendanceImportPanel } from "../components/AttendanceImportPanel";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -95,6 +98,8 @@ export function HRWorkspace() {
     <PerformanceReviewQueue visible={tab === "performance"} />
     <AttendanceReport visible={tab === "reports"} />
     <EmployeeDirectory visible={tab === "people"} />
+    <EmployeeImportPanel visible={tab === "people"} onImported={() => { people.reload(); dashboard.reload(); audits.reload(); }} />
+    <EmployeeBenefitsPanel visible={tab === "people"} employees={employees} />
     <EmployeeProfileEditor visible={tab === "people"} />
     <EmployeeReportingLine visible={tab === "people"} />
     <OrganizationMembers visible={tab === "organization"} />
@@ -102,6 +107,7 @@ export function HRWorkspace() {
     <PerformanceReviewEditor visible={tab === "performance"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />
+    <AttendanceImportPanel visible={tab === "leave"} onImported={() => { attendance.reload(); audits.reload(); }} />
     <SelfServiceSettlement visible={tab === "self"} />
     <ComplianceSummary visible={tab === "compliance"} />
     <SelfServicePayslipHistory visible={tab === "self"} />

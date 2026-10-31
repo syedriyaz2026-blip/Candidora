@@ -681,6 +681,38 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
     return {"id": row.id, "employee_number": row.employee_number, "status": row.status}
 
 
+@router.post("/employees/import")
+def import_employees(data: s.EmployeeBulkImportInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    employee_numbers = [row.employee_number for row in data.rows]
+    errors = []
+    if len(set(employee_numbers)) != len(employee_numbers):
+        errors.append({"row": 0, "errors": ["Duplicate employee number in import"]})
+    existing = set(db.scalars(select(m.Employee.employee_number).where(m.Employee.organization_id == organization_id, m.Employee.employee_number.in_(employee_numbers))).all())
+    for index, row in enumerate(data.rows, start=1):
+        row_errors = []
+        linked_user = db.get(m.User, row.user_id)
+        if not linked_user or linked_user.organization_id != organization_id:
+            row_errors.append("Employee user must belong to this organization")
+        if row.employee_number in existing:
+            row_errors.append("Employee number already exists in this organization")
+        if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == organization_id, m.Employee.user_id == row.user_id)):
+            row_errors.append("User is already linked to an employee in this organization")
+        if row_errors:
+            errors.append({"row": index, "employee_number": row.employee_number, "errors": row_errors})
+    if errors or data.dry_run:
+        return {"dry_run": data.dry_run, "total": len(data.rows), "valid": len(data.rows) - len(errors), "invalid": len(errors), "errors": errors}
+    created = []
+    for row in data.rows:
+        employee = m.Employee(organization_id=organization_id, status="ONBOARDING", **row.model_dump())
+        db.add(employee)
+        db.flush()
+        audit(db, user.id, "employee.imported", employee.id, employee_number=employee.employee_number)
+        created.append({"id": employee.id, "employee_number": employee.employee_number, "status": employee.status})
+    db.commit()
+    return {"dry_run": False, "total": len(data.rows), "valid": len(created), "invalid": 0, "items": created}
+
+
 @router.get("/employees/{employee_id}")
 def employee(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
@@ -729,6 +761,22 @@ def employee(employee_id: str, user=Depends(require_permission("employees.read")
             for x in salary
         ],
     }
+
+
+@router.get("/employees/{employee_id}/benefits")
+def employee_benefits(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+    row = employee_for(db, user, employee_id)
+    return {"employee_id": row.id, "benefits": (row.profile or {}).get("benefits", {})}
+
+
+@router.put("/employees/{employee_id}/benefits")
+def save_employee_benefits(employee_id: str, data: s.EmployeeBenefitsInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+    row = employee_for(db, user, employee_id)
+    benefits = data.model_dump()
+    row.profile = {**(row.profile or {}), "benefits": benefits}
+    audit(db, user.id, "employee.benefits.updated", row.id, employee_id=row.id)
+    db.commit()
+    return {"employee_id": row.id, "benefits": benefits}
 
 
 @router.patch("/employees/{employee_id}")
@@ -2113,6 +2161,41 @@ def add_attendance(
     db.commit()
     db.refresh(row)
     return {"id": row.id, "status": row.status, "work_date": row.work_date.isoformat()}
+
+
+@router.post("/attendance/import")
+def import_attendance(data: s.AttendanceBulkImportInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+    organization_id = org_id(user)
+    errors = []
+    seen = set()
+    normalized = []
+    for index, raw in enumerate(data.rows, start=1):
+        row = s.AttendanceInput.model_validate({key: value for key, value in raw.items() if key != "employee_id"})
+        employee = db.scalar(select(m.Employee).where(m.Employee.id == raw["employee_id"], m.Employee.organization_id == organization_id))
+        day = row.work_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        key = (raw["employee_id"], day.date().isoformat())
+        row_errors = []
+        if not employee:
+            row_errors.append("Employee does not belong to this organization")
+        if key in seen:
+            row_errors.append("Duplicate employee and work date in import")
+        if db.scalar(select(m.AttendanceRecord.id).where(m.AttendanceRecord.employee_id == raw["employee_id"], m.AttendanceRecord.work_date >= day, m.AttendanceRecord.work_date < day + timedelta(days=1))):
+            row_errors.append("Attendance already exists for this employee and work date")
+        seen.add(key)
+        if row_errors:
+            errors.append({"row": index, "employee_id": raw["employee_id"], "errors": row_errors})
+        normalized.append((raw["employee_id"], row))
+    if errors or data.dry_run:
+        return {"dry_run": data.dry_run, "total": len(data.rows), "valid": len(data.rows) - len(errors), "invalid": len(errors), "errors": errors}
+    items = []
+    for employee_id, row in normalized:
+        record = m.AttendanceRecord(employee_id=employee_id, **row.model_dump())
+        db.add(record)
+        db.flush()
+        audit(db, user.id, "attendance.imported", record.id, employee_id=employee_id, status=record.status)
+        items.append({"id": record.id, "employee_id": employee_id, "work_date": record.work_date.isoformat(), "status": record.status})
+    db.commit()
+    return {"dry_run": False, "total": len(items), "valid": len(items), "invalid": 0, "items": items}
 
 
 @router.get("/employees/{employee_id}/attendance")

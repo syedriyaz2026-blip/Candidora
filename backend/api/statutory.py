@@ -10,7 +10,13 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.hr_access import organization_id_for
 from backend.security import audit, encrypt, require_permission
-from backend.statutory_service import calculate_hra_values, calculate_pf_values, validate_pf_rows
+from backend.statutory_service import (
+    calculate_hra_values,
+    calculate_pf_challan,
+    calculate_pf_values,
+    calculate_pf_working_totals,
+    validate_pf_rows,
+)
 
 router = APIRouter(prefix="/api/statutory", tags=["Statutory compliance"])
 
@@ -79,11 +85,7 @@ def generate_pf_working(batch_id: str, user=Depends(require_permission("payroll.
     if batch.status != "UPLOADED":
         raise HTTPException(409, "Only a validated uploaded batch can generate PF working")
     rows = batch.rows or []
-    totals = {
-        "employees": len(rows),
-        "employee_pf": round(sum(row["employee_pf"] for row in rows), 2),
-        "employer_pf": round(sum(row["employer_pf"] for row in rows), 2),
-    }
+    totals = calculate_pf_working_totals(rows)
     batch.totals = totals
     batch.status = "WORKING_GENERATED"
     audit(db, user.id, "statutory.pf.working.generated", batch.id, **totals)
@@ -127,20 +129,7 @@ def prepare_pf_challan(batch_id: str, user=Depends(require_permission("payroll.m
     if batch.status != "WORKING_GENERATED":
         raise HTTPException(409, "PF working must be generated before challan preparation")
     totals = batch.totals or {}
-    employee_pf = float(totals.get("employee_pf", 0))
-    employer_pf = float(totals.get("employer_pf", 0))
-    eps = round(employer_pf * (0.0833 / 0.12), 2) if employer_pf else 0.0
-    epf = round(employer_pf - eps, 2)
-    challan = {
-        "period_year": batch.period_year,
-        "period_month": batch.period_month,
-        "employees": int(totals.get("employees", 0)),
-        "employee_pf": round(employee_pf, 2),
-        "employer_epf": epf,
-        "employer_eps": eps,
-        "total_payable": round(employee_pf + employer_pf, 2),
-        "status": "READY_FOR_PAYMENT",
-    }
+    challan = calculate_pf_challan(totals, batch.period_year, batch.period_month)
     batch.totals = {**totals, "challan": challan}
     batch.status = "CHALLAN_READY"
     audit(db, user.id, "statutory.pf.challan.prepared", batch.id, total_payable=challan["total_payable"])

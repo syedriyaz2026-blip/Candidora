@@ -48,6 +48,26 @@ class EmployeeProfileUpdateInput(Input):
     manager_id: str | None = None
 
 
+class EmployeeBenefitsInput(Input):
+    insurance_provider: str = Field(default="", max_length=160)
+    insurance_policy_number: str = Field(default="", max_length=80)
+    insurance_sum_insured: float = Field(default=0, ge=0)
+    family_members: list[dict] = Field(default_factory=list, max_length=20)
+
+    @field_validator("family_members")
+    @classmethod
+    def validate_family_members(cls, value):
+        for member in value:
+            if not isinstance(member, dict) or not member.get("name") or not member.get("relationship"):
+                raise ValueError("Each family member requires name and relationship")
+        return value
+
+
+class EmployeeBulkImportInput(Input):
+    rows: list[EmployeeInput] = Field(min_length=1, max_length=1000)
+    dry_run: bool = True
+
+
 class OnboardingReviewInput(Input):
     """Structured pre-onboarding data used by HR review and offer preparation."""
 
@@ -360,6 +380,19 @@ class AttendanceInput(Input):
     def validate_work_date(self):
         if self.work_date.tzinfo is None:
             raise ValueError("Attendance date must include a timezone")
+        return self
+
+
+class AttendanceBulkImportInput(Input):
+    rows: list[dict] = Field(min_length=1, max_length=5000)
+    dry_run: bool = True
+
+    @model_validator(mode="after")
+    def validate_rows(self):
+        for row in self.rows:
+            AttendanceInput.model_validate({key: value for key, value in row.items() if key != "employee_id"})
+            if not row.get("employee_id"):
+                raise ValueError("Each attendance row requires employee_id")
         return self
 
 
