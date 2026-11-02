@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   NavLink,
@@ -441,6 +441,25 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
   return <>{children}</>;
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="app-loading" role="alert">
+        <h1>We hit a temporary problem</h1>
+        <p>Reload this workspace to continue. Your saved data is still protected.</p>
+        <button className="button primary" onClick={() => window.location.reload()}>Reload workspace</button>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -723,6 +742,7 @@ return (
             </div>
           </header>
           <main id="main-content" className="page-content" tabIndex={-1}>
+            <AppErrorBoundary>
             <Suspense
               fallback={
                 <div className="app-loading" role="status">
@@ -791,6 +811,7 @@ return (
               />
               </Routes>
             </Suspense>
+            </AppErrorBoundary>
             <footer className="page-footer">
               <span>Built around your next chapter.</span>
               <div>

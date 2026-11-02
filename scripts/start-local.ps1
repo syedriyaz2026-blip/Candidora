@@ -27,6 +27,29 @@ $schedulerProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','sched
 $nodeExe = (Get-Command node).Source
 $viteFile = Join-Path $projectRoot 'frontend\node_modules\vite\bin\vite.js'
 $uiProcess = Start-Process -FilePath $nodeExe -ArgumentList $viteFile,'--host','127.0.0.1','--port','28778','--strictPort' -WorkingDirectory (Join-Path $projectRoot 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $projectRoot '.runtime\frontend.log') -RedirectStandardError (Join-Path $projectRoot '.runtime\frontend-error.log')
-Write-Host "Started local services: API $($apiProcess.Id), worker $($workerProcess.Id), scheduler $($schedulerProcess.Id), frontend $($uiProcess.Id)."
+
+function Wait-LocalHttp([string]$url, [int]$timeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+    do {
+        try {
+            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3
+            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) { return }
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "Service did not become ready: $url. Inspect .runtime logs."
+}
+
+try {
+    Wait-LocalHttp 'http://127.0.0.1:28777/api/health'
+    Wait-LocalHttp 'http://127.0.0.1:28778'
+} catch {
+    foreach ($process in @($apiProcess, $workerProcess, $schedulerProcess, $uiProcess)) {
+        if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    }
+    throw
+}
+
+Write-Host "Started healthy local services: API $($apiProcess.Id), worker $($workerProcess.Id), scheduler $($schedulerProcess.Id), frontend $($uiProcess.Id)."
 Write-Host 'Open http://localhost:28778. API: http://127.0.0.1:28777. Logs are in D:\JOB_AGENT\.runtime.'
 Write-Host 'This local runner uses the database configured in .env and a direct database worker. Docker uses Celery + Redis.'

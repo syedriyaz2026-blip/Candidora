@@ -19,5 +19,18 @@ $workerProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','workers.
 $nodeExe = (Get-Command node).Source
 $viteFile = Join-Path $projectRoot 'frontend\node_modules\vite\bin\vite.js'
 $uiProcess = Start-Process -FilePath $nodeExe -ArgumentList $viteFile,'--host','127.0.0.1','--port','28778','--strictPort' -WorkingDirectory (Join-Path $projectRoot 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput '.runtime\frontend.log' -RedirectStandardError '.runtime\frontend-error.log'
-Write-Host "Started SQLite local fallback: API 28777 (PID $($apiProcess.Id)), worker $($workerProcess.Id), frontend $($uiProcess.Id)."
+function Wait-LocalHttp([string]$url, [int]$timeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+    do {
+        try {
+            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3
+            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) { return }
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "Service did not become ready: $url. Inspect .runtime logs."
+}
+Wait-LocalHttp 'http://127.0.0.1:28777/api/health'
+Wait-LocalHttp 'http://127.0.0.1:28778'
+Write-Host "Started healthy SQLite local fallback: API 28777 (PID $($apiProcess.Id)), worker $($workerProcess.Id), frontend $($uiProcess.Id)."
 Write-Host 'This mode requires no MySQL, Redis, cloud credentials, or provider accounts.'

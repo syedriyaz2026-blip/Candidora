@@ -51,7 +51,9 @@ Set-Location ..
 .\scripts\start-local.ps1 -Seed
 ```
 
-Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. The current installation is configured for the portable MySQL instance on port 13367. Database access is local-only: SQLite and loopback MySQL hosts are accepted; remote database hosts are rejected during startup.
+Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. The current installation is configured for the portable MySQL instance on port 28779. Database access is local-only: SQLite and loopback MySQL hosts are accepted; remote database hosts are rejected during startup.
+
+The normal local launcher verifies that the API and frontend are healthy before it reports success. It uses the dedicated local ports API `28777`, frontend `28778`, MySQL `28779`, and Redis `28780`. For an isolated SQLite-only run, use `.\scripts\start-local-fallback.ps1`; this avoids requiring the portable MySQL process.
 
 ## Docker
 
@@ -61,11 +63,11 @@ docker compose up --build -d
 docker compose run --rm api python -m backend.seed
 ```
 
-Stop local processes using ports 5177, 8177, and 13367 before starting the Docker stack. Do not stop unrelated processes. Docker mounts MySQL, Redis, and uploads under `.runtime`. The migration service must succeed before API and workers start.
+Stop only this application's processes using ports 28778, 28777, 28779, and 28780 before starting the Docker stack. Do not stop unrelated processes. Docker mounts MySQL, Redis, and uploads under `.runtime`. The migration service must succeed before API and workers start.
 
 ## Tests
 
-The current local verification passes the backend suite (**81 passed** on SQLite), frontend component tests (**7 passed**), strict TypeScript, the production frontend build, and Ruff checks. MySQL migration execution, Redis/Celery transport, live provider delivery, and browser execution remain environment-dependent checks; see the [testing guide](docs/Testing.md), [implementation ledger](docs/Implementation.md), and [scaling plan](docs/Scaling.md).
+The current local verification passes the backend suite, frontend component tests (**7 passed**), strict TypeScript, and the production frontend build. MySQL migration execution, Redis/Celery transport, live provider delivery, browser execution, and legacy Ruff cleanup remain environment-dependent or separate quality work; see the [testing guide](docs/Testing.md), [implementation ledger](docs/Implementation.md), and [scaling plan](docs/Scaling.md).
 
 ```powershell
 .venv\Scripts\pytest.exe
