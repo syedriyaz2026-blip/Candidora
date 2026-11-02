@@ -44,8 +44,21 @@ def notify(db, user_id, title, body, href="/dashboard", category="info"):
     notification = m.Notification(
         user_id=user_id, title=title, body=body, href=href, category=category, dedupe_key=dedupe_key
     )
-    db.add(notification)
-    db.flush()
+    # The unique constraint is the authority under concurrent workers.  The
+    # read above is only an optimization; a savepoint lets the losing worker
+    # recover the already-created notification without poisoning the caller's
+    # transaction.
+    try:
+        with db.begin_nested():
+            db.add(notification)
+            db.flush()
+    except IntegrityError:
+        existing = db.scalar(
+            select(m.Notification).where(m.Notification.user_id == user_id, m.Notification.dedupe_key == dedupe_key)
+        )
+        if existing:
+            return existing
+        raise
     db.add(m.NotificationDelivery(notification_id=notification.id, channel="IN_APP", status="DELIVERED", attempts=1))
     quiet_start = values.get("quiet_hours_start")
     quiet_end = values.get("quiet_hours_end")

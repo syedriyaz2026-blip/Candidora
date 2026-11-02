@@ -81,7 +81,7 @@ def _get_subscriber_info(user, db):
     from backend.rbac import user_has_role
 
     if (
-        user_has_role(db, user.id, "agency_user")
+        (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "agency_admin") or user_has_role(db, user.id, "agency_recruiter"))
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):

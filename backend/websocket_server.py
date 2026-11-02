@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Set
 
 import socketio
@@ -59,6 +59,7 @@ async def get_user_from_token(token: str):
                 not session
                 or session.revoked
                 or session.expires_at <= datetime.utcnow()
+                or (session.last_activity_at and session.last_activity_at <= datetime.utcnow() - timedelta(minutes=settings().session_idle_minutes))
                 or session.user_id != payload["sub"]
             ):
                 return None
@@ -103,7 +104,7 @@ async def connect(sid, environ, auth):
             await sio.enter_room(sid, f"role:{role.name}")
 
     # Admin check
-    if user.is_admin or (user.primary_role_id):
+    if user.primary_role_id:
         # Check if role is admin/super_admin
         with SessionLocal() as db:
             role = db.get(m.SystemRole, user.primary_role_id)

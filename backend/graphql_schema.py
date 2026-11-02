@@ -385,7 +385,7 @@ class Query:
 
         with SessionLocal() as db:
             # Check if admin
-            is_admin = user.is_admin or any(r.name in ["admin", "super_admin"] for r in user.roles)
+            is_admin = any(r.name in ["admin", "super_admin"] for r in user.roles)
 
             if is_admin:
                 total_users = db.query(m.User).filter(m.User.active).count()
@@ -705,7 +705,7 @@ class RealtimeSubscription:
     async def system_alerts(self, info) -> AsyncGenerator[RealTimeUpdate, None]:
         """Subscribe to system alerts (admin only)."""
         user = info.context.get("user")
-        if not user or not (user.is_admin or user.primary_role in ["admin", "super_admin"]):
+        if not user or user.primary_role not in ["admin", "super_admin"]:
             return
 
         queue = asyncio.Queue()

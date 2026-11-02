@@ -1,0 +1,12 @@
+import { useState } from "react";
+import { send } from "../api";
+import { Badge, Button, Empty, Panel, useAction, useQuery } from "../ui";
+import type { Row } from "../api";
+export function EmployeeAssetPanel({ visible, employees }: { visible: boolean; employees: Row[] }) {
+  const [employeeId, setEmployeeId] = useState("");
+  const [form, setForm] = useState({ asset_code: "", asset_type: "", description: "" });
+  const assets = useQuery<{ items: Row[] }>(visible && employeeId ? `/people/employees/${employeeId}/assets` : "");
+  const { act } = useAction();
+  if (!visible) return null;
+  return <Panel title="Employee assets" subtitle="Issue and return organization-scoped assets with an audit trail."><div className="inline-actions"><select aria-label="Asset employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}><option value="">Select employee</option>{employees.map((x) => <option key={x.id} value={x.id}>{x.employee_number}</option>)}</select></div>{employeeId && <><form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send(`/people/employees/${employeeId}/assets`, { employee_id: employeeId, ...form, issued_at: new Date().toISOString() }); setForm({ asset_code: "", asset_type: "", description: "" }); assets.reload(); }, "Asset issued"); }}><input required placeholder="Asset code" aria-label="Asset code" value={form.asset_code} onChange={(e) => setForm({ ...form, asset_code: e.target.value })} /><input required placeholder="Asset type" aria-label="Asset type" value={form.asset_type} onChange={(e) => setForm({ ...form, asset_type: e.target.value })} /><input placeholder="Description" aria-label="Asset description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /><Button type="submit">Issue asset</Button></form>{assets.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Code</th><th>Type</th><th>Description</th><th>Status</th><th /></tr></thead><tbody>{assets.data.items.map((row) => <tr key={row.id}><td>{row.asset_code}</td><td>{row.asset_type}</td><td>{row.description || "—"}</td><td><Badge>{row.status}</Badge></td><td>{row.status === "ISSUED" && <Button variant="ghost" onClick={() => act(async () => { await send(`/people/employees/assets/${row.id}/return`); assets.reload(); }, "Asset returned")}>Return</Button>}</td></tr>)}</tbody></table></div> : <Empty title="No assets" text="Issue an asset to this employee to see its record." />}</>}</Panel>;
+}

@@ -74,6 +74,7 @@ const AgencyDashboard = lazy(() => import("./pages/Agency").then((m) => ({ defau
 const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ default: m.AgencyInvitation })));
 const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ default: m.CompanyDashboard })));
 const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HRWorkspace })));
+const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").then((m) => ({ default: m.EmployeeSelfService })));
 
 const navigation = [
   {
@@ -100,6 +101,7 @@ const navigation = [
     section: "MANAGE",
     items: [
       ["/profile", "My profile", UserRound],
+      ["/people/self-service", "My employee workspace", UsersRound],
       ["/connections", "Connections", Link2],
       ["/billing", "Billing & Subscription", CreditCard],
       ["/settings", "Settings", Settings2],
@@ -114,6 +116,9 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
   const [error, setError] = useState("");
   const [mfaChallenge, setMfaChallenge] = useState("");
   const [mfaCode, setMfaCode] = useState("");
+  const [otpMode, setOtpMode] = useState(false);
+  const [otpRequested, setOtpRequested] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
   const [form, setForm] = useState({ email: "", password: "", name: "", account_type: "candidate" });
   return (
     <main className="login-screen">
@@ -171,12 +176,19 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               try {
                 const result = recovery
                   ? await send("/auth/password/recovery", { email: form.email })
+                  : otpMode
+                  ? await send(otpRequested ? "/auth/otp/sign-in" : "/auth/otp/request", otpRequested ? { email: form.email, code: otpCode } : { email: form.email })
                   : await send(
                       mfaChallenge ? "/auth/mfa/verify" : "/auth/" + (register ? "register" : "login"),
                       mfaChallenge ? { challenge: mfaChallenge, code: mfaCode } : register ? form : { email: form.email, password: form.password },
                     );
                 if (recovery) {
                   setError(result.message || "Check your email for recovery instructions.");
+                  return;
+                }
+                if (otpMode && !otpRequested) {
+                  setOtpRequested(true);
+                  setError(result.message || "Check your local notifications for the sign-in code.");
                   return;
                 }
                 if (result.mfa_required) {
@@ -207,8 +219,9 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
                     value={form.account_type}
                     onChange={(e) => setForm({ ...form, account_type: e.target.value })}
                   >
-                    <option value="candidate">Company User — find and apply for jobs</option>
-                    <option value="agency">Agency User — publish jobs and manage applicants</option>
+                    <option value="candidate">Candidate — register and apply for jobs</option>
+                    <option value="agency">Agency administrator — manage agency recruitment</option>
+                    <option value="company">Company administrator — manage HR and employees</option>
                   </select>
                 </Field>
               </>
@@ -224,7 +237,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               />
             </Field>
             {!register && !recovery && mfaChallenge && <Field label="Authenticator code" hint="Enter the 6-digit code from your authenticator app."><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></Field>}
-            {!recovery && <Field
+            {otpMode && otpRequested && <Field label="ESS sign-in code" hint="Use the code delivered in your local notifications."><input inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required value={otpCode} onChange={(e) => setOtpCode(e.target.value)} /></Field>}
+            {!recovery && !otpMode && <Field
               label="Password"
               hint={register ? "At least 10 characters." : undefined}
             >
@@ -244,11 +258,11 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               </p>
             )}
             <Button type="submit" busy={busy} className="full-width">
-              {recovery ? "Email recovery link" : register ? "Create workspace" : "Sign in"}
+              {recovery ? "Email recovery link" : register ? "Create workspace" : otpMode && !otpRequested ? "Send ESS code" : otpMode ? "Sign in with ESS code" : "Sign in"}
               <ArrowUpRight size={17} />
             </Button>
           </form>
-          {!recovery && !register && <button className="text-button" onClick={() => { setRecovery(true); setError(""); }}>Forgot password?</button>}
+          {!recovery && !register && <><button className="text-button" onClick={() => { setRecovery(true); setError(""); }}>Forgot password?</button><button className="text-button" onClick={() => { setOtpMode(!otpMode); setOtpRequested(false); setError(""); }}>{otpMode ? "Use password instead" : "Sign in with ESS code"}</button></>}
           <p className="auth-switch">
             {recovery ? "Remembered your password?" : register ? "Already have an account?" : "New here?"}{" "}
             <button
@@ -408,7 +422,7 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "manager" | "agency_user" | "candidate">; children: ReactNode }) {
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "company_admin" | "hr_admin" | "manager" | "employee" | "agency_user" | "agency_admin" | "agency_recruiter" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
     if (r === "admin") return isAdmin(user);
@@ -419,6 +433,7 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     return hasRole(user, r);
   });
   if (!hasAccess) {
+    if (hasRole(user, "employee")) return <Navigate to="/people/self-service" replace />;
     if (isAgencyUser(user)) return <Navigate to="/agency" replace />;
     if (isAdmin(user)) return <Navigate to="/admin" replace />;
     return <Navigate to="/dashboard" replace />;
@@ -518,6 +533,7 @@ export default function App() {
   const isAdminUser = isAdmin(user);
   const isCompany = isCompanyUser(user);
   const isAgency = isAgencyUser(user);
+  const isEmployeeAccount = hasRole(user, "employee");
 
   const visibleNavigation = isSuperAdminUser
     ? [
@@ -534,6 +550,8 @@ export default function App() {
         { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
+    : isEmployeeAccount
+    ? [{ section: "EMPLOYEE", items: [["/people/self-service", "My employee workspace", UsersRound], ["/profile", "My profile", UserRound], ["/notifications", "Notifications", Bell]] as const }]
     : isCompany
     ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound], ["/hr", "HR command center", UsersRound]] as const }, ...navigation]
     : navigation;
@@ -750,6 +768,7 @@ return (
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "manager", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
+              <Route path="/people/self-service" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "manager", "admin", "super_admin"]}><EmployeeSelfService /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}

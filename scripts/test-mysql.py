@@ -11,8 +11,8 @@ from sqlalchemy.engine import make_url
 root = Path(__file__).resolve().parents[1]
 values = dotenv_values(root / ".env")
 url = make_url(values["DATABASE_URL"])
-if url.get_backend_name() != "mysql" or url.host != "127.0.0.1" or url.port != 13367 or url.database != "jobagent":
-    raise SystemExit("Expected the workspace-local MySQL instance on port 13367")
+if url.get_backend_name() != "mysql" or url.host != "127.0.0.1" or url.port != 28779 or url.database != "jobagent":
+    raise SystemExit("Expected the workspace-local MySQL instance on port 28779")
 test_url = url.set(database="jobagent_test")
 child_env = {**os.environ, "TEST_DATABASE_URL": test_url.render_as_string(hide_password=False)}
 result = subprocess.run(

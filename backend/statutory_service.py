@@ -34,6 +34,34 @@ def calculate_hra_values(
     }
 
 
+def calculate_income_tax(annual_income: float, deductions: float = 0, slabs: list[dict] | None = None) -> dict:
+    """Calculate a transparent local slab estimate; rates are caller/config driven."""
+    taxable = max(0.0, float(annual_income) - float(deductions))
+    configured = slabs or [
+        {"upto": 400000, "rate": 0},
+        {"upto": 800000, "rate": 0.05},
+        {"upto": 1200000, "rate": 0.10},
+        {"upto": 1600000, "rate": 0.15},
+        {"upto": 2000000, "rate": 0.20},
+        {"upto": 2400000, "rate": 0.25},
+        {"upto": None, "rate": 0.30},
+    ]
+    tax = 0.0
+    previous = 0.0
+    bands = []
+    for slab in configured:
+        upper = float(slab["upto"]) if slab.get("upto") is not None else taxable
+        portion = max(0.0, min(taxable, upper) - previous)
+        if portion:
+            amount = portion * float(slab["rate"])
+            tax += amount
+            bands.append({"from": previous, "to": upper, "amount": round(portion, 2), "rate": float(slab["rate"]), "tax": round(amount, 2)})
+        previous = upper
+        if taxable <= upper:
+            break
+    return {"annual_income": round(float(annual_income), 2), "deductions": round(float(deductions), 2), "taxable_income": round(taxable, 2), "estimated_tax": round(tax, 2), "bands": bands, "local_only": True}
+
+
 def calculate_pf_values(
     gross_basic_monthly: float,
     wage_ceiling: float,

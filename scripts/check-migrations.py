@@ -14,7 +14,7 @@ values = dotenv_values(root / ".env")
 source = make_url(values["DATABASE_URL"])
 if (
     source.host != "127.0.0.1"
-    or source.port != 13367
+    or source.port != 28779
     or source.database != "jobagent"
     or source.get_backend_name() != "mysql"
 ):

@@ -27,6 +27,35 @@ from scheduler.service import next_occurrence
 
 router = APIRouter(prefix="/api", tags=["Automation and reporting"])
 
+
+def _local_job(job_id: str, user, db):
+    task = db.scalar(select(m.Task).where(m.Task.id == job_id, m.Task.user_id == user.id))
+    if not task:
+        raise HTTPException(404, "Job not found")
+    return task
+
+
+@router.get("/legacy-jobs/GetStatus")
+def legacy_job_status(jobId: str, user=Depends(current_user), db=Depends(get_db)):
+    task = _local_job(jobId, user, db)
+    return [{"Status": 1, "Message": "Job status fetched successfully", "data": {"job_id": task.id, "kind": task.kind, "status": task.status, "attempts": task.attempts, "error": task.error}, "local_only": True}]
+
+
+@router.get("/legacy-jobs/GetLogs")
+def legacy_job_logs(jobId: str, user=Depends(current_user), db=Depends(get_db)):
+    task = _local_job(jobId, user, db)
+    run = db.get(m.Run, task.target_id) if task.kind == "discovery" else None
+    logs = run.logs if run else ([{"time": task.available_at.isoformat(), "message": task.error}] if task.error else [])
+    return [{"Status": 1, "Message": "Job logs fetched successfully", "data": logs, "local_only": True}]
+
+
+@router.get("/legacy-jobs/GetResult")
+def legacy_job_result(jobId: str, user=Depends(current_user), db=Depends(get_db)):
+    task = _local_job(jobId, user, db)
+    run = db.get(m.Run, task.target_id) if task.kind == "discovery" else None
+    result = {"status": task.status, "result": run.counters if run else {}, "error": task.error}
+    return [{"Status": 1, "Message": "Job result fetched successfully", "data": result, "local_only": True}]
+
 ALLOWED_PRODUCT_EVENTS = {
     "dashboard.viewed",
     "jobs.search",

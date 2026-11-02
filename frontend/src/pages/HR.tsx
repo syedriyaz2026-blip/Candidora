@@ -16,6 +16,7 @@ import { LeaveBalanceReport } from "../components/LeaveBalanceReport";
 import { SelfServiceSettlement } from "../components/SelfServiceSettlement";
 import { ComplianceSummary } from "../components/ComplianceSummary";
 import { SelfServicePayslipHistory } from "../components/SelfServicePayslipHistory";
+import { SelfServiceDocumentCatalogPanel } from "../components/SelfServiceDocumentCatalogPanel";
 import { HR_TABS } from "../hr/tabs";
 import { hrPaths } from "../hr/paths";
 import { ComplianceReviewQueue } from "../components/ComplianceReviewQueue";
@@ -31,15 +32,60 @@ import { EmployeeConfirmationPanel } from "../components/EmployeeConfirmationPan
 import { StatutoryConfigurationPanel } from "../components/StatutoryConfigurationPanel";
 import { StatutoryHolidayPanel } from "../components/StatutoryHolidayPanel";
 import { StatutoryLocationPanel } from "../components/StatutoryLocationPanel";
+import { FormDefinitionPanel } from "../components/FormDefinitionPanel";
+import { LeaveGrantPanel } from "../components/LeaveGrantPanel";
+import { LeaveEncashmentPanel } from "../components/LeaveEncashmentPanel";
+import { StatutoryDashboardPanel } from "../components/StatutoryDashboardPanel";
+import { StatutoryControlsPanel } from "../components/StatutoryControlsPanel";
+import { StatutoryLawDetailsPanel } from "../components/StatutoryLawDetailsPanel";
+import { EmployeeAssetPanel } from "../components/EmployeeAssetPanel";
+import { EmployeeProjectPanel } from "../components/EmployeeProjectPanel";
+import { EmployeeDocumentUploadPanel } from "../components/EmployeeDocumentUploadPanel";
+import { PfBatchPanel } from "../components/PfBatchPanel";
+import { PfBatchDownloadsPanel } from "../components/PfBatchDownloadsPanel";
+import { EmployeeProfileCardsPanel } from "../components/EmployeeProfileCardsPanel";
+import { EmployeeTransferPanel } from "../components/EmployeeTransferPanel";
 import { PayrollAdjustmentPanel } from "../components/PayrollAdjustmentPanel";
+import { FlexiAllocationPanel } from "../components/FlexiAllocationPanel";
+import { PayrollAdvancePanel } from "../components/PayrollAdvancePanel";
+import { PayrollLoanPanel } from "../components/PayrollLoanPanel";
+import { PayrollServicePanel } from "../components/PayrollServicePanel";
+import { PayrollFormulaPanel } from "../components/PayrollFormulaPanel";
+import { ExitRelievingLetterPanel } from "../components/ExitRelievingLetterPanel";
+import { FinalSettlementDetailsPanel } from "../components/FinalSettlementDetailsPanel";
+import { VendorAuditPanel } from "../components/VendorAuditPanel";
+import { EmployeeDetailsOperationsPanel } from "../components/EmployeeDetailsOperationsPanel";
 import { EmployeePfProfilePanel } from "../components/EmployeePfProfilePanel";
 import { EmployeeImportPanel } from "../components/EmployeeImportPanel";
 import { EmployeeBenefitsPanel } from "../components/EmployeeBenefitsPanel";
 import { AttendanceImportPanel } from "../components/AttendanceImportPanel";
+import { ProhanceAttendancePanel } from "../components/ProhanceAttendancePanel";
 import { ItDeclarationPanel } from "../components/ItDeclarationPanel";
 import { ItDeclarationSelfServicePanel } from "../components/ItDeclarationSelfServicePanel";
+import { ConfirmationLetterSelfServicePanel } from "../components/ConfirmationLetterSelfServicePanel";
+import { ItCalculatorPanel } from "../components/ItCalculatorPanel";
+import { ReportCatalogPanel } from "../components/ReportCatalogPanel";
+import { SelfServiceClockPanel } from "../components/SelfServiceClockPanel";
+import { SelfServiceOverviewPanel } from "../components/SelfServiceOverviewPanel";
+import { SelfServiceTeamOverviewPanel } from "../components/SelfServiceTeamOverviewPanel";
+import { SelfServiceTeamUpdatesPanel } from "../components/SelfServiceTeamUpdatesPanel";
+import { SelfServiceBirthdayPanel } from "../components/SelfServiceBirthdayPanel";
+import { SelfServiceCelebrationsPanel } from "../components/SelfServiceCelebrationsPanel";
+import { TimeTrackerPanel } from "../components/TimeTrackerPanel";
+import { SelfServiceTimeTrackerPanel } from "../components/SelfServiceTimeTrackerPanel";
+import { EmployeeShiftCopyPanel } from "../components/EmployeeShiftCopyPanel";
+import { SelfServiceHrFormsPanel } from "../components/SelfServiceHrFormsPanel";
 import { AttendanceShiftPanel } from "../components/AttendanceShiftPanel";
 import { ItProofReviewPanel } from "../components/ItProofReviewPanel";
+import { LeaveCalendarPanel } from "../components/LeaveCalendarPanel";
+import { LeavePolicyConfigurator } from "../components/LeavePolicyConfigurator";
+import { CompanyDetailsPanel } from "../components/CompanyDetailsPanel";
+import { PayrollComponentCatalogPanel } from "../components/PayrollComponentCatalogPanel";
+import { AdminLeaveOperationsPanel } from "../components/AdminLeaveOperationsPanel";
+import { PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
+import { OneTimeStatutoryPanel } from "../components/OneTimeStatutoryPanel";
+import { PayrollPropertyActionPanel } from "../components/PayrollPropertyActionPanel";
+import { EmployeeReleaseWorkflowPanel } from "../components/EmployeeReleaseWorkflowPanel";
 
 type OrgData = { organization: Row | null; units: Row[]; positions: Row[]; employees: Row[] };
 type Payroll = { items: Row[] };
@@ -97,29 +143,71 @@ export function HRWorkspace() {
     {tab === "leave" && <><Panel title="Attendance & leave" subtitle="Policies, attendance records, and leave requests are connected to the employee master."><form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/people/leave/policies", { ...policyForm, annual_days: Number(policyForm.annual_days) }); setPolicyForm({ name: "", leave_type: "Annual", annual_days: "" }); policies.reload(); }, "Leave policy created"); }}><input required placeholder="Policy name" aria-label="Leave policy name" value={policyForm.name} onChange={(e) => setPolicyForm({ ...policyForm, name: e.target.value })} /><input required placeholder="Leave type" aria-label="Leave type" value={policyForm.leave_type} onChange={(e) => setPolicyForm({ ...policyForm, leave_type: e.target.value })} /><input required type="number" min="0" max="366" placeholder="Annual days" aria-label="Annual leave days" value={policyForm.annual_days} onChange={(e) => setPolicyForm({ ...policyForm, annual_days: e.target.value })} /><Button type="submit">Create policy</Button></form>{policies.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Policy</th><th>Type</th><th>Annual days</th></tr></thead><tbody>{policies.data.items.map((x) => <tr key={x.id}><td>{x.name}</td><td><Badge>{x.leave_type}</Badge></td><td>{x.annual_days}</td></tr>)}</tbody></table></div> : <Empty title="No leave policies" text="Create an organization leave policy before employees request leave." />}</Panel><Panel title="Record attendance" subtitle="Create a daily attendance record for an employee."><form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send(`/people/employees/${attendanceForm.employee_id}/attendance`, { work_date: new Date(attendanceForm.work_date).toISOString(), status: attendanceForm.status, hours: Number(attendanceForm.hours), note: attendanceForm.note }); setAttendanceForm({ employee_id: "", work_date: "", status: "PRESENT", hours: "8", note: "" }); attendance.reload(); }, "Attendance recorded"); }}><select required aria-label="Attendance employee" value={attendanceForm.employee_id} onChange={(e) => setAttendanceForm({ ...attendanceForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((x) => <option key={x.id} value={x.id}>{x.employee_number}</option>)}</select><input required type="date" aria-label="Work date" value={attendanceForm.work_date} onChange={(e) => setAttendanceForm({ ...attendanceForm, work_date: e.target.value })} /><select aria-label="Attendance status" value={attendanceForm.status} onChange={(e) => setAttendanceForm({ ...attendanceForm, status: e.target.value })}><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="LEAVE">Leave</option><option value="HOLIDAY">Holiday</option><option value="HALF_DAY">Half day</option></select><input type="number" min="0" max="24" step="0.25" aria-label="Hours" value={attendanceForm.hours} onChange={(e) => setAttendanceForm({ ...attendanceForm, hours: e.target.value })} /><input placeholder="Note" aria-label="Attendance note" value={attendanceForm.note} onChange={(e) => setAttendanceForm({ ...attendanceForm, note: e.target.value })} /><Button type="submit">Record attendance</Button></form></Panel><Panel title="Submit leave request" subtitle="Submit a request for an employee using an active organization policy."><form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send(`/people/employees/${leaveForm.employee_id}/leave`, { policy_id: leaveForm.policy_id, start_date: new Date(leaveForm.start_date).toISOString(), end_date: new Date(leaveForm.end_date).toISOString(), days: Number(leaveForm.days), reason: leaveForm.reason }); setLeaveForm({ employee_id: "", policy_id: "", start_date: "", end_date: "", days: "1", reason: "" }); leaveRequests.reload(); }, "Leave request submitted"); }}><select required aria-label="Leave employee" value={leaveForm.employee_id} onChange={(e) => setLeaveForm({ ...leaveForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((x) => <option key={x.id} value={x.id}>{x.employee_number}</option>)}</select><select required aria-label="Leave policy" value={leaveForm.policy_id} onChange={(e) => setLeaveForm({ ...leaveForm, policy_id: e.target.value })}><option value="">Select policy</option>{(policies.data?.items || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input required type="date" aria-label="Leave start date" value={leaveForm.start_date} onChange={(e) => setLeaveForm({ ...leaveForm, start_date: e.target.value })} /><input required type="date" aria-label="Leave end date" value={leaveForm.end_date} onChange={(e) => setLeaveForm({ ...leaveForm, end_date: e.target.value })} /><input required type="number" min="0.5" max="365" step="0.5" aria-label="Leave days" value={leaveForm.days} onChange={(e) => setLeaveForm({ ...leaveForm, days: e.target.value })} /><input placeholder="Reason" aria-label="Leave reason" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} /><Button type="submit">Submit leave</Button></form></Panel><Panel title="Leave requests" subtitle="Review status and leave duration for the organization.">{leaveRequests.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Days</th><th>Dates</th><th>Status</th><th>Decision</th></tr></thead><tbody>{leaveRequests.data.items.map((x) => <tr key={x.id}><td>{x.employee_id}</td><td>{x.days}</td><td>{new Date(x.start_date).toLocaleDateString()} – {new Date(x.end_date).toLocaleDateString()}</td><td><Badge>{x.status}</Badge></td><td>{x.status === "PENDING" ? <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/people/leave/${x.id}/decision`, { decision: "APPROVED", note: "Approved by HR" }); leaveRequests.reload(); }, "Leave approved")}>Approve</Button><Button variant="ghost" onClick={() => act(async () => { await send(`/people/leave/${x.id}/decision`, { decision: "REJECTED", note: "Rejected by HR" }); leaveRequests.reload(); }, "Leave rejected")}>Reject</Button></div> : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No leave requests" text="Employee leave requests will appear here." />}</Panel><Panel title="Recent attendance" subtitle="Latest daily attendance records for the organization.">{attendance.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>Hours</th></tr></thead><tbody>{attendance.data.items.slice(0, 20).map((x) => <tr key={x.id}><td>{x.employee_id}</td><td>{new Date(x.work_date).toLocaleDateString()}</td><td><Badge>{x.status}</Badge></td><td>{x.hours}</td></tr>)}</tbody></table></div> : <Empty title="No attendance records" text="Daily attendance records will appear here." />}</Panel></>}
     <PayrollRegister visible={tab === "payroll"} />
     <PayrollAdjustmentPanel visible={tab === "payroll"} employees={employees} />
+    <FlexiAllocationPanel visible={tab === "payroll"} employees={employees} />
+    <PayrollAdvancePanel visible={tab === "payroll"} employees={employees} />
+    <PayrollLoanPanel visible={tab === "payroll"} employees={employees} />
+    <PayrollServicePanel visible={tab === "payroll"} employees={employees} />
+    <PayrollFormulaPanel visible={tab === "payroll"} />
+    <ExitRelievingLetterPanel visible={tab === "exit"} exits={exits.data?.items || []} />
+    <FinalSettlementDetailsPanel visible={tab === "exit"} exits={exits.data?.items || []} />
+    <VendorAuditPanel visible={tab === "audit"} />
+    <EmployeeDetailsOperationsPanel visible={tab === "people"} employees={employees} />
     <EmployeePfProfilePanel visible={tab === "payroll"} employees={employees} />
+    <PfBatchPanel visible={tab === "payroll"} />
+    <PfBatchDownloadsPanel visible={tab === "payroll"} />
     <ItDeclarationPanel visible={tab === "payroll"} />
     <ItProofReviewPanel visible={tab === "payroll"} />
     <SelfServiceSummary visible={tab === "self"} />
+      <SelfServiceClockPanel visible={tab === "self"} />
+      <SelfServiceOverviewPanel visible={tab === "self"} />
+      <SelfServiceTeamOverviewPanel visible={tab === "self"} />
+      <SelfServiceTeamUpdatesPanel visible={tab === "self"} />
+      <SelfServiceBirthdayPanel visible={tab === "self"} />
+      <SelfServiceCelebrationsPanel visible={tab === "self"} />
+      <SelfServiceTimeTrackerPanel visible={tab === "self"} />
+      <TimeTrackerPanel visible={tab === "leave"} />
+      <EmployeeShiftCopyPanel visible={tab === "leave"} employees={employees} />
+      <SelfServiceHrFormsPanel visible={tab === "self"} />
     <SelfServiceExitRequest visible={tab === "self"} onSaved={self.reload} />
     <PerformanceReviewQueue visible={tab === "performance"} />
     <AttendanceReport visible={tab === "reports"} />
+      <ReportCatalogPanel visible={tab === "reports"} />
     <EmployeeDirectory visible={tab === "people"} />
     <EmployeeImportPanel visible={tab === "people"} onImported={() => { people.reload(); dashboard.reload(); audits.reload(); }} />
     <EmployeeBenefitsPanel visible={tab === "people"} employees={employees} />
+    <EmployeeAssetPanel visible={tab === "people"} employees={employees} />
+    <EmployeeProjectPanel visible={tab === "people"} employees={employees} />
+    <EmployeeProfileCardsPanel visible={tab === "people"} employees={employees} />
+    <EmployeeTransferPanel visible={tab === "people"} employees={employees} />
     <EmployeeProfileEditor visible={tab === "people"} />
     <EmployeeReportingLine visible={tab === "people"} />
+    <EmployeeReleaseWorkflowPanel visible={tab === "people"} />
     <OrganizationMembers visible={tab === "organization"} />
     <LaunchControls visible={tab === "launch"} />
     <PerformanceReviewEditor visible={tab === "performance"} />
     <SelfServiceLeaveBalances visible={tab === "self"} />
     <LeaveBalanceReport visible={tab === "leave"} />
+    <LeaveCalendarPanel visible={tab === "leave"} />
+    <CompanyDetailsPanel visible={tab === "organization"} />
+    <PayrollComponentCatalogPanel visible={tab === "payroll"} />
+    <PayrollPropertyActionPanel visible={tab === "payroll"} />
+    <LeavePolicyConfigurator visible={tab === "leave"} />
+    <AdminLeaveOperationsPanel visible={tab === "leave"} />
+    <PurchaseOrderPanel visible={tab === "people"} />
+    <OneTimeStatutoryPanel visible={tab === "compliance"} />
     <AttendanceImportPanel visible={tab === "leave"} onImported={() => { attendance.reload(); audits.reload(); }} />
+    <ProhanceAttendancePanel visible={tab === "leave"} />
     <AttendanceShiftPanel visible={tab === "leave"} employees={employees} />
+    <LeaveGrantPanel visible={tab === "leave"} employees={employees} policies={policies.data?.items || []} />
+    <LeaveEncashmentPanel visible={tab === "leave"} employees={employees} policies={policies.data?.items || []} />
     <SelfServiceSettlement visible={tab === "self"} />
     <ItDeclarationSelfServicePanel visible={tab === "self"} />
+      <ConfirmationLetterSelfServicePanel visible={tab === "self"} />
+      <ItCalculatorPanel visible={tab === "self"} />
     <ComplianceSummary visible={tab === "compliance"} />
+    <EmployeeDocumentUploadPanel visible={tab === "compliance"} employees={employees} onUploaded={() => { compliance.reload(); audits.reload(); }} />
     <SelfServicePayslipHistory visible={tab === "self"} />
+    <SelfServiceDocumentCatalogPanel visible={tab === "self"} />
     <ComplianceReviewQueue visible={tab === "compliance"} />
     <ComplianceDocumentEditor visible={tab === "compliance"} />
     <OfferOnboardingQueue visible={tab === "people"} />
@@ -128,5 +216,9 @@ export function HRWorkspace() {
     <StatutoryConfigurationPanel visible={tab === "compliance"} />
     <StatutoryHolidayPanel visible={tab === "compliance"} />
     <StatutoryLocationPanel visible={tab === "compliance"} />
+    <StatutoryControlsPanel visible={tab === "compliance"} />
+    <StatutoryLawDetailsPanel visible={tab === "compliance"} />
+    <StatutoryDashboardPanel visible={tab === "compliance"} />
+    <FormDefinitionPanel visible={tab === "compliance"} />
   </div>;
 }

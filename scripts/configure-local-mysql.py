@@ -10,7 +10,7 @@ from dotenv import dotenv_values, set_key
 
 ROOT = Path(__file__).resolve().parents[1]
 env = dotenv_values(ROOT / ".env")
-port = 13367
+port = 28779
 
 
 def configure():

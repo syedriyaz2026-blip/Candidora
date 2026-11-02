@@ -4,7 +4,7 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.rbac import assign_role_to_user, get_user_primary_role, remove_role_from_user
+from backend.rbac import assign_role_to_user, get_user_permissions, get_user_primary_role, remove_role_from_user
 from backend.security import audit, require_permission
 from backend.services import notify
 
@@ -61,6 +61,174 @@ def organization(user=Depends(require_permission("organizations.read")), db=Depe
     }
 
 
+@router.get("/company/details")
+def company_details(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    return {"id": org.id, "name": org.name, "industry": org.industry, "location": org.location, "status": org.status, "contact_email": org.contact_email, "contact_phone": org.contact_phone, "website": org.website, "metadata": org.org_metadata or {}}
+
+
+@router.put("/company/details")
+def update_company_details(data: s.OrganizationUpdate, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    values = data.model_dump(exclude_unset=True)
+    metadata = values.pop("metadata", None)
+    if metadata is not None:
+        org.org_metadata = metadata
+    if values.get("name"):
+        org.normalized_name = values["name"].lower().strip()
+    for field, value in values.items():
+        if value is not None:
+            setattr(org, field, str(value) if field == "website" else value)
+    audit(db, user.id, "organization.company_details.updated", org.id)
+    db.commit()
+    return {"id": org.id, "name": org.name, "industry": org.industry, "location": org.location, "status": org.status, "contact_email": org.contact_email, "contact_phone": org.contact_phone, "website": org.website, "metadata": org.org_metadata or {}}
+
+
+@router.get("/company/list")
+def company_list(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    return {"items": [{"id": org.id, "name": org.name, "status": org.status, "industry": org.industry, "location": org.location}], "total": 1}
+
+
+@router.get("/company/deputed")
+def deputed_company_list(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    # Deputed companies in the legacy system are represented by local metadata;
+    # no cross-tenant lookup is permitted.
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    return {"items": [{"id": org.id, "name": org.name, "status": org.status, "details": (org.org_metadata or {}).get("deputed_company", {})}], "total": 1}
+
+
+@router.put("/company/deputed")
+def update_deputed_company_details(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    details = data.get("details")
+    if not isinstance(details, dict):
+        raise HTTPException(422, "details must be an object")
+    org.org_metadata = {**(org.org_metadata or {}), "deputed_company": details}
+    audit(db, user.id, "organization.deputed_company.updated", org.id, fields=list(details.keys()))
+    db.commit()
+    return {"organization_id": org.id, "deputed_company": details, "local_only": True}
+
+
+@router.get("/company/tabs")
+def company_tabs(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    metadata = org.org_metadata or {}
+    tabs = metadata.get("company_tabs") or ["details", "organization", "members", "employees", "compliance"]
+    return {"organization_id": org.id, "tabs": tabs}
+
+
+@router.put("/company/tabs")
+def update_company_tabs(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    tabs = data.get("tabs")
+    if not isinstance(tabs, list) or not all(isinstance(item, str) and item.strip() for item in tabs):
+        raise HTTPException(422, "tabs must be a non-empty list of names")
+    org.org_metadata = {**(org.org_metadata or {}), "company_tabs": tabs}
+    audit(db, user.id, "organization.company_tabs.updated", org.id, tab_count=len(tabs))
+    db.commit()
+    return {"organization_id": org.id, "tabs": tabs}
+
+
+@router.get("/company/client-id")
+def company_client_id(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    metadata = org.org_metadata or {}
+    return {"organization_id": org.id, "client_id": metadata.get("client_id", org.id), "company_code": metadata.get("company_code", "LOCAL")}
+
+
+@router.get("/company/connection-test")
+def company_connection_test(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    # The application is local-database-only: a successful session query is
+    # the complete diagnostic and never contacts a legacy/external database.
+    db.execute(select(m.Organization.id).where(m.Organization.id == org.id)).scalar_one()
+    return {"ok": True, "organization_id": org.id, "database": "local"}
+
+
+@router.get("/company/ess-log-history")
+def company_ess_log_history(limit: int = 100, user=Depends(require_permission("audit.read")), db=Depends(get_db)):
+    organization_id = organization_for(user)
+    rows = db.execute(
+        select(m.Audit, m.User.email)
+        .join(m.User, m.User.id == m.Audit.user_id)
+        .where(m.User.organization_id == organization_id)
+        .order_by(m.Audit.created_at.desc())
+        .limit(max(1, min(limit, 500)))
+    ).all()
+    return {"items": [{"id": row.id, "action": row.action, "target_id": row.target_id, "actor": email, "created_at": row.created_at.isoformat(), "metadata": row.detail or {}} for row, email in rows]}
+
+
+@router.get("/company/head-office")
+def company_head_office(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    return {"organization_id": org.id, "head_office": (org.org_metadata or {}).get("head_office", {})}
+
+
+@router.put("/company/head-office")
+def update_company_head_office(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+    org = db.get(m.Organization, organization_for(user))
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    head_office = data.get("head_office")
+    if not isinstance(head_office, dict):
+        raise HTTPException(422, "head_office must be an object")
+    org.org_metadata = {**(org.org_metadata or {}), "head_office": head_office}
+    audit(db, user.id, "organization.head_office.updated", org.id)
+    db.commit()
+    return {"organization_id": org.id, "head_office": head_office}
+
+
+@router.get("/lookup-values")
+def lookup_values(
+    vendor_id: int | None = None,
+    company_id: int | None = None,
+    statutory_financial_year: int | None = None,
+    user=Depends(require_permission("organizations.read")),
+    db=Depends(get_db),
+):
+    """Organization-scoped replacement for Emanage's LookupValues endpoint.
+
+    Legacy vendor/company identifiers are accepted for client compatibility but
+    never used as tenant selectors; the authenticated organization is authoritative.
+    """
+    org_id = organization_for(user)
+    units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id, m.OrganizationUnit.active.is_(True)).order_by(m.OrganizationUnit.name)).all()
+    positions = db.scalars(select(m.Position).where(m.Position.organization_id == org_id, m.Position.active.is_(True)).order_by(m.Position.title)).all()
+    employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)).all()
+    return {
+        "organization_id": org_id,
+        "vendor_id": vendor_id,
+        "company_id": company_id,
+        "statutory_financial_year": statutory_financial_year,
+        "units": [{"id": row.id, "code": row.code, "name": row.name, "unit_type": row.unit_type, "parent_id": row.parent_id} for row in units],
+        "positions": [{"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id} for row in positions],
+        "employees": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "unit_id": row.unit_id, "position_id": row.position_id} for row in employees],
+        "employment_types": ["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"],
+        "employee_statuses": ["ACTIVE", "INACTIVE", "ON_LEAVE", "EXITED"],
+    }
+
+
 @router.post("/units", status_code=201)
 def create_unit(
     data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
@@ -98,6 +266,7 @@ def members(user=Depends(require_permission("organizations.read")), db=Depends(g
                 "email": row.email,
                 "active": row.active,
                 "primary_role": get_user_primary_role(db, row.id),
+                "permissions": sorted(get_user_permissions(db, row.id)),
             }
             for row in rows
         ]
@@ -116,8 +285,8 @@ def assign_member_role(
     target = db.get(m.User, member_id)
     if not target or target.organization_id != org_id:
         raise HTTPException(404, "Organization member not found")
-    if data.role not in {"company_user", "agency_user"}:
-        raise HTTPException(422, "Organization managers may assign only company or agency roles")
+    if data.role not in {"company_user", "hr_admin", "employee", "manager"}:
+        raise HTTPException(422, "Only company roles may be assigned to organization members")
     role = assign_role_to_user(
         db, target.id, data.role, scope_type="organization", scope_id=org_id, is_primary=data.is_primary
     )
@@ -134,10 +303,10 @@ def remove_member_role(
     target = db.get(m.User, member_id)
     if not target or target.organization_id != org_id:
         raise HTTPException(404, "Organization member not found")
-    if role_name not in {"company_user", "agency_user"}:
-        raise HTTPException(422, "Organization managers may remove only company or agency roles")
-    if target.id == user.id and get_user_primary_role(db, target.id) == role_name:
-        raise HTTPException(409, "You cannot revoke your own primary organization role")
+    if role_name not in {"company_user", "hr_admin", "employee", "manager"}:
+        raise HTTPException(422, "Only company roles may be removed from organization members")
+    if target.id == user.id and role_name in {"company_user", "hr_admin", "employee", "manager"}:
+        raise HTTPException(409, "You cannot revoke your own organization role")
     try:
         removed = remove_role_from_user(db, target.id, role_name, "organization", org_id)
     except ValueError as exc:

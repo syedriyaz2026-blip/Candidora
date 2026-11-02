@@ -5,12 +5,13 @@ import type { Row } from "../api";
 
 export function AttendanceShiftPanel({ visible, employees }: { visible: boolean; employees: Row[] }) {
   const shifts = useQuery<{ items: Row[] }>(visible ? "/people/attendance/shifts" : "");
+  const plans = useQuery<{ items: Row[] }>(visible ? "/people/attendance/production-plans" : "");
   const [shift, setShift] = useState({ code: "", name: "", start_time: "09:00", end_time: "18:00" });
   const [assignment, setAssignment] = useState({ employee_id: "", shift_id: "", effective_from: "" });
   const { act } = useAction();
   if (!visible) return null;
   return <Panel title="Attendance shifts" subtitle="Create shifts and assign employees with effective dates.">
-    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/people/attendance/shifts", shift); setShift({ code: "", name: "", start_time: "09:00", end_time: "18:00" }); shifts.reload(); }, "Shift created"); }}>
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/people/attendance/shifts", shift); setShift({ code: "", name: "", start_time: "09:00", end_time: "18:00" }); shifts.reload(); plans.reload(); }, "Shift created"); }}>
       <input required aria-label="Shift code" placeholder="Code" value={shift.code} onChange={(event) => setShift({ ...shift, code: event.target.value })} />
       <input required aria-label="Shift name" placeholder="Shift name" value={shift.name} onChange={(event) => setShift({ ...shift, name: event.target.value })} />
       <input required type="time" aria-label="Shift start" value={shift.start_time} onChange={(event) => setShift({ ...shift, start_time: event.target.value })} />
@@ -23,6 +24,7 @@ export function AttendanceShiftPanel({ visible, employees }: { visible: boolean;
       <input required type="date" aria-label="Shift effective date" value={assignment.effective_from} onChange={(event) => setAssignment({ ...assignment, effective_from: event.target.value })} />
       <Button type="submit">Assign shift</Button>
     </form>
-    {shifts.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Hours</th><th>Status</th></tr></thead><tbody>{shifts.data.items.map((row) => <tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td>{row.start_time} – {row.end_time}</td><td><Badge>{row.active ? "ACTIVE" : "INACTIVE"}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No shifts" text="Create a shift before assigning employees." />}
+    {shifts.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Hours</th><th>Status</th><th /></tr></thead><tbody>{shifts.data.items.map((row) => <tr key={row.id}><td>{row.code}</td><td>{row.name}</td><td>{row.start_time} – {row.end_time}</td><td><Badge>{row.active ? "ACTIVE" : "INACTIVE"}</Badge></td><td><Button variant="ghost" onClick={() => act(async () => { await send(`/people/attendance/shifts/${row.id}`, undefined, "DELETE"); shifts.reload(); plans.reload(); }, "Shift archived")}>Archive</Button></td></tr>)}</tbody></table></div> : <Empty title="No shifts" text="Create a shift before assigning employees." />}
+    {plans.data?.items?.length ? <div className="list-row"><span>Production plans</span><Badge>{plans.data.items.length}</Badge></div> : null}
   </Panel>;
 }

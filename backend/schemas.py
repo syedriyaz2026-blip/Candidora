@@ -63,6 +63,30 @@ class EmployeeBenefitsInput(Input):
         return value
 
 
+class EmployeeAssetInput(Input):
+    employee_id: str
+    asset_code: str = Field(min_length=2, max_length=80)
+    asset_type: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=500)
+    issued_at: datetime
+
+
+class EmployeeProjectInput(Input):
+    employee_id: str
+    project_code: str = Field(min_length=2, max_length=80)
+    project_name: str = Field(min_length=2, max_length=160)
+    role: str = Field(default="", max_length=120)
+    starts_at: datetime
+    ends_at: datetime | None = None
+
+
+class EmployeeTransferInput(Input):
+    unit_id: str | None = None
+    position_id: str | None = None
+    effective_at: datetime
+    reason: str = Field(min_length=2, max_length=1000)
+
+
 class ItDeclarationInput(Input):
     financial_year: str = Field(pattern=r"^\d{4}-\d{2}$")
     tax_regime: Literal["OLD", "NEW"] = "OLD"
@@ -102,8 +126,33 @@ class StatutoryLocationInput(Input):
     active: bool = True
 
 
+class FormDefinitionInput(Input):
+    code: str = Field(min_length=2, max_length=60)
+    name: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    fields: list[dict] = Field(default_factory=list, max_length=100)
+    validations: dict = Field(default_factory=dict)
+    transitions: list[dict] = Field(default_factory=list, max_length=100)
+    active: bool = True
+
+
+class FormSubmissionInput(Input):
+    values: dict = Field(default_factory=dict)
+
+
+class FormTransitionInput(Input):
+    transition: str = Field(min_length=1, max_length=40)
+    note: str = Field(default="", max_length=1000)
+
+
 class EmployeeBulkImportInput(Input):
     rows: list[EmployeeInput] = Field(min_length=1, max_length=1000)
+    dry_run: bool = True
+
+
+class EmployeeSpreadsheetImportInput(Input):
+    file_name: str = Field(min_length=1, max_length=255)
+    base64_data: str = Field(min_length=1)
     dry_run: bool = True
 
 
@@ -177,6 +226,14 @@ class LeavePolicyInput(Input):
     year_end_action: Literal["EXPIRE", "CARRY_FORWARD"] = "EXPIRE"
 
 
+class LeaveGrantInput(Input):
+    employee_id: str
+    policy_id: str
+    grant_year: int = Field(ge=2000, le=2200)
+    days: float = Field(gt=0, le=366)
+    reason: str = Field(default="", max_length=1000)
+
+
 class PayrollRunInput(Input):
     period_start: datetime
     period_end: datetime
@@ -209,9 +266,31 @@ class PayrollAdvanceInput(Input):
     note: str = Field(default="", max_length=2000)
 
 
+class PayrollLoanInput(Input):
+    employee_id: str
+    principal: float = Field(gt=0)
+    installments: int = Field(default=1, ge=1, le=120)
+    interest_rate: float = Field(default=0, ge=0, le=100)
+    note: str = Field(default="", max_length=2000)
+
+
+class PayrollServiceEnablementInput(Input):
+    employee_id: str
+    enabled: bool
+
+
 class PayrollAdjustmentInput(Input):
     employee_id: str
-    adjustment_type: Literal["ARREAR", "REIMBURSEMENT", "LOP", "OVERRIDE"]
+    adjustment_type: Literal["ARREAR", "REIMBURSEMENT", "FLEXI_ALLOCATION", "LOP", "OVERRIDE"]
+    amount: float = Field(ge=0)
+    period_year: int = Field(ge=2000, le=2100)
+    period_month: int = Field(ge=1, le=12)
+    note: str = Field(default="", max_length=2000)
+
+
+class FlexiAllocationInput(Input):
+    employee_id: str
+    component: str = Field(min_length=2, max_length=120)
     amount: float = Field(ge=0)
     period_year: int = Field(ge=2000, le=2100)
     period_month: int = Field(ge=1, le=12)
@@ -250,6 +329,10 @@ class ExitCaseInput(Input):
         return self
 
 
+class RelievingLetterInput(Input):
+    note: str = Field(default="", max_length=1000)
+
+
 class EmployeeDocumentInput(Input):
     document_type: str = Field(min_length=2, max_length=50)
     storage_key: str = Field(min_length=1, max_length=255)
@@ -278,7 +361,7 @@ class EmployeeDocumentUpdateInput(Input):
 
 
 class StatutoryConfigurationInput(Input):
-    config_type: Literal["ESTABLISHMENT", "LAW", "ACT", "FORM", "LOCATION", "HOLIDAY"]
+    config_type: Literal["ESTABLISHMENT", "LAW", "ACT", "FORM", "LOCATION", "HOLIDAY", "HIERARCHY", "UPLOAD_TEMPLATE", "REGISTER", "REPORT"]
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=2, max_length=200)
     state: str = Field(default="ALL", max_length=80)
@@ -297,6 +380,18 @@ class StatutoryHolidayInput(Input):
         if self.holiday_date.tzinfo is None:
             raise ValueError("Holiday date must include a timezone")
         return self
+
+
+class StatutoryFinancialYearInput(Input):
+    start_year: int = Field(ge=2000, le=2100)
+    label: str = Field(default="", max_length=30)
+    active: bool = True
+
+
+class StatutoryLocationExclusionInput(Input):
+    location_id: str = Field(min_length=1, max_length=80)
+    excluded: bool = True
+    reason: str = Field(default="", max_length=500)
 
 
 class HraCalculationInput(Input):
@@ -364,6 +459,12 @@ class PfPortalCredentialInput(Input):
     password: str = Field(min_length=1, max_length=500)
 
 
+class PfClientInputConversionInput(Input):
+    file_name: str = Field(min_length=1, max_length=180)
+    file_base64: str = Field(min_length=1)
+    column_mapping: dict[str, str] = Field(default_factory=dict)
+
+
 class EmployeeStatutoryProfileInput(Input):
     uan: str = Field(default="", max_length=30)
     pf_number: str = Field(default="", max_length=40)
@@ -407,6 +508,11 @@ class EmployeeConfirmationInput(Input):
         if self.recommendation == "CONFIRM" and self.rating is None:
             raise ValueError("A rating is required for confirmation")
         return self
+
+
+class ConfirmationLetterInput(Input):
+    letter_type: Literal["CONFIRMATION", "FINAL_CONFIRMATION"]
+    note: str = Field(default="", max_length=1000)
 
 
 class AttendanceInput(Input):
@@ -457,10 +563,30 @@ class EmployeeShiftAssignmentInput(Input):
         return self
 
 
+class EmployeeShiftCopyInput(Input):
+    source_employee_id: str
+    target_employee_id: str
+    effective_from: datetime
+
+
 class AttendanceRegularizationInput(Input):
     requested_status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"]
     requested_hours: float = Field(default=0, ge=0, le=24)
     reason: str = Field(min_length=2, max_length=1000)
+
+
+class AttendanceUpdateInput(Input):
+    status: Literal["PRESENT", "ABSENT", "LEAVE", "HOLIDAY", "HALF_DAY"]
+    hours: float = Field(default=0, ge=0, le=24)
+    note: str = Field(default="", max_length=1000)
+
+
+class TimeTrackerInput(Input):
+    work_date: datetime
+    start_at: datetime
+    end_at: datetime | None = None
+    description: str = Field(default="", max_length=1000)
+    hours: float = Field(default=0, ge=0, le=24)
 
 
 class WorkforceMonitoringPolicyInput(Input):
@@ -1206,7 +1332,7 @@ class AdminUserCreate(Input):
     email: EmailStr
     name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=10, max_length=128)
-    role: str = Field(pattern=r"^(super_admin|admin|company_user|agency_user)$")
+    role: str = Field(pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
     organization_id: str | None = None
     agency_id: str | None = None
     active: bool = True
@@ -1217,7 +1343,7 @@ class AdminUserUpdate(Input):
     email: EmailStr | None = None
     active: bool | None = None
     organization_id: str | None = None
-    role: str | None = Field(default=None, pattern=r"^(super_admin|admin|company_user|agency_user)$")
+    role: str | None = Field(default=None, pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
 
 
 class AdminPasswordReset(Input):
@@ -1225,7 +1351,7 @@ class AdminPasswordReset(Input):
 
 
 class AdminUserRoleAssign(Input):
-    role: str = Field(pattern=r"^(super_admin|admin|company_user|agency_user)$")
+    role: str = Field(pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
     scope_type: str | None = Field(default=None, pattern=r"^(organization|agency)$")
     scope_id: str | None = None
     is_primary: bool = False
@@ -1358,3 +1484,7 @@ class PaymentCreate(Input):
     currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     payment_method: str = Field(min_length=2, max_length=50)
     transaction_id: str | None = None
+
+
+class BirthdayWishInput(Input):
+    message: str = Field(min_length=1, max_length=500)

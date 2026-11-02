@@ -14,6 +14,7 @@ from backend import models as m
 from backend.config import settings
 from backend.db import Base
 from backend.main import app
+from backend.security import password_hasher
 from tests.conftest import register
 from workers.runner import execute_task
 
@@ -343,6 +344,38 @@ def test_notifications_preferences_dashboard_admin_and_summary(api, user, db):
     db.commit()
     result = api.get("/api/admin")
     assert result.status_code == 200 and "password_hash" not in result.text
+
+
+def test_admin_menu_configuration_is_local_and_rbac_backed(api, user, db):
+    admin = db.get(m.User, user["id"])
+    admin.is_admin = True
+    organization = m.Organization(name="Menu organization", normalized_name="menu-organization")
+    db.add(organization)
+    db.flush()
+    admin.organization_id = organization.id
+    db.commit()
+    saved = api.put("/api/admin/menu-config", json={"items": [{"key": "custom_reports", "label": "Custom reports", "route": "/reports"}]})
+    assert saved.status_code == 200, saved.text
+    menu = api.get("/api/admin/menu")
+    assert menu.status_code == 200
+    assert menu.json()["custom_items"][0]["key"] == "custom_reports"
+
+
+def test_admin_password_recovery_links_never_export_plaintext_passwords(api, user, db):
+    admin = db.get(m.User, user["id"])
+    admin.is_admin = True
+    organization = m.Organization(name="Recovery organization", normalized_name="recovery-organization")
+    db.add(organization)
+    db.flush()
+    admin.organization_id = organization.id
+    target = m.User(email="target@example.com", name="Target", password_hash=password_hasher.hash("Initial-password-31415!"), organization_id=organization.id)
+    db.add(target)
+    db.commit()
+    response = api.post("/api/admin/users/password-recovery-links", json={"user_ids": [target.id]})
+    assert response.status_code == 200, response.text
+    assert response.json()["plaintext_passwords"] is False
+    notice = db.scalar(select(m.Notification).where(m.Notification.user_id == target.id, m.Notification.category == "account"))
+    assert notice and "/reset-password?token=" in notice.href
 
 
 def test_notification_deduplication_and_pagination(api, user, db):

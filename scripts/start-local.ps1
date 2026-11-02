@@ -16,17 +16,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Configured MySQL instance is not available.' }
 & $pythonExe -m alembic upgrade head
 if ($LASTEXITCODE -ne 0) { throw 'Migration failed.' }
 if ($Seed) { & $pythonExe -m backend.seed }
-foreach ($port in @(8177, 5177)) {
+foreach ($port in @(28777, 28778)) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
         throw "Port $port is already in use. Existing processes have been left untouched."
     }
 }
-$apiProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','uvicorn','backend.main:app','--host','127.0.0.1','--port','8177','--no-access-log' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput '.runtime\api.log' -RedirectStandardError '.runtime\api-error.log'
+$apiProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','uvicorn','backend.main:app','--host','127.0.0.1','--port','28777','--no-access-log' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput '.runtime\api.log' -RedirectStandardError '.runtime\api-error.log'
 $workerProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','workers.runner' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput '.runtime\worker.log' -RedirectStandardError '.runtime\worker-error.log'
 $schedulerProcess = Start-Process -FilePath $pythonExe -ArgumentList '-m','scheduler.service','--local' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput '.runtime\scheduler.log' -RedirectStandardError '.runtime\scheduler-error.log'
 $nodeExe = (Get-Command node).Source
 $viteFile = Join-Path $projectRoot 'frontend\node_modules\vite\bin\vite.js'
-$uiProcess = Start-Process -FilePath $nodeExe -ArgumentList $viteFile,'--host','127.0.0.1','--port','5177','--strictPort' -WorkingDirectory (Join-Path $projectRoot 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $projectRoot '.runtime\frontend.log') -RedirectStandardError (Join-Path $projectRoot '.runtime\frontend-error.log')
+$uiProcess = Start-Process -FilePath $nodeExe -ArgumentList $viteFile,'--host','127.0.0.1','--port','28778','--strictPort' -WorkingDirectory (Join-Path $projectRoot 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $projectRoot '.runtime\frontend.log') -RedirectStandardError (Join-Path $projectRoot '.runtime\frontend-error.log')
 Write-Host "Started local services: API $($apiProcess.Id), worker $($workerProcess.Id), scheduler $($schedulerProcess.Id), frontend $($uiProcess.Id)."
-Write-Host 'Open http://localhost:5177. Logs are in D:\JOB_AGENT\.runtime.'
+Write-Host 'Open http://localhost:28778. API: http://127.0.0.1:28777. Logs are in D:\JOB_AGENT\.runtime.'
 Write-Host 'This local runner uses the database configured in .env and a direct database worker. Docker uses Celery + Redis.'

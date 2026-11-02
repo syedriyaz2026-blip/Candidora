@@ -1,0 +1,15 @@
+import { useState } from "react";
+import { send } from "../api";
+import { Badge, Button, Empty, Panel, useAction, useQuery } from "../ui";
+import type { Row } from "../api";
+
+export function PayrollLoanPanel({ visible, employees }: { visible: boolean; employees: Row[] }) {
+  const loans = useQuery<{ items: Row[] }>(visible ? "/people/payroll/loans" : "");
+  const [form, setForm] = useState({ employee_id: "", principal: "", installments: "1", interest_rate: "0", note: "" });
+  const { act } = useAction();
+  if (!visible) return null;
+  return <Panel title="Payroll loans" subtitle="Record employee loans and route them through approval.">
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/people/payroll/loans", { ...form, principal: Number(form.principal), installments: Number(form.installments), interest_rate: Number(form.interest_rate) }); setForm({ ...form, principal: "", note: "" }); loans.reload(); }, "Payroll loan created"); }}><select required aria-label="Loan employee" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((x) => <option key={x.id} value={x.id}>{x.employee_number}</option>)}</select><input required type="number" min="0.01" step="0.01" aria-label="Loan principal" placeholder="Principal" value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value })} /><input type="number" min="1" max="120" aria-label="Loan installments" value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} /><input type="number" min="0" max="100" step="0.01" aria-label="Loan interest rate" value={form.interest_rate} onChange={(e) => setForm({ ...form, interest_rate: e.target.value })} /><input aria-label="Loan note" placeholder="Note" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /><Button type="submit">Add loan</Button></form>
+    {loans.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Principal</th><th>Rate</th><th>Outstanding</th><th>Status</th><th /></tr></thead><tbody>{loans.data.items.map((row) => <tr key={row.id}><td>{row.employee_id}</td><td>{row.principal}</td><td>{row.interest_rate}%</td><td>{row.outstanding}</td><td><Badge>{row.status}</Badge></td><td>{row.status === "PENDING" && <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/people/payroll/loans/${row.id}/decision`, { decision: "APPROVED", note: "Approved by HR" }); loans.reload(); }, "Loan approved")}>Approve</Button><Button variant="ghost" onClick={() => act(async () => { await send(`/people/payroll/loans/${row.id}/decision`, { decision: "REJECTED", note: "Rejected by HR" }); loans.reload(); }, "Loan rejected")}>Reject</Button></div>}</td></tr>)}</tbody></table></div> : <Empty title="No payroll loans" text="Create a loan request for an employee when required." />}
+  </Panel>;
+}

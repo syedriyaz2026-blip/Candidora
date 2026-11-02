@@ -10,6 +10,7 @@ export function EmployeeConfirmationPanel({ visible }: { visible: boolean }) {
   const [recommendation, setRecommendation] = useState("CONFIRM");
   const [note, setNote] = useState("");
   const { act } = useAction();
+  const report = useQuery<{ total_employees: number; decisions: Record<string, number>; letters_released: number }>(visible ? "/people/confirmation/report" : "");
   if (!visible) return null;
   const onboarding = (employees.data?.items || []).filter((row) => row.status === "ONBOARDING");
   return <Panel title="Employee confirmation" subtitle="Submit an onboarding evaluation for independent HR approval.">
@@ -21,7 +22,7 @@ export function EmployeeConfirmationPanel({ visible }: { visible: boolean }) {
         <input aria-label="Confirmation note" placeholder="Evaluation note" value={note} onChange={(event) => setNote(event.target.value)} />
         <Button type="submit">Submit for approval</Button>
       </form>
-      <div className="list-row"><span>Employees awaiting confirmation</span><Badge>{onboarding.length}</Badge></div>
+      <div className="list-row"><span>Employees awaiting confirmation</span><Badge>{onboarding.length}</Badge></div>{report.data && <div className="list-row"><span>Decision summary</span><Badge>{Object.entries(report.data.decisions).map(([key, value]) => `${key}: ${value}`).join(" · ")} · Letters: {report.data.letters_released}</Badge></div>}{employees.data?.items?.filter((row) => row.confirmation_decision === "CONFIRM").map((row) => <div className="list-row" key={`letter-${row.id}`}><span>{row.employee_number} · Confirmation letter</span><Button onClick={() => act(async () => { await send(`/people/employees/${row.id}/confirmation/letters/release`, { letter_type: "CONFIRMATION", note: "Released from HR command center" }); employees.reload(); report.reload(); }, "Confirmation letter released")}>Release letter</Button></div>)}
     </> : <Empty title="No onboarding employees" text="Employees will appear here after onboarding records are created." />}
   </Panel>;
 }

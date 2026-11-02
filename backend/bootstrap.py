@@ -22,7 +22,7 @@ def main():
     database = (
         "sqlite:///.runtime/dev.db"
         if args.sqlite
-        else (f"mysql+pymysql://jobagent:{password}@127.0.0.1:13367/jobagent?charset=utf8mb4")
+        else (f"mysql+pymysql://jobagent:{password}@127.0.0.1:28779/jobagent?charset=utf8mb4")
     )
     values = {
         "APP_ENV": "development",
@@ -33,8 +33,8 @@ def main():
         "MYSQL_USER": "jobagent",
         "MYSQL_PASSWORD": password,
         "MYSQL_ROOT_PASSWORD": secrets.token_urlsafe(24),
-        "REDIS_URL": "redis://127.0.0.1:16387/0",
-        "FRONTEND_ORIGIN": "http://localhost:5177",
+        "REDIS_URL": "redis://127.0.0.1:28780/0",
+        "FRONTEND_ORIGIN": "http://localhost:28778",
         "COOKIE_SECURE": "false",
     }
     with target.open("x", encoding="utf-8") as output:

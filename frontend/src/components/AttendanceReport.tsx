@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { Empty, Panel, useQuery } from "../ui";
 
-type Report = { attendance_status: Record<string, { records: number; hours: number }> };
+type Report = { items: { id: string; employee_number: string; work_date: string; status: string; hours: number; source: string }[] };
 
 export function AttendanceReport({ visible }: { visible: boolean }) {
-  const report = useQuery<Report>(visible ? "/people/reports/workforce" : "");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const report = useQuery<Report>(visible ? `/people/reports/attendance${from || to ? `?${from ? `from_date=${from}` : ""}${from && to ? "&" : ""}${to ? `to_date=${to}` : ""}` : ""}` : "");
   if (!visible) return null;
-  const entries = Object.entries(report.data?.attendance_status || {});
-  return <Panel title="Attendance analytics" subtitle="Recorded attendance volume and hours by status for this organization.">{entries.length ? <div className="table-wrap"><table><thead><tr><th>Status</th><th>Records</th><th>Hours</th></tr></thead><tbody>{entries.map(([status, value]) => <tr key={status}><td>{status}</td><td>{value.records}</td><td>{value.hours}</td></tr>)}</tbody></table></div> : <Empty title="No attendance analytics" text="Attendance records will appear here after they are recorded." />}</Panel>;
+  const query = `${from ? `from_date=${from}` : ""}${from && to ? "&" : ""}${to ? `to_date=${to}` : ""}`;
+  return <Panel title="Attendance report" subtitle="Filter organization-scoped attendance records by reporting period."><div className="inline-actions"><label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label><a className="button ghost" href={`/api/people/reports/attendance/export${query ? `?${query}` : ""}`}>Export CSV</a></div>{report.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>Hours</th><th>Source</th></tr></thead><tbody>{report.data.items.map((row) => <tr key={row.id}><td>{row.employee_number}</td><td>{new Date(row.work_date).toLocaleDateString()}</td><td>{row.status}</td><td>{row.hours}</td><td>{row.source}</td></tr>)}</tbody></table></div> : <Empty title="No attendance records" text="Attendance records will appear here after they are recorded." />}</Panel>;
 }

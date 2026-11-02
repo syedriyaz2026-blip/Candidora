@@ -144,6 +144,30 @@ class EmployeeDocument(Record, Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class EmployeeAsset(Record, Base):
+    __tablename__ = "employee_assets"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    asset_code: Mapped[str] = mapped_column(String(80), index=True)
+    asset_type: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    issued_at: Mapped[datetime] = mapped_column(Timestamp)
+    returned_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="ISSUED", index=True)
+
+
+class EmployeeProject(Record, Base):
+    __tablename__ = "employee_projects"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    project_code: Mapped[str] = mapped_column(String(80), index=True)
+    project_name: Mapped[str] = mapped_column(String(160))
+    role: Mapped[str] = mapped_column(String(120), default="")
+    starts_at: Mapped[datetime] = mapped_column(Timestamp)
+    ends_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+
+
 class StatutoryConfiguration(Record, Base):
     __tablename__ = "statutory_configurations"
     __table_args__ = (UniqueConstraint("organization_id", "config_type", "code"),)
@@ -175,6 +199,29 @@ class StatutoryLocation(Record, Base):
     state: Mapped[str] = mapped_column(String(80), default="")
     address: Mapped[str] = mapped_column(String(500), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class FormDefinition(Record, Base):
+    __tablename__ = "form_definitions"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    validations: Mapped[dict] = mapped_column(JSON, default=dict)
+    transitions: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class FormSubmission(Record, Base):
+    __tablename__ = "form_submissions"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    form_id: Mapped[str] = mapped_column(ForeignKey("form_definitions.id", ondelete="CASCADE"), index=True)
+    values: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(40), default="SUBMITTED", index=True)
+    submitted_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
 
 
 class PfMonthlyBatch(Record, Base):
@@ -260,6 +307,31 @@ class LeaveRequest(Record, Base):
     end_date: Mapped[datetime] = mapped_column(Timestamp)
     days: Mapped[float] = mapped_column(Float)
     reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class LeaveGrant(Record, Base):
+    __tablename__ = "leave_grants"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("leave_policies.id", ondelete="RESTRICT"), index=True)
+    grant_year: Mapped[int] = mapped_column(Integer, index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    days: Mapped[float] = mapped_column(Float)
+
+
+class LeaveEncashment(Record, Base):
+    __tablename__ = "leave_encashments"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("leave_policies.id", ondelete="RESTRICT"), index=True)
+    leave_year: Mapped[int] = mapped_column(Integer, index=True)
+    days: Mapped[float] = mapped_column(Float)
+    daily_rate: Mapped[float] = mapped_column(Float, default=0)
+    amount: Mapped[float] = mapped_column(Float, default=0)
     status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
     decided_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decision_note: Mapped[str] = mapped_column(Text, default="")
@@ -373,6 +445,18 @@ class PayrollAdvance(Record, Base):
     installments: Mapped[int] = mapped_column(Integer, default=1)
     outstanding: Mapped[float] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class PayrollLoan(Record, Base):
+    __tablename__ = "payroll_loans"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    principal: Mapped[float] = mapped_column(Float)
+    installments: Mapped[int] = mapped_column(Integer, default=1)
+    interest_rate: Mapped[float] = mapped_column(Float, default=0)
+    outstanding: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
     note: Mapped[str] = mapped_column(Text, default="")
 
 

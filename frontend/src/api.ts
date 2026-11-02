@@ -145,13 +145,13 @@ export const adminApi = {
 export function hasPermission(user: User | null, permission: string): boolean {
   if (!user) return false;
   if (user.permissions && user.permissions.includes(permission)) return true;
-  if (user.primary_role === "super_admin") return true;
+  if (hasRole(user, "super_admin")) return true;
   return false;
 }
 
 export function hasAnyPermission(user: User | null, permissions: string[]): boolean {
   if (!user) return false;
-  if (user.primary_role === "super_admin") return true;
+  if (hasRole(user, "super_admin")) return true;
   if (user.permissions) {
     return permissions.some(p => user.permissions!.includes(p));
   }
@@ -160,8 +160,7 @@ export function hasAnyPermission(user: User | null, permissions: string[]): bool
 
 export function hasRole(user: User | null, role: string): boolean {
   if (!user) return false;
-  if (user.primary_role === role) return true;
-  return false;
+  return user.primary_role === role || user.role === role;
 }
 
 export function isSuperAdmin(user: User | null): boolean {
@@ -173,11 +172,15 @@ export function isAdmin(user: User | null): boolean {
 }
 
 export function isCompanyUser(user: User | null): boolean {
-  return hasRole(user, "company_user") || hasRole(user, "manager") || isAdmin(user);
+  return hasRole(user, "company_user") || hasRole(user, "company_admin") || hasRole(user, "hr_admin") || hasRole(user, "manager") || isAdmin(user);
+}
+
+export function isEmployee(user: User | null): boolean {
+  return hasRole(user, "employee");
 }
 
 export function isAgencyUser(user: User | null): boolean {
-  return hasRole(user, "agency_user") || isAdmin(user);
+  return hasRole(user, "agency_user") || hasRole(user, "agency_admin") || hasRole(user, "agency_recruiter") || isAdmin(user);
 }
 
 export const aiApi = {

@@ -17,10 +17,10 @@ class Settings(BaseSettings):
     db_pool_timeout: int = Field(default=30, ge=1, le=300)
     db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
     db_echo: bool = False
-    redis_url: str = "redis://127.0.0.1:16387/0"
+    redis_url: str = "redis://127.0.0.1:28780/0"
     jwt_secret: str
     encryption_key: str
-    frontend_origin: str = "http://localhost:5177"
+    frontend_origin: str = "http://localhost:28778"
     cookie_secure: bool = False
     storage_path: Path = ROOT / ".runtime/uploads"
     storage_backend: str = "local"
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     rate_limit_default: int = 100
     rate_limit_window: int = 60
     rate_limit_burst: int = 20
-    rate_limit_storage_uri: str = "memory://"
+    rate_limit_storage_uri: str = "redis://127.0.0.1:28780/0"
     require_admin_mfa: bool = False
     api_gateway_enabled: bool = False
     api_gateway_host: str = ""

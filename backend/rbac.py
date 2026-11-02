@@ -22,6 +22,21 @@ SYSTEM_ROLES = {
         "description": "End user belonging to an organization",
         "is_system": True,
     },
+    "company_admin": {
+        "display_name": "Company Administrator",
+        "description": "Organization administrator who manages company HR users and employee processes",
+        "is_system": True,
+    },
+    "hr_admin": {
+        "display_name": "HR Administrator",
+        "description": "Organization-scoped HR administrator for employee lifecycle and people operations",
+        "is_system": True,
+    },
+    "employee": {
+        "display_name": "Employee",
+        "description": "Employee self-service access limited to the linked employee profile",
+        "is_system": True,
+    },
     "manager": {
         "display_name": "Manager",
         "description": "Organization-scoped manager with authorized team visibility",
@@ -30,6 +45,16 @@ SYSTEM_ROLES = {
     "agency_user": {
         "display_name": "Agency User",
         "description": "User belonging to an agency with permissions on assigned companies",
+        "is_system": True,
+    },
+    "agency_admin": {
+        "display_name": "Agency Administrator",
+        "description": "Agency administrator who manages agency users and recruitment operations",
+        "is_system": True,
+    },
+    "agency_recruiter": {
+        "display_name": "Agency Recruiter",
+        "description": "Agency recruiter who works on assigned recruitment pipelines",
         "is_system": True,
     },
     "candidate": {
@@ -126,6 +151,18 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+        "employees.read",
+        "employees.manage",
+        "organization.manage",
+        "documents.read",
+        "documents.manage",
+        "leave.read",
+        "leave.manage",
+        "payroll.read",
+        "payroll.manage",
+        "performance.manage",
+        "exit.manage",
+        "approvals.manage",
     ],
     "company_user": [
         "uploads.create",
@@ -154,6 +191,24 @@ ROLE_PERMISSIONS = {
         "exit.manage",
         "approvals.manage",
     ],
+    "company_admin": [
+        "users.create", "users.read", "users.update", "users.reset_password", "users.manage_roles",
+        "organizations.read", "organizations.update", "reports.read", "reports.generate", "audit.read",
+        "audit.export", "notifications.read", "profile.read", "profile.update", "settings.read",
+        "employees.read", "employees.manage", "organization.manage", "documents.read", "documents.manage",
+        "leave.read", "leave.manage", "payroll.read", "payroll.manage", "performance.manage",
+        "exit.manage", "approvals.manage", "jobs.read", "applications.read", "applications.manage",
+    ],
+    "hr_admin": [
+        "users.read", "users.update", "organizations.read", "reports.read", "audit.read", "notifications.read",
+        "profile.read", "profile.update", "settings.read", "employees.read", "employees.manage",
+        "organization.manage", "documents.read", "documents.manage", "leave.read", "leave.manage",
+        "payroll.read", "payroll.manage", "performance.manage", "exit.manage", "approvals.manage",
+    ],
+    "employee": [
+        "profile.read", "profile.update", "notifications.read", "employees.read", "documents.read",
+        "leave.read", "payroll.read",
+    ],
     "manager": [
         "organizations.read",
         "employees.read",
@@ -178,6 +233,18 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+    ],
+    "agency_admin": [
+        "users.create", "users.read", "users.update", "users.reset_password", "users.manage_roles",
+        "agencies.read", "agencies.update", "jobs.read", "jobs.create", "jobs.update", "jobs.publish",
+        "applications.read", "applications.update", "applications.manage", "uploads.create", "uploads.read",
+        "reports.read", "reports.generate", "notifications.read", "notifications.manage", "profile.read",
+        "profile.update", "settings.read",
+    ],
+    "agency_recruiter": [
+        "jobs.read", "jobs.create", "jobs.update", "applications.read", "applications.update",
+        "uploads.create", "uploads.read", "reports.read", "notifications.read", "profile.read",
+        "profile.update", "settings.read",
     ],
     "candidate": [
         "jobs.read",

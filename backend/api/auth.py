@@ -24,18 +24,13 @@ from backend.security import (
     make_session,
     password_hasher,
     public,
+    recovery_digest,
+    TOKEN_AUDIENCE,
+    TOKEN_ISSUER,
 )
 from backend.services import notify, quota
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
-TOKEN_ISSUER = "job-agent"
-TOKEN_AUDIENCE = "job-agent-auth"
-
-
-def recovery_digest(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
 def verification_token(user):
     return jwt.encode(
         {
@@ -66,10 +61,10 @@ def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
 
 def get_default_role_for_registration(account_type: str) -> str:
     if account_type == "agency":
-        return "agency_user"
+        return "agency_admin"
     if account_type == "candidate":
         return "candidate"
-    return "company_user"
+    return "company_admin"
 
 
 @router.post("/register", status_code=201)
@@ -176,6 +171,40 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     )
     db.commit()
     return {"user": public(user), "csrf": session.csrf}
+
+
+@router.post("/otp/request")
+def request_ess_otp(data: dict, request: Request, db=Depends(get_db)):
+    """Issue a short-lived ESS sign-in code through the local notification channel."""
+    check_auth_rate(db, request)
+    email = str(data.get("email") or "").lower().strip()
+    user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
+    if user:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "ess_otp"))
+        if not row:
+            row = m.SystemSetting(user_id=user.id, key="ess_otp")
+            db.add(row)
+        row.value = {"digest": hashlib.sha256(code.encode()).hexdigest(), "expires_at": m.utcnow().timestamp() + 300}
+        notify(db, user.id, "Your Candidora ESS sign-in code", f"Your one-time sign-in code is {code}. It expires in five minutes.", "/self-service", "account")
+        audit(db, user.id, "auth.ess_otp.requested", user.id)
+    db.commit()
+    return {"ok": True, "message": "If that account exists, a sign-in code was sent through the local notification channel.", "local_only": True}
+
+
+@router.post("/otp/sign-in")
+def ess_otp_sign_in(data: dict, response: Response, db=Depends(get_db)):
+    email = str(data.get("email") or "").lower().strip()
+    code = str(data.get("code") or "").strip()
+    user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
+    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == (user.id if user else ""), m.SystemSetting.key == "ess_otp")) if user else None
+    if not user or not row or row.value.get("expires_at", 0) < m.utcnow().timestamp() or not secrets.compare_digest(row.value.get("digest", ""), hashlib.sha256(code.encode()).hexdigest()):
+        raise HTTPException(401, "The ESS sign-in code is invalid or expired")
+    row.value = {"used": True, "used_at": m.utcnow().isoformat()}
+    session = make_session(db, user, response)
+    audit(db, user.id, "auth.ess_otp.signed_in", session.id)
+    db.commit()
+    return {"user": public(user), "csrf": session.csrf, "local_only": True}
 
 
 @router.post("/password/recovery")

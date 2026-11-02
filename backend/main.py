@@ -28,6 +28,8 @@ from backend.api import (
     people,
     resources,
     statutory,
+    forms,
+    vendor_audit,
     webhooks,
 )
 from backend.api_gateway import limiter, rate_limit_exceeded_handler
@@ -81,6 +83,10 @@ for router in (
     billing.router,
     webhooks.router,
     statutory.router,
+    statutory.legacy_compliance_router,
+    statutory.legacy_configuration_router,
+    forms.router,
+    vendor_audit.router,
 ):
     app.include_router(router)
 app.include_router(oauth_router)

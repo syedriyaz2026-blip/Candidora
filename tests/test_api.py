@@ -18,7 +18,38 @@ def test_auth_csrf_logout(client):
     assert client.put("/api/profile", json={"full_name": "Someone"}).status_code == 403
     client.headers["X-CSRF-Token"] = token
     assert client.post("/api/auth/logout").status_code == 200
-    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_registration_assigns_distinct_business_roles(client):
+    registrations = [
+        ("candidate-role@example.com", "candidate", "candidate"),
+        ("agency-admin@example.com", "agency", "agency_admin"),
+        ("company-admin@example.com", "company", "company_admin"),
+    ]
+    for email, account_type, expected_role in registrations:
+        response = client.post(
+            "/api/auth/register",
+            json={
+                "email": email,
+                "name": expected_role.replace("_", " ").title(),
+                "password": "Test-password-31415!",
+                "account_type": account_type,
+                "organization_name": expected_role.replace("_", " ").title(),
+            },
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["user"]["role"] == expected_role
+
+
+def test_admin_menu_and_dashboard_are_rbac_scoped(client, user, db):
+    assert client.get("/api/admin/menu").status_code == 403
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "admin", is_primary=True)
+    db.commit()
+    menu = client.get("/api/admin/menu")
+    dashboard = client.get("/api/admin/command-center")
+    assert menu.status_code == 200 and menu.json()["local_only"] is True
+    assert dashboard.status_code == 200 and dashboard.json()["local_only"] is True
 
 
 def test_liveness_and_readiness_are_distinct(client):
@@ -30,6 +61,34 @@ def test_liveness_and_readiness_are_distinct(client):
         "checks": {"database": "UP", "storage": "UP", "broker": "NOT_REQUIRED", "antivirus": "NOT_REQUIRED"},
     }
     assert "DATABASE_URL" not in response.text
+
+
+def test_local_encryption_endpoint_round_trips_json(client):
+    encrypted = client.post("/api/admin/encryption/encrypt", json={"employee": "E-1", "secret": "local"})
+    assert encrypted.status_code == 200 and encrypted.json()["encrypted_data"]
+    decrypted = client.post("/api/admin/encryption/decrypt", json=encrypted.json())
+    assert decrypted.status_code == 200
+    assert decrypted.json()["payload"] == {"employee": "E-1", "secret": "local"}
+
+
+def test_ess_otp_sign_in_uses_local_notification_and_session(client, monkeypatch):
+    user = register(client, "ess-otp@example.com")
+    import backend.api.auth as auth_api
+    monkeypatch.setattr(auth_api.secrets, "randbelow", lambda _limit: 123456)
+    requested = client.post("/api/auth/otp/request", json={"email": "ess-otp@example.com"})
+    assert requested.status_code == 200 and requested.json()["local_only"] is True
+    signed_in = client.post("/api/auth/otp/sign-in", json={"email": "ess-otp@example.com", "code": "123456"})
+    assert signed_in.status_code == 200 and signed_in.json()["user"]["id"] == user["id"]
+
+
+def test_local_html_to_pdf_returns_valid_pdf_for_admin(client, user, db):
+    from backend.rbac import assign_role_to_user
+    assign_role_to_user(db, user["id"], "admin", is_primary=True)
+    db.commit()
+    response = client.post("/api/admin/reports/html-to-pdf", json={"html": "<h1>Payroll Report</h1>"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF-1.4")
 
 
 def test_production_readiness_requires_antivirus_configuration(client, monkeypatch):

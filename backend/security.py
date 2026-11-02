@@ -23,6 +23,12 @@ from backend.rbac import (
 )
 
 password_hasher = PasswordHash.recommended()
+TOKEN_ISSUER = "job-agent"
+TOKEN_AUDIENCE = "job-agent-auth"
+
+
+def recovery_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 DUMMY_HASH = password_hasher.hash("not-a-real-user-password")
 
 
@@ -165,6 +171,8 @@ def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_d
 def company_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     if not (
         user_has_role(db, user.id, "company_user")
+        or user_has_role(db, user.id, "company_admin")
+        or user_has_role(db, user.id, "hr_admin")
         or user_has_role(db, user.id, "manager")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
@@ -183,6 +191,9 @@ def workspace_user(user: User = Depends(current_user), db: DBSession = Depends(g
         user.account_type == "candidate"
         or user_has_role(db, user.id, "candidate")
         or user_has_role(db, user.id, "company_user")
+        or user_has_role(db, user.id, "company_admin")
+        or user_has_role(db, user.id, "hr_admin")
+        or user_has_role(db, user.id, "employee")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):
@@ -193,6 +204,8 @@ def workspace_user(user: User = Depends(current_user), db: DBSession = Depends(g
 def agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     if not (
         user_has_role(db, user.id, "agency_user")
+        or user_has_role(db, user.id, "agency_admin")
+        or user_has_role(db, user.id, "agency_recruiter")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):
@@ -203,6 +216,8 @@ def agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_
 def verified_agency_user(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     if not (
         user_has_role(db, user.id, "agency_user")
+        or user_has_role(db, user.id, "agency_admin")
+        or user_has_role(db, user.id, "agency_recruiter")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):

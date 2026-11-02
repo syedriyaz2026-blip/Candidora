@@ -22,7 +22,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:?Run bootstrap first}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run bootstrap first}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run bootstrap first}
-    ports: ["127.0.0.1:13367:3306"]
+    ports: ["127.0.0.1:28779:3306"]
     volumes: ["./.runtime/mysql:/var/lib/mysql"]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
@@ -36,7 +36,7 @@ services:
     image: redis:7.4-alpine
     command: redis-server --appendonly yes
     volumes: ["./.runtime/redis:/data"]
-    ports: ["127.0.0.1:16387:6379"]
+    ports: ["127.0.0.1:28780:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -53,7 +53,7 @@ services:
       mysql: {condition: service_healthy}
   api:
     <<: *backend
-    ports: ["127.0.0.1:8177:8177"]
+    ports: ["127.0.0.1:28777:8177"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     security_opt: [no-new-privileges:true]
@@ -80,7 +80,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
-    ports: ["127.0.0.1:5177:8080"]
+    ports: ["127.0.0.1:28778:8080"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped

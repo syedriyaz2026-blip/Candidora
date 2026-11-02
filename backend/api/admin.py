@@ -1,6 +1,13 @@
 from typing import Optional
+import html as html_module
+import re
+from datetime import datetime
+import secrets
+import time
+import jwt
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from backend import models as m
@@ -22,14 +29,144 @@ from backend.rbac import (
 )
 from backend.security import (
     audit,
+    admin_user,
+    decrypt,
+    encrypt,
     password_hasher,
     public,
     require_permission,
     require_role,
     super_admin_user,
+    recovery_digest,
+    TOKEN_AUDIENCE,
+    TOKEN_ISSUER,
 )
+from backend.config import settings
+from backend.services import notify
 
 router = APIRouter(prefix="/api/admin", tags=["Administration"])
+
+
+@router.post("/users/password-recovery-links")
+def issue_password_recovery_links(data: dict, user=Depends(admin_user), db=Depends(get_db)):
+    """Issue single-use local recovery links instead of exporting passwords."""
+    user_ids = data.get("user_ids")
+    if not isinstance(user_ids, list) or not user_ids or len(user_ids) > 100:
+        raise HTTPException(422, "user_ids must contain 1 to 100 users")
+    targets = db.scalars(select(m.User).where(m.User.id.in_(set(str(item) for item in user_ids)), m.User.active.is_(True))).all()
+    if any(target.organization_id != user.organization_id for target in targets):
+        raise HTTPException(403, "Users must belong to the administrator organization")
+    issued = []
+    for target in targets:
+        token = jwt.encode({"sub": target.id, "purpose": "password_recovery", "exp": int(time.time()) + 900, "nonce": secrets.token_urlsafe(16), "iss": TOKEN_ISSUER, "aud": TOKEN_AUDIENCE}, settings().jwt_secret, algorithm="HS256")
+        row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == target.id, m.SystemSetting.key == "password_recovery"))
+        if not row: row = m.SystemSetting(user_id=target.id, key="password_recovery"); db.add(row)
+        row.value = {"digest": recovery_digest(token), "expires_at": time.time() + 900}
+        notify(db, target.id, "Your Candidora password reset", "Use this single-use password reset link before it expires.", "/reset-password?token=" + token, "account")
+        audit(db, user.id, "admin.password_recovery.issued", target.id)
+        issued.append({"user_id": target.id, "email": target.email, "expires_in_seconds": 900})
+    db.commit()
+    return {"items": issued, "local_only": True, "plaintext_passwords": False}
+
+
+def _text_pdf(text: str) -> bytes:
+    """Create a small valid PDF without a network/browser dependency."""
+    lines = [html_module.unescape(re.sub(r"<[^>]+>", " ", text)).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")]
+    stream = "BT /F1 16 Tf 48 760 Td (" + lines[0][:180] + ") Tj ET"
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", f"<< /Length {len(stream.encode())} >>\nstream\n{stream}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    output = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(output)); output.extend(f"{index} 0 obj\n{obj}\nendobj\n".encode())
+    start = len(output); output.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
+    output.extend("".join(f"{offset:010d} 00000 n \n" for offset in offsets[1:]).encode())
+    output.extend(f"trailer\n<< /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode())
+    return bytes(output)
+
+
+@router.post("/reports/html-to-pdf")
+def generate_html_to_pdf(data: dict, user=Depends(admin_user)):
+    content = str(data.get("html") or "")
+    if not content.strip():
+        raise HTTPException(400, "html is required")
+    return Response(content=_text_pdf(content), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="report.pdf"'})
+
+
+@router.post("/encryption/encrypt")
+def encrypt_local_payload(data: dict):
+    """Encrypt a JSON payload with the application's local Fernet key."""
+    if not data:
+        raise HTTPException(400, "Request body is required")
+    return {"encrypted_data": encrypt(data), "local_only": True}
+
+
+@router.post("/encryption/decrypt")
+def decrypt_local_payload(data: dict):
+    """Decrypt a payload previously produced by the local encryption endpoint."""
+    import json
+    token = str(data.get("encrypted_data") or "")
+    if not token:
+        raise HTTPException(400, "encrypted_data is required")
+    try:
+        value = json.loads(decrypt(token).decode("utf-8"))
+    except Exception as error:
+        raise HTTPException(400, "Encrypted data could not be decrypted") from error
+    return {"payload": value, "local_only": True}
+
+
+@router.get("/menu")
+def admin_menu(user=Depends(admin_user), db=Depends(get_db)):
+    """Return the local RBAC-derived admin menu instead of legacy menu tables."""
+    permissions = sorted(get_user_permissions(db, user.id))
+    modules = sorted({permission.split(".", 1)[0] for permission in permissions if "." in permission})
+    organization = db.get(m.Organization, user.organization_id) if user.organization_id else None
+    custom = (organization.org_metadata or {}).get("admin_menu", []) if organization else []
+    return {"modules": [{"key": module, "label": module.replace("_", " ").title(), "permissions": [p for p in permissions if p.startswith(module + ".")]} for module in modules], "custom_items": custom, "permissions": permissions, "local_only": True}
+
+
+@router.get("/menu-config")
+def get_admin_menu_config(user=Depends(admin_user), db=Depends(get_db)):
+    organization = db.get(m.Organization, user.organization_id)
+    return {"items": ((organization.org_metadata or {}).get("admin_menu", []) if organization else []), "local_only": True}
+
+
+@router.put("/menu-config")
+def save_admin_menu_config(data: dict, user=Depends(super_admin_user), db=Depends(get_db)):
+    items = data.get("items")
+    if not isinstance(items, list) or len(items) > 200:
+        raise HTTPException(422, "items must be a list of at most 200 menu entries")
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("key") or "").strip() or not str(item.get("label") or "").strip():
+            raise HTTPException(422, "Each menu entry requires key and label")
+    organization = db.get(m.Organization, user.organization_id)
+    if not organization: raise HTTPException(404, "Organization not found")
+    organization.org_metadata = {**(organization.org_metadata or {}), "admin_menu": items}
+    audit(db, user.id, "admin.menu_config.saved", organization.id, count=len(items)); db.commit()
+    return {"items": items, "local_only": True}
+
+
+@router.get("/command-center")
+def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
+    """Provide the local admin dashboard counters used by the legacy admin shell."""
+    organization_id = user.organization_id
+    employee_count = db.scalar(select(func.count(m.Employee.id)).where(m.Employee.organization_id == organization_id)) if organization_id else 0
+    pending_audits = db.scalar(select(func.count(m.Audit.id)).where(m.Audit.user_id == user.id)) or 0
+    return {"organization_id": organization_id, "employee_count": employee_count or 0, "audit_events": pending_audits, "permissions": sorted(get_user_permissions(db, user.id)), "local_only": True}
+
+
+@router.get("/calendar")
+def admin_calendar(year: int | None = None, month: int | None = None, user=Depends(admin_user), db=Depends(get_db)):
+    """Return organization-scoped admin calendar events from local HR records."""
+    organization_id = user.organization_id
+    target_year = year or datetime.utcnow().year
+    holidays = db.scalars(select(m.StatutoryHoliday).where(m.StatutoryHoliday.organization_id == organization_id, m.StatutoryHoliday.active.is_(True))).all()
+    leave_rows = db.execute(select(m.LeaveRequest, m.Employee).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).where(m.Employee.organization_id == organization_id, m.LeaveRequest.status == "APPROVED")).all()
+    events = [{"type": "HOLIDAY", "id": row.id, "date": row.holiday_date.isoformat(), "title": row.name, "state": row.state} for row in holidays if row.holiday_date.year == target_year and (month is None or row.holiday_date.month == month)]
+    for leave, employee in leave_rows:
+        if leave.start_date.year != target_year and leave.end_date.year != target_year: continue
+        if month is not None and leave.start_date.month != month and leave.end_date.month != month: continue
+        events.append({"type": "LEAVE", "id": leave.id, "start_date": leave.start_date.isoformat(), "end_date": leave.end_date.isoformat(), "title": f"{employee.employee_number} leave", "employee_id": employee.id, "days": leave.days})
+    return {"year": target_year, "month": month, "items": sorted(events, key=lambda item: item.get("date") or item.get("start_date") or ""), "local_only": True}
 
 
 @router.on_event("startup")
@@ -121,6 +258,7 @@ def create_user(
         email=str(data.email).lower(),
         name=data.name,
         password_hash=password_hasher.hash(data.password),
+        account_type="agency" if data.role in {"agency_admin", "agency_recruiter", "agency_user"} else "company" if data.role in {"company_admin", "hr_admin", "manager", "employee", "company_user"} else "candidate",
         organization_id=data.organization_id,
         active=data.active,
     )
@@ -137,7 +275,8 @@ def create_user(
     if data.agency_id:
         if not can_access_agency(db, user.id, data.agency_id):
             raise HTTPException(403, "Cannot assign user to this agency")
-        agency_role = db.scalar(select(m.SystemRole).where(m.SystemRole.name == "agency_user"))
+        membership_role_name = data.role if data.role in {"agency_admin", "agency_recruiter", "agency_user"} else "agency_user"
+        agency_role = db.scalar(select(m.SystemRole).where(m.SystemRole.name == membership_role_name))
         if agency_role:
             db.add(m.AgencyMember(agency_id=data.agency_id, user_id=new_user.id, role_id=agency_role.id, active=True))
 

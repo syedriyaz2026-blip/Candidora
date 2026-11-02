@@ -3,6 +3,9 @@
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from backend import models as m
 
 
 def validate_leave_request(
@@ -34,3 +37,17 @@ def validate_leave_request(
 
 def remaining_leave_days(annual_days: float, used_days: float) -> float:
     return max(0.0, float(annual_days) - float(used_days))
+
+
+def granted_leave_days(db, organization_id: str, employee_id: str, policy_id: str, grant_year: int) -> float:
+    """Return active administrative leave credits for one tenant-scoped balance."""
+    total = db.scalar(
+        select(func.coalesce(func.sum(m.LeaveGrant.days), 0)).where(
+            m.LeaveGrant.organization_id == organization_id,
+            m.LeaveGrant.employee_id == employee_id,
+            m.LeaveGrant.policy_id == policy_id,
+            m.LeaveGrant.grant_year == grant_year,
+            m.LeaveGrant.active.is_(True),
+        )
+    )
+    return float(total or 0)

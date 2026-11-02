@@ -161,6 +161,24 @@ def test_outbox_broker_failure_and_duplicate_dispatch(db, user, monkeypatch):
     assert task.status == "DISPATCHED"
 
 
+def test_legacy_job_status_logs_and_result_use_local_worker_task(client, db, user, role):
+    run = m.Run(user_id=user["id"], role_id=role["id"], status="SUCCEEDED", counters={"processed": 2}, logs=[{"message": "done"}])
+    db.add(run)
+    db.flush()
+    task = m.Task(user_id=user["id"], kind="discovery", target_id=run.id, status="SUCCEEDED")
+    db.add(task)
+    db.commit()
+    status = client.get(f"/api/legacy-jobs/GetStatus?jobId={task.id}")
+    logs = client.get(f"/api/legacy-jobs/GetLogs?jobId={task.id}")
+    result = client.get(f"/api/legacy-jobs/GetResult?jobId={task.id}")
+    assert status.status_code == 200, status.text
+    assert logs.status_code == 200, logs.text
+    assert result.status_code == 200, result.text
+    assert status.json()[0]["data"]["status"] == "SUCCEEDED"
+    assert logs.json()[0]["data"][0]["message"] == "done"
+    assert result.json()[0]["data"]["result"]["processed"] == 2
+
+
 def test_expired_discovery_leases_and_disabled_roles(db, role, user):
     run = m.Run(user_id=user["id"], role_id=role["id"], status="RUNNING")
     db.add(run)

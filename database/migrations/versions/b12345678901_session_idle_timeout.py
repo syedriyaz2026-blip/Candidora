@@ -5,7 +5,7 @@ from alembic import op
 revision = "b12345678901"
 # Reconcile the existing statutory branch with the attendance migration
 # already present in this working tree.
-down_revision = ("z12345678901", "ai12345678901")
+down_revision = ("z12345678901", "al12345678901")
 branch_labels = None
 depends_on = None
 

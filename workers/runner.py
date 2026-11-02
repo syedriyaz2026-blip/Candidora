@@ -222,6 +222,12 @@ def execute_task(task_id):
                 else:
                     deliver_notification(user.email, notification.title, notification.body)
                     delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
+            elif task.kind == "compliance_todo":
+                # The authoritative ToDo rows are generated from the worker's
+                # tenant-scoped database session when the status is requested.
+                # Keep the task durable so callers can observe queued/running/
+                # completed states even when no external broker is available.
+                task.error = None
             elif task.kind == "workflow":
                 from backend.workflow_engine import execute_workflow
 

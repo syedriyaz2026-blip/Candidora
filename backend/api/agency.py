@@ -24,6 +24,7 @@ from backend.security import (
     super_admin_user,
     verified_agency_user,
 )
+from backend.rbac import user_has_role
 from backend.services import notify, record_application_decision, rematch_candidate, rescore_job_applications
 from backend.workflow_engine import validate_definition
 
@@ -1116,7 +1117,7 @@ def decide_user_role(user_id: str, data: s.UserRoleDecision, user=Depends(super_
         raise HTTPException(404, "User not found")
     if target.id == user.id and data.account_type != "agency":
         raise HTTPException(422, "Super Admin cannot demote their own account")
-    if target.is_admin:
+    if user_has_role(db, target.id, "admin") or user_has_role(db, target.id, "super_admin"):
         raise HTTPException(403, "Super Admin accounts cannot be changed through this endpoint")
     target.account_type, target.active = data.account_type, data.active
     if data.account_type == "agency" and target.agency_status == "NOT_APPLICABLE":
