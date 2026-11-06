@@ -25,7 +25,7 @@ def serialize(row):
 
 
 @router.get("")
-def list_forms(user=Depends(require_permission("organization.read")), db=Depends(get_db)):
+def list_forms(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
     rows = db.scalars(
         select(m.FormDefinition)
         .where(m.FormDefinition.organization_id == organization_id_for(user))
@@ -69,7 +69,11 @@ def archive_form(form_id: str, user=Depends(require_permission("organization.man
 
 
 def _form_or_404(form_id: str, user, db):
-    row = db.scalar(select(m.FormDefinition).where(m.FormDefinition.id == form_id, m.FormDefinition.organization_id == organization_id_for(user)))
+    row = db.scalar(
+        select(m.FormDefinition).where(
+            m.FormDefinition.id == form_id, m.FormDefinition.organization_id == organization_id_for(user)
+        )
+    )
     if not row:
         raise HTTPException(404, "Form definition not found")
     return row
@@ -91,9 +95,7 @@ def form_transitions(form_id: str, user=Depends(require_permission("organization
 
 
 @router.post("/{form_id}/submissions", status_code=201)
-def submit_form(
-    form_id: str, data: s.FormSubmissionInput, user=Depends(current_user), db=Depends(get_db)
-):
+def submit_form(form_id: str, data: s.FormSubmissionInput, user=Depends(current_user), db=Depends(get_db)):
     form = db.scalar(
         select(m.FormDefinition).where(
             m.FormDefinition.id == form_id,
@@ -118,7 +120,7 @@ def submit_form(
 
 
 @router.get("/{form_id}/submissions")
-def list_submissions(form_id: str, user=Depends(require_permission("organization.read")), db=Depends(get_db)):
+def list_submissions(form_id: str, user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
     form = db.scalar(
         select(m.FormDefinition).where(
             m.FormDefinition.id == form_id, m.FormDefinition.organization_id == organization_id_for(user)

@@ -27,7 +27,15 @@ def signed_resume_token(row):
     import jwt
 
     return jwt.encode(
-        {"purpose": "resume_download", "sub": row.user_id, "resume": row.id, "exp": int(time.time()) + 600, "iss": TOKEN_ISSUER, "aud": TOKEN_AUDIENCE, "jti": uuid4().hex},
+        {
+            "purpose": "resume_download",
+            "sub": row.user_id,
+            "resume": row.id,
+            "exp": int(time.time()) + 600,
+            "iss": TOKEN_ISSUER,
+            "aud": TOKEN_AUDIENCE,
+            "jti": uuid4().hex,
+        },
         settings().jwt_secret,
         algorithm="HS256",
     )
@@ -221,7 +229,14 @@ def download_resume_by_token(token: str, db=Depends(get_db)):
     import jwt
 
     try:
-        payload = jwt.decode(token, settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "resume", "purpose", "exp", "iss", "aud", "jti"]})
+        payload = jwt.decode(
+            token,
+            settings().jwt_secret,
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            audience=TOKEN_AUDIENCE,
+            options={"require": ["sub", "resume", "purpose", "exp", "iss", "aud", "jti"]},
+        )
         if payload.get("purpose") != "resume_download":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):

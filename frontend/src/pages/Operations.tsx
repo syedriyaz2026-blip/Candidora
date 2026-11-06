@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   ArrowDownToLine,
@@ -30,7 +30,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, date, send, isSuperAdmin } from "../api";
+import { adminApi, api, date, send, workflowDefinitionPayload } from "../api";
 import type { Row } from "../api";
 import {
   Badge,
@@ -64,6 +64,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { BrowserNotificationControl } from "../components/BrowserNotificationControl";
 
 // ============================================
 // Workflow Builder Components
@@ -302,14 +303,14 @@ function WorkflowBuilder({
   onClose,
 }: {
   workflow: { name: string; trigger: string; steps: WorkflowStep[]; policy: any };
-  onSave: (workflow: { name: string; trigger: string; steps: WorkflowStep[]; policy: any }) => void;
+  onSave: (workflow: { name: string; trigger: string; steps: WorkflowStep[]; policy: any }) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(workflow.name);
   const [trigger, setTrigger] = useState(workflow.trigger);
   const [steps, setSteps] = useState(workflow.steps);
   const policy = workflow.policy;
-  const { act, busy } = useAction();
+  const [busy, setBusy] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -348,11 +349,12 @@ function WorkflowBuilder({
       steps,
       policy,
     };
-    await act(async () => {
-      await send("/admin/workflows", workflowData);
-    }, "Workflow saved");
-    onSave(workflowData);
-    onClose();
+    setBusy(true);
+    try {
+      if (await onSave(workflowData)) onClose();
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -1243,6 +1245,7 @@ export function Settings({
               <div><strong>Match alerts</strong><p>Get notified when a role strongly matches your profile.</p></div>
               <Toggle checked={highMatchNotifications} label="Match alerts" onChange={(value) => { setHighMatchNotifications(value); savePreferences({ high_match_notifications: value }); }} />
             </div>
+            <BrowserNotificationControl />
             <div className="setting-row">
               <div><strong>Email notifications</strong><p>Send eligible notifications to your account email when email delivery is configured.</p></div>
               <Toggle checked={emailNotifications} label="Email notifications" onChange={(value) => { setEmailNotifications(value); savePreferences({ email_notifications: value }); }} />
@@ -1303,7 +1306,7 @@ export function Settings({
             </>}
           </Panel>
           <Panel title="Email verification" subtitle="Verify the address used for account recovery and important account notices.">
-            {emailVerification.data?.verified ? <div className="setting-row"><div><strong>Email verified</strong><p>Your account email has been confirmed.</p></div></div> : <div className="setting-row"><div><strong>Email not verified</strong><p>Request a confirmation link if email delivery is configured.</p></div><Button variant="secondary" onClick={() => act(async () => { await send("/auth/email-verification/request", {}, "POST"); emailVerification.reload(); }, "Verification link requested")}>Send verification link</Button></div>}
+            {emailVerification.data?.verified ? <div className="setting-row"><div><strong>Email verified</strong><p>Your account email has been confirmed.</p></div></div> : <div className="setting-row"><div><strong>Email not verified</strong><p>Request a confirmation link if email delivery is configured.</p></div><Button variant="secondary" onClick={() => act(async () => { await send("/auth/email-verification/request", {}, "POST"); emailVerification.reload(); }, "Check your email for the verification link")}>Send verification link</Button></div>}
           </Panel>
           <Panel title="Change password" subtitle="Changing your password revokes other active sessions.">
             <div className="form-grid compact-grid"><Field label="Current password"><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></Field><Button disabled={!currentPassword || newPassword.length < 10} busy={busy} onClick={() => act(async () => { await send("/auth/password", { current_password: currentPassword, new_password: newPassword }); setCurrentPassword(""); setNewPassword(""); }, "Password changed")}>Change password</Button></div>
@@ -1395,23 +1398,21 @@ export function Settings({
 const MailIcon = Send;
 
 export function Admin() {
-  const { user } = useApp();
   const navigate = useNavigate();
-  if (!isSuperAdmin(user))
-    return (
-      <Empty
-        title="Super administrator access required"
-        text="Your personal workspace is available from the sidebar."
-      />
-    );
-
+  const location = useLocation();
   const { act, busy } = useAction();
-  const [tab, setTab] = useState("users");
-  const usersQuery = useQuery("/admin/users");
-  const organizationsQuery = useQuery("/admin/organizations");
-  const agenciesQuery = useQuery("/admin/agencies");
-  const auditLogsQuery = useQuery("/admin/audit-logs");
-  const workflowsQuery = useQuery("/admin/workflows");
+  const routeTab = location.pathname.split("/")[2];
+  const [tab, setTab] = useState(routeTab || "users");
+  useEffect(() => {
+    if (["users", "organizations", "agencies", "audit-logs", "workflows"].includes(routeTab)) {
+      setTab(routeTab);
+    }
+  }, [routeTab]);
+  const usersQuery = useQuery(tab === "users" ? "/admin/users" : "");
+  const organizationsQuery = useQuery(tab === "organizations" ? "/admin/organizations" : "");
+  const agenciesQuery = useQuery(tab === "agencies" ? "/admin/agencies" : "");
+  const auditLogsQuery = useQuery(tab === "audit-logs" ? "/admin/audit-logs" : "");
+  const workflowsQuery = useQuery(tab === "workflows" ? "/admin/workflows" : "");
 
   const queries: Record<string, any> = {
     users: usersQuery,
@@ -1434,17 +1435,16 @@ export function Admin() {
     setEditingWorkflow(null);
   };
 
-  const handleSaveWorkflow = (workflowData: any) => {
-    if (editingWorkflow) {
-      act(async () => {
-        await api(`/admin/workflows/${editingWorkflow.id}`, { method: "PUT", body: JSON.stringify(workflowData) });
-        workflowsQuery.reload();
-      }, "Workflow updated");
+  const handleSaveWorkflow = (workflowData: any) => act(async () => {
+    const payload = workflowDefinitionPayload(workflowData);
+    if (editingWorkflow?.id) {
+      await adminApi.updateWorkflow(editingWorkflow.id, payload);
     } else {
-      workflowsQuery.reload();
+      await adminApi.createWorkflow(payload);
     }
+    workflowsQuery.reload();
     setEditingWorkflow(null);
-  };
+  }, editingWorkflow?.id ? "Workflow updated" : "Workflow created");
 
   return (
     <>
@@ -1466,7 +1466,10 @@ export function Admin() {
           <button
             key={v}
             className={tab === v ? "active capitalize" : "capitalize"}
-            onClick={() => setTab(v)}
+            onClick={() => {
+              setTab(v);
+              navigate(`/admin/${v}`);
+            }}
           >
             {v}
           </button>
@@ -1504,7 +1507,7 @@ export function Admin() {
                           <td>
                             <div className="inline-actions">
                               <Button variant="ghost" onClick={() => navigate(`/admin/users/${row.id}`)}>View</Button>
-                              {!row.active && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/users/${row.id}`, { active: true }); usersQuery.reload(); }, "User reactivated")}>Activate</Button>}
+                              {!row.active && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.updateUser(row.id, { active: true }); usersQuery.reload(); }, "User reactivated")}>Activate</Button>}
                             </div>
                           </td>
                         </>
@@ -1531,8 +1534,8 @@ export function Admin() {
                           <td>{date(row.created_at, true)}</td>
                           <td>
                             <div className="inline-actions">
-                              {!(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/verify`, { status: "VERIFIED", verification_info: {} }); agenciesQuery.reload(); }, "Agency approved")}>Approve</Button>}
-                              {row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/agencies/${row.id}/verify`, { status: "SUSPENDED", verification_info: {} }); agenciesQuery.reload(); }, "Agency suspended")}>Suspend</Button>}
+                              {!(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "VERIFIED", verification_info: {} }); agenciesQuery.reload(); }, "Agency approved")}>Approve</Button>}
+                              {row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "SUSPENDED", verification_info: {} }); agenciesQuery.reload(); }, "Agency suspended")}>Suspend</Button>}
                             </div>
                           </td>
                         </>
@@ -1557,7 +1560,7 @@ export function Admin() {
                           <td>
                             <div className="inline-actions">
                               <Button variant="ghost" onClick={() => handleEditWorkflow(row)}>Edit</Button>
-                              <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/admin/workflows/${row.id}/decision`, { decision: row.status === "ACTIVE" ? "PAUSE" : "ACTIVATE" }); workflowsQuery.reload(); }, row.status === "ACTIVE" ? "Workflow paused" : "Workflow activated")}>
+                              <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.decideWorkflow(row.id, row.status === "ACTIVE" ? "PAUSE" : "ACTIVATE"); workflowsQuery.reload(); }, row.status === "ACTIVE" ? "Workflow paused" : "Workflow activated")}>
                                 {row.status === "ACTIVE" ? "Pause" : "Activate"}
                               </Button>
                             </div>

@@ -1,5 +1,5 @@
-import hashlib
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -44,6 +44,7 @@ def test_registration_assigns_distinct_business_roles(client):
 def test_admin_menu_and_dashboard_are_rbac_scoped(client, user, db):
     assert client.get("/api/admin/menu").status_code == 403
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "admin", is_primary=True)
     db.commit()
     menu = client.get("/api/admin/menu")
@@ -63,7 +64,15 @@ def test_liveness_and_readiness_are_distinct(client):
     assert "DATABASE_URL" not in response.text
 
 
-def test_local_encryption_endpoint_round_trips_json(client):
+def test_local_encryption_endpoint_round_trips_json(client, db):
+    from backend.rbac import assign_role_to_user
+
+    payload = {"employee": "E-1", "secret": "local"}
+    assert client.post("/api/admin/encryption/encrypt", json=payload).status_code == 401
+    account = register(client)
+    assert client.post("/api/admin/encryption/encrypt", json=payload).status_code == 403
+    assign_role_to_user(db, account["id"], "super_admin", is_primary=True)
+    db.commit()
     encrypted = client.post("/api/admin/encryption/encrypt", json={"employee": "E-1", "secret": "local"})
     assert encrypted.status_code == 200 and encrypted.json()["encrypted_data"]
     decrypted = client.post("/api/admin/encryption/decrypt", json=encrypted.json())
@@ -74,6 +83,7 @@ def test_local_encryption_endpoint_round_trips_json(client):
 def test_ess_otp_sign_in_uses_local_notification_and_session(client, monkeypatch):
     user = register(client, "ess-otp@example.com")
     import backend.api.auth as auth_api
+
     monkeypatch.setattr(auth_api.secrets, "randbelow", lambda _limit: 123456)
     requested = client.post("/api/auth/otp/request", json={"email": "ess-otp@example.com"})
     assert requested.status_code == 200 and requested.json()["local_only"] is True
@@ -83,6 +93,7 @@ def test_ess_otp_sign_in_uses_local_notification_and_session(client, monkeypatch
 
 def test_local_html_to_pdf_returns_valid_pdf_for_admin(client, user, db):
     from backend.rbac import assign_role_to_user
+
     assign_role_to_user(db, user["id"], "admin", is_primary=True)
     db.commit()
     response = client.post("/api/admin/reports/html-to-pdf", json={"html": "<h1>Payroll Report</h1>"})
@@ -304,7 +315,14 @@ def test_admin_legal_hold_lifecycle(client, user, db):
     assert released.status_code == 200 and released.json()["active"] is False
 
 
-def test_email_verification_is_single_use(client, user, db):
+def test_email_verification_is_single_use(client, user, db, monkeypatch):
+    from backend import notification_email
+    from backend.config import settings
+
+    sent = []
+    monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings(), "smtp_from", "accounts@example.test")
+    monkeypatch.setattr(notification_email, "deliver", lambda *message: sent.append(message))
     assert client.get("/api/auth/email-verification").json() == {"verified": False}
     requested = client.post("/api/auth/email-verification/request")
     assert requested.status_code == 200
@@ -314,26 +332,51 @@ def test_email_verification_is_single_use(client, user, db):
         )
     )
     assert setting and setting.value.get("digest")
-    verification_notice = db.scalar(
-        select(m.Notification).where(m.Notification.user_id == user["id"], m.Notification.category == "account")
-    )
-    assert verification_notice and len(verification_notice.href) > 200
-    import jwt
-
-    from backend.config import settings
-
-    token = jwt.encode(
-        {"sub": user["id"], "purpose": "email_verification", "exp": 4102444800, "nonce": "test"},
-        settings().jwt_secret,
-        algorithm="HS256",
-    )
-    setting.value = {"verified": False, "digest": hashlib.sha256(token.encode()).hexdigest(), "expires_at": 4102444800}
-    db.commit()
+    assert len(sent) == 1 and sent[0][0] == user["email"]
+    token = parse_qs(urlsplit(sent[0][2].splitlines()[-1]).query)["token"][0]
+    assert token not in requested.text
+    assert token not in client.get("/api/notifications").text
+    assert token not in client.get("/api/account/export").text
     confirmed = client.post("/api/auth/email-verification/confirm", json={"token": token})
     assert confirmed.status_code == 200 and confirmed.json()["verified"] is True
     assert client.post("/api/auth/email-verification/confirm", json={"token": token}).status_code == 400
     results = [client.post("/api/auth/email-verification/request").status_code for _ in range(5)]
     assert results[-1] == 429
+
+
+def test_email_verification_without_mailbox_delivery_issues_no_token(client, user, db, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings(), "smtp_host", "")
+    response = client.post("/api/auth/email-verification/request")
+    assert response.status_code == 503
+    assert (
+        db.scalar(
+            select(m.SystemSetting).where(
+                m.SystemSetting.user_id == user["id"], m.SystemSetting.key == "email_verification"
+            )
+        )
+        is None
+    )
+    assert client.get("/api/auth/email-verification").json() == {"verified": False}
+
+
+def test_email_verification_delivery_failure_is_safe(client, user, monkeypatch):
+    from backend import notification_email
+    from backend.config import settings
+
+    monkeypatch.setattr(settings(), "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings(), "smtp_from", "accounts@example.test")
+
+    def unavailable(*args):
+        raise OSError("Internal SMTP host and credential detail")
+
+    monkeypatch.setattr(notification_email, "deliver", unavailable)
+    response = client.post("/api/auth/email-verification/request")
+    assert response.status_code == 502
+    assert "credential" not in response.text
+    assert "token=" not in client.get("/api/notifications").text
+    assert client.get("/api/auth/email-verification").json() == {"verified": False}
 
 
 def test_email_notification_preference_creates_durable_delivery_task(client, user, db, monkeypatch):

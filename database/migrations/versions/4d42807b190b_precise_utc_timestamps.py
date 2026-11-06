@@ -1,8 +1,5 @@
 """precise_utc_timestamps"""
 
-from alembic import op
-import sqlalchemy as sa
-
 revision = "4d42807b190b"
 down_revision = "9d6158319d68"
 branch_labels = None

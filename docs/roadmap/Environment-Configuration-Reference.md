@@ -8,6 +8,7 @@ Values below are names and safe placeholders only. Source of truth is `backend/c
 | `JWT_SECRET` | Yes | session signing | Yes |
 | `ENCRYPTION_KEY` | Yes | encrypted resume/provider data | Yes |
 | `DATABASE_URL` | Yes | SQLAlchemy database | Contains credentials; secret |
+| `DATABASE_ALLOWED_HOSTS` | Optional locally; required for a non-loopback database | JSON list of exact database hostnames permitted by configuration | No |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | Optional | DB pool controls | No |
 | `REDIS_URL` | Optional locally; required for production broker path | Redis/Celery | May contain credentials |
 | `FRONTEND_ORIGIN`, `COOKIE_SECURE` | Yes | origin/cookie security | No |

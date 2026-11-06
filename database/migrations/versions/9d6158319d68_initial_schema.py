@@ -1,7 +1,7 @@
 """initial_schema"""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "9d6158319d68"
 down_revision = None

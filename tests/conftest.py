@@ -6,26 +6,50 @@ import pytest
 from cryptography.fernet import Fernet
 
 ROOT = Path(__file__).resolve().parents[1]
-(ROOT / ".runtime/tests/uploads").mkdir(parents=True, exist_ok=True)
+TEST_UPLOADS = ROOT / f".runtime/tests/uploads-{os.getpid()}"
+TEST_UPLOADS.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "sqlite:///" + (ROOT / f".runtime/tests/test-{os.getpid()}.db").as_posix()
 )
 os.environ["JWT_SECRET"] = secrets.token_urlsafe(48)
 os.environ["ENCRYPTION_KEY"] = Fernet.generate_key().decode()
-os.environ["STORAGE_PATH"] = str(ROOT / ".runtime/tests/uploads")
+os.environ["STORAGE_PATH"] = str(TEST_UPLOADS)
 os.environ["APP_ENV"] = "testing"
+# Rate-limit state is isolated from developer/CI Redis databases and reset per
+# test. Individual cases still exercise the real limiter and its 429 response.
+os.environ["RATE_LIMIT_STORAGE_URI"] = "memory://"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from backend.api_gateway import limiter  # noqa: E402
 from backend.db import Base, SessionLocal, engine  # noqa: E402
 from backend.main import app  # noqa: E402
 
-if engine.dialect.name != "sqlite" and not (engine.url.database or "").endswith("_test"):
-    raise RuntimeError("Refusing schema-reset tests against a database without the _test suffix")
+
+def validate_test_database(url):
+    """Never let schema-reset fixtures erase a developer's configured database."""
+    if url.get_backend_name() == "sqlite":
+        name = url.database or ""
+        if name in {"", ":memory:"} or (
+            name.startswith("file:")
+            and url.query.get("mode") == "memory"
+            and url.query.get("uri", "").lower() in {"true", "1"}
+        ):
+            return
+        test_root = (ROOT / ".runtime/tests").resolve()
+        target = Path(name).resolve()
+        if not target.is_relative_to(test_root):
+            raise RuntimeError("Refusing schema-reset tests outside .runtime/tests; use an isolated test database")
+    elif not (url.database or "").endswith("_test"):
+        raise RuntimeError("Refusing schema-reset tests against a database without the _test suffix")
+
+
+validate_test_database(engine.url)
 
 
 @pytest.fixture(autouse=True)
 def database():
+    limiter._storage.reset()
     # SQLite cannot reliably drop a partially-created schema while foreign-key
     # enforcement is enabled (for example, after an interrupted HR migration).
     # Disable constraints only for this isolated test-schema reset, then restore
@@ -33,9 +57,13 @@ def database():
     if engine.dialect.name == "sqlite":
         with engine.begin() as connection:
             connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
-            existing_tables = connection.exec_driver_sql(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-            ).scalars().all()
+            existing_tables = (
+                connection.exec_driver_sql(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+                .scalars()
+                .all()
+            )
             for table_name in existing_tables:
                 connection.exec_driver_sql(f'DROP TABLE IF EXISTS "{table_name.replace(chr(34), chr(34) * 2)}"')
             Base.metadata.create_all(connection)

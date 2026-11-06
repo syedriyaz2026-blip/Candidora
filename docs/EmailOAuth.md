@@ -6,7 +6,7 @@ Google:
 
 1. Create a Web application OAuth client in your own Google project, enable Gmail API, and configure the consent screen/test users or complete provider verification as appropriate.
 2. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the server environment.
-3. Register `FRONTEND_ORIGIN/api/connections/oauth/gmail/callback` as the exact redirect URI (for local development: `http://localhost:5177/api/connections/oauth/gmail/callback`).
+3. Register `FRONTEND_ORIGIN/api/connections/oauth/gmail/callback` as the exact redirect URI (for local development: `http://localhost:28778/api/connections/oauth/gmail/callback`).
 4. Click Connect Gmail. Requested scopes are openid, email and gmail.send; inbox reading is not requested.
 
 Microsoft:

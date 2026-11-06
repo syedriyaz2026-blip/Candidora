@@ -31,6 +31,8 @@ export function AgencyDashboard() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("RECRUITER");
   const [invitationLink, setInvitationLink] = useState("");
+  const agencyStatus = String(profile.data?.verification_status || profile.data?.status || "PENDING").toUpperCase();
+  const canSubmitForReview = agencyStatus === "VERIFIED" || agencyStatus === "APPROVED";
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
     await send(`/agency/applications/${application.id}/decision`, { status, reason });
     applications.reload();
@@ -49,17 +51,16 @@ export function AgencyDashboard() {
         </Button>
       </PageHeader>
 
-      {profile.data?.verification_status !== "VERIFIED" && (
+      {!canSubmitForReview && (
         <Panel title="Verification required" subtitle="A Super Admin must verify this agency before jobs can be submitted.">
-          <p className="muted">Your agency is currently {String(profile.data?.verification_status || "PENDING").toLowerCase()}. You may save drafts, but submission and publication require approval.</p>
+          <p className="muted">Your agency is currently {agencyStatus.toLowerCase()}. You may save drafts, but submission and publication require approval.</p>
         </Panel>
       )}
 
       {creating && (
         <Panel title="Create a job posting" subtitle="New postings enter Super Admin review before candidates can discover them.">
           <form className="form-grid" onSubmit={(event) => { event.preventDefault(); act(async () => {
-            const verified = profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED";
-            await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean), salary_min: form.salary_min === "" ? null : Number(form.salary_min), salary_max: form.salary_max === "" ? null : Number(form.salary_max), experience_min: form.experience_min === "" ? null : Number(form.experience_min), experience_max: form.experience_max === "" ? null : Number(form.experience_max), vacancies: form.vacancies === "" ? null : Number(form.vacancies), application_deadline: form.application_deadline ? new Date(form.application_deadline).toISOString() : null, submit_for_review: verified });
+            await send("/agency/jobs", { ...form, skills: form.skills.split(",").map((value) => value.trim()).filter(Boolean), salary_min: form.salary_min === "" ? null : Number(form.salary_min), salary_max: form.salary_max === "" ? null : Number(form.salary_max), experience_min: form.experience_min === "" ? null : Number(form.experience_min), experience_max: form.experience_max === "" ? null : Number(form.experience_max), vacancies: form.vacancies === "" ? null : Number(form.vacancies), application_deadline: form.application_deadline ? new Date(form.application_deadline).toISOString() : null, submit_for_review: canSubmitForReview });
             setForm(emptyForm);
             setCreating(false); jobs.reload();
           }, "Job submitted for review"); }}>
@@ -76,17 +77,17 @@ export function AgencyDashboard() {
             <Field label="Application deadline" hint="Your local time"><input type="datetime-local" value={form.application_deadline} onChange={(e) => setForm({ ...form, application_deadline: e.target.value })} /></Field>
             <Field label="Round 1 format" hint="This is shown to candidates before scheduling"><select value={form.round1_mode} onChange={(e) => setForm({ ...form, round1_mode: e.target.value })}><option value="VIRTUAL">Virtual interview</option><option value="AI">AI screening</option></select></Field>
             <Field label="Description"><textarea required minLength={20} rows={6} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-            <Button type="submit" busy={busy}>{profile.data?.verification_status === "VERIFIED" || profile.data?.verification_status === "APPROVED" ? "Submit for review" : "Save draft"}</Button>
+            <Button type="submit" busy={busy}>{canSubmitForReview ? "Submit for review" : "Save draft"}</Button>
           </form>
         </Panel>
       )}
 
-      <div className="stats-grid">
-        <Panel title="Published jobs"><strong className="stat-value">{dashboard.data?.jobs?.PUBLISHED ?? "—"}</strong><p className="muted">Drafts: {dashboard.data?.jobs?.DRAFT ?? "—"} · Closed: {dashboard.data?.jobs?.CLOSED ?? "—"}</p></Panel>
-        <Panel title="Review queue"><strong className="stat-value">{dashboard.data?.applications_awaiting_review ?? "—"}</strong><p className="muted">Applications awaiting review</p></Panel>
-        <Panel title="Interviews"><strong className="stat-value">{dashboard.data?.reports_awaiting_review ?? "—"}</strong><p className="muted">Reports awaiting review · Upcoming: {dashboard.data?.interviews_upcoming ?? "—"}</p></Panel>
-        <Panel title="Recruiters"><UsersRound size={22} /><p className="muted">Membership management is backend-authorized.</p></Panel>
-        <Panel title="Funnel health"><strong className="stat-value">{dashboard.data?.conversion_rates?.hired_from_submitted ?? "—"}%</strong><p className="muted">Submitted applications reaching hire · Avg. time to hire: {dashboard.data?.average_time_to_hire_days == null ? "—" : `${dashboard.data.average_time_to_hire_days} days`}</p></Panel>
+      <div className="metric-grid" aria-label="Agency overview">
+        <article className="metric-card"><span>Published jobs</span><strong>{dashboard.data?.jobs?.PUBLISHED ?? "—"}</strong><small>Drafts: {dashboard.data?.jobs?.DRAFT ?? "—"} · Closed: {dashboard.data?.jobs?.CLOSED ?? "—"}</small></article>
+        <article className="metric-card"><span>Review queue</span><strong>{dashboard.data?.applications_awaiting_review ?? "—"}</strong><small>Applications awaiting review</small></article>
+        <article className="metric-card"><span>Interviews</span><strong>{dashboard.data?.reports_awaiting_review ?? "—"}</strong><small>Reports awaiting review · Upcoming: {dashboard.data?.interviews_upcoming ?? "—"}</small></article>
+        <article className="metric-card"><span>Recruiters</span><strong><UsersRound size={22} aria-hidden="true" /></strong><small>Membership management is backend-authorized.</small></article>
+        <article className="metric-card"><span>Funnel health</span><strong>{dashboard.data?.conversion_rates?.hired_from_submitted ?? "—"}%</strong><small>Submitted applications reaching hire · Avg. time to hire: {dashboard.data?.average_time_to_hire_days == null ? "—" : `${dashboard.data.average_time_to_hire_days} days`}</small></article>
       </div>
 
       <Panel title="Agency team" subtitle="Invite recruiters with an expiring, email-bound invitation.">
@@ -107,11 +108,12 @@ export function AgencyDashboard() {
 
       <Panel title="Applicant review" subtitle="AI matching is advisory only; review the candidate evidence before making a decision.">
         <LoadState loading={applications.loading} error={applications.error} retry={applications.reload}>
-          {applications.data?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Match</th><th>Interview</th><th>Missing requirements</th><th>Decision</th></tr></thead><tbody>{applications.data.map((application) => {
+          {applications.data?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Status</th><th>Match</th><th>Interview</th><th>Missing requirements</th><th>Decision</th></tr></thead><tbody>{applications.data.map((application) => {
             const explanation = application.match?.explanation || {};
             return <tr key={application.id}>
               <td>{application.candidate?.name || application.candidate?.email || "Candidate"}</td>
               <td>{application.job?.title || "—"}</td>
+              <td><Badge>{application.status}</Badge></td>
               <td>{application.match ? `${application.match.score}%` : "Not processed"}</td>
               <td>{application.interview ? <><span>{`${application.interview.status} ${application.interview.report?.objective_summary || ""}`}</span>{application.interview.status === "SCHEDULED" && <div className="inline-actions"><a className="button ghost compact" href={`/api/agency/interviews/${application.interview.id}/calendar.ics`}>Calendar</a><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); applications.reload(); }, "Google Calendar event created")}>Google sync</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); applications.reload(); }, "Outlook Calendar event created")}>Outlook sync</Button></div>}</> : "Not started"}</td>
               <td>{explanation.mandatory_missing?.join(", ") || "None recorded"}</td>
@@ -189,7 +191,7 @@ export function AgencyDashboard() {
           <div className="inline-actions">
             <Button variant="secondary" onClick={() => setWorkflowDraft((current) => [...current, { key: `stage-${current.length + 1}`, name: `Stage ${current.length + 1}`, stage_type: "CUSTOM" }])}>Add stage</Button>
             <Button busy={busy} disabled={!selectedJobId || workflowDraft.length === 0} onClick={() => act(async () => {
-              await send(`/agency/jobs/${selectedJobId}/recruitment-workflow`, { stages: workflowDraft.map((stage, index) => ({ ...stage, position: index + 1, config: {} })) });
+              await send(`/agency/jobs/${selectedJobId}/recruitment-workflow`, { stages: workflowDraft.map((stage, index) => ({ ...stage, position: index + 1, config: {} })) }, "PUT");
               pipeline.reload();
             }, "Recruitment workflow saved")}>Save workflow</Button>
           </div>

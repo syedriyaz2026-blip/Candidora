@@ -100,7 +100,17 @@ class EventBus:
             self._handlers[event_type].append(handler)
 
     def subscribe(self, event_type: str, callback: Callable) -> None:
-        self._subscriptions[event_type].append(callback)
+        # Lifespans and reconnecting consumers may register the same callback
+        # again. One logical subscription must produce one delivery.
+        if callback not in self._subscriptions[event_type]:
+            self._subscriptions[event_type].append(callback)
+
+    def unsubscribe(self, event_type: str, callback: Callable) -> None:
+        subscribers = self._subscriptions.get(event_type)
+        if subscribers and callback in subscribers:
+            subscribers.remove(callback)
+            if not subscribers:
+                del self._subscriptions[event_type]
 
     async def publish(self, event: DomainEvent) -> None:
         """Publish event to handlers and store."""
@@ -119,14 +129,14 @@ class EventBus:
                 print(f"Handler error for {event.event_type}: {e}")
 
         # Dispatch to subscriptions
-        for callback in self._subscriptions.get(event.event_type, []):
+        for callback in tuple(self._subscriptions.get(event.event_type, [])):
             try:
                 await callback(event)
             except Exception:
                 pass
 
         # Also dispatch to wildcard subscribers
-        for callback in self._subscriptions.get("*", []):
+        for callback in tuple(self._subscriptions.get("*", [])):
             try:
                 await callback(event)
             except Exception:

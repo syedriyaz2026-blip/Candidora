@@ -8,7 +8,7 @@ export default defineConfig({
   expect: { timeout: 10000 },
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: process.env.E2E_BASE_URL || "http://localhost:5177",
+    baseURL: process.env.E2E_BASE_URL || "http://localhost:28778",
     headless: true,
     viewport: { width: 1440, height: 1000 },
     screenshot: "only-on-failure",

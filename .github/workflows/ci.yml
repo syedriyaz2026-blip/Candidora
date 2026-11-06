@@ -27,15 +27,15 @@ jobs:
       DATABASE_URL: mysql+pymysql://root:ci-only-root@127.0.0.1:3306/jobagent_test
       TEST_DATABASE_URL: mysql+pymysql://root:ci-only-root@127.0.0.1:3306/jobagent_test
       REDIS_URL: redis://127.0.0.1:6379/0
-      FRONTEND_ORIGIN: http://localhost:5177
+      FRONTEND_ORIGIN: http://localhost:28778
       APP_ENV: testing
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.0.0
         with: {python-version: '3.13'}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6.5.0
         with: {node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10.3.3
         with: {enable-cache: true}
       - name: Install locked dependencies
         run: |
@@ -70,10 +70,17 @@ jobs:
         run: uv run python -m backend.seed
       - name: Browser and queue services
         run: |
-          uv run uvicorn backend.main:app --host 127.0.0.1 --port 8177 --no-access-log > .runtime/api.log 2>&1 &
+          uv run uvicorn backend.main:app --host 127.0.0.1 --port 28777 --no-access-log > .runtime/api.log 2>&1 &
           uv run celery -A workers.celery_app:app worker --loglevel=INFO --concurrency=1 > .runtime/worker.log 2>&1 &
           uv run python -m scheduler.service > .runtime/scheduler.log 2>&1 &
-          cd frontend && npm run dev > ../.runtime/frontend.log 2>&1 &
+          (cd frontend && npm run dev > ../.runtime/frontend.log 2>&1) &
+          for url in http://127.0.0.1:28777/api/health http://localhost:28778; do
+            for attempt in {1..60}; do
+              curl --fail --silent --show-error "$url" >/dev/null && break
+              sleep 1
+            done
+            curl --fail --silent --show-error "$url" >/dev/null
+          done
       - name: End-to-end browser tests
         working-directory: frontend
         run: |
@@ -84,7 +91,7 @@ jobs:
           docker build -f docker/Dockerfile.backend -t jobagent-api:ci .
           docker build -f docker/Dockerfile.frontend -t jobagent-ui:ci .
       - name: Scan deployment images
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: jobagent-api:ci
           format: table
@@ -92,12 +99,12 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: '1'
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@v0.24.3
         with:
           image: jobagent-api:ci
           format: cyclonedx-json
           artifact-name: jobagent-api-sbom.cdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: test-results

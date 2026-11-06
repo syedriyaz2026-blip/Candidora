@@ -4,12 +4,12 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
 
 from backend import models as m
 from backend.db import get_db
-from backend.security import require_permission
-from backend.webhooks import WebhookEventType, WebhookManager
+from backend.security import current_user, super_admin_user
+from backend.webhooks import WebhookEventType, WebhookManager, encode_webhook_headers, validate_webhook_url
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 
@@ -19,19 +19,19 @@ webhook_manager = WebhookManager()
 class WebhookCreate(BaseModel):
     url: HttpUrl
     events: List[str]
-    secret: Optional[str] = None
-    timeout_seconds: int = 30
-    max_retries: int = 5
-    headers: dict = {}
+    secret: str = Field(min_length=32, max_length=200)
+    timeout_seconds: int = Field(default=30, ge=1, le=60)
+    max_retries: int = Field(default=5, ge=1, le=10)
+    headers: dict[str, str] = Field(default_factory=dict)
 
 
 class WebhookUpdate(BaseModel):
     url: Optional[HttpUrl] = None
     events: Optional[List[str]] = None
     is_active: Optional[bool] = None
-    timeout_seconds: Optional[int] = None
-    max_retries: Optional[int] = None
-    headers: Optional[dict] = None
+    timeout_seconds: Optional[int] = Field(default=None, ge=1, le=60)
+    max_retries: Optional[int] = Field(default=None, ge=1, le=10)
+    headers: Optional[dict[str, str]] = None
 
 
 class WebhookDeliveryResponse(BaseModel):
@@ -52,7 +52,7 @@ class WebhookDeliveryResponse(BaseModel):
 @router.post("", status_code=201)
 async def create_webhook(
     data: WebhookCreate,
-    user=Depends(require_permission("webhooks.create")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Register a new webhook."""
@@ -73,7 +73,7 @@ async def create_webhook(
 @router.get("")
 async def list_webhooks(
     is_active: Optional[bool] = None,
-    user=Depends(require_permission("webhooks.read")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """List webhooks."""
@@ -95,7 +95,7 @@ async def list_webhooks(
 @router.get("/{webhook_id}")
 async def get_webhook(
     webhook_id: str,
-    user=Depends(require_permission("webhooks.read")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Get webhook details."""
@@ -123,7 +123,7 @@ async def get_webhook(
         "timeout_seconds": webhook.timeout_seconds,
         "max_retries": webhook.max_retries,
         "retry_delay_seconds": webhook.retry_delay_seconds,
-        "headers": webhook.headers,
+        "headers_configured": bool(webhook.headers),
         "created_at": webhook.created_at,
         "updated_at": webhook.updated_at,
         "delivery_stats": delivery_stats,
@@ -134,7 +134,7 @@ async def get_webhook(
 async def update_webhook(
     webhook_id: str,
     data: WebhookUpdate,
-    user=Depends(require_permission("webhooks.update")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Update webhook configuration."""
@@ -143,7 +143,7 @@ async def update_webhook(
         raise HTTPException(404, "Webhook not found")
 
     if data.url is not None:
-        webhook.url = str(data.url)
+        webhook.url = validate_webhook_url(str(data.url))
     if data.events is not None:
         webhook.events = data.events
     if data.is_active is not None:
@@ -153,7 +153,7 @@ async def update_webhook(
     if data.max_retries is not None:
         webhook.max_retries = data.max_retries
     if data.headers is not None:
-        webhook.headers = data.headers
+        webhook.headers = encode_webhook_headers(data.headers)
 
     db.commit()
     return {"id": webhook.id, "status": "updated"}
@@ -162,7 +162,7 @@ async def update_webhook(
 @router.delete("/{webhook_id}")
 async def delete_webhook(
     webhook_id: str,
-    user=Depends(require_permission("webhooks.delete")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Delete (deactivate) a webhook."""
@@ -175,7 +175,7 @@ async def delete_webhook(
 @router.post("/{webhook_id}/test")
 async def test_webhook(
     webhook_id: str,
-    user=Depends(require_permission("webhooks.test")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Send a test event to the webhook."""
@@ -204,7 +204,7 @@ async def list_deliveries(
     status: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user=Depends(require_permission("webhooks.read")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """List webhook deliveries."""
@@ -248,8 +248,8 @@ async def list_deliveries(
 
 @router.post("/retry-failed")
 async def retry_failed_deliveries(
-    limit: int = 100,
-    user=Depends(require_permission("webhooks.retry")),
+    limit: int = Query(100, ge=1, le=100),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     """Retry failed webhook deliveries."""
@@ -259,6 +259,6 @@ async def retry_failed_deliveries(
 
 
 @router.get("/events/types")
-async def list_event_types():
+async def list_event_types(user=Depends(current_user)):
     """List all available webhook event types."""
     return [e.value for e in WebhookEventType]

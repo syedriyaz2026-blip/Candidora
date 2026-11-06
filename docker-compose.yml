@@ -7,6 +7,7 @@ x-backend: &backend
   env_file: .env
   environment:
     DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+    DATABASE_ALLOWED_HOSTS: '["mysql"]'
     REDIS_URL: redis://redis:6379/0
     STORAGE_PATH: /app/.runtime/uploads
   volumes:
@@ -48,6 +49,7 @@ services:
   migrate:
     <<: *backend
     command: alembic upgrade head
+    healthcheck: {disable: true}
     restart: "no"
     depends_on:
       mysql: {condition: service_healthy}
@@ -65,6 +67,7 @@ services:
   worker:
     <<: *backend
     command: celery -A workers.celery_app:app worker --loglevel=INFO --concurrency=2
+    healthcheck: {disable: true}
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -72,6 +75,7 @@ services:
   scheduler:
     <<: *backend
     command: python -m scheduler.service
+    healthcheck: {disable: true}
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}

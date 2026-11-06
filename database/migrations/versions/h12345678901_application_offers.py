@@ -34,7 +34,9 @@ def upgrade():
     )
     op.create_index("ix_application_offers_application_id", "application_offers", ["application_id"], unique=False)
     op.create_index("ix_application_offers_agency_id", "application_offers", ["agency_id"], unique=False)
-    op.create_index("ix_application_offers_created_by_user_id", "application_offers", ["created_by_user_id"], unique=False)
+    op.create_index(
+        "ix_application_offers_created_by_user_id", "application_offers", ["created_by_user_id"], unique=False
+    )
     op.create_index("ix_application_offers_status", "application_offers", ["status"], unique=False)
     op.create_index("ix_application_offers_created_at", "application_offers", ["created_at"], unique=False)
 

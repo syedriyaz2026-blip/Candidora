@@ -25,7 +25,12 @@ def upgrade():
         sa.ForeignKeyConstraint(["actor_user_id"], ["users.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_application_decisions_application_created", "application_decisions", ["application_id", "created_at"], unique=False)
+    op.create_index(
+        "ix_application_decisions_application_created",
+        "application_decisions",
+        ["application_id", "created_at"],
+        unique=False,
+    )
     op.create_index("ix_application_decisions_actor_user_id", "application_decisions", ["actor_user_id"], unique=False)
 
 

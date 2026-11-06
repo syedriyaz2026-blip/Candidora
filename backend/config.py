@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
     app_env: str = "development"
     database_url: str = "sqlite:///.runtime/dev.db"
+    database_allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "::1"])
     db_pool_size: int = Field(default=20, ge=1, le=500)
     db_max_overflow: int = Field(default=40, ge=0, le=1000)
     db_pool_timeout: int = Field(default=30, ge=1, le=300)
@@ -64,8 +65,12 @@ class Settings(BaseSettings):
         Fernet(self.encryption_key.encode())
         if not self.database_url.startswith("sqlite"):
             database_host = urlparse(self.database_url).hostname
-            if database_host not in {"localhost", "127.0.0.1", "::1"}:
-                raise ValueError("This application is restricted to a local database; remote database hosts are not allowed")
+            allowed_hosts = {host.strip().lower() for host in self.database_allowed_hosts if host.strip()}
+            if database_host is None or database_host.lower() not in allowed_hosts:
+                raise ValueError(
+                    "This application defaults to local database hosts; remote hosts require explicit "
+                    "DATABASE_ALLOWED_HOSTS configuration"
+                )
         if self.app_env == "production":
             if not self.cookie_secure or not self.database_url.startswith("mysql"):
                 raise ValueError("Production requires secure cookies and MySQL")

@@ -208,11 +208,11 @@ export function Dashboard() {
           </div>
         </section>
       )}
-      <div className="stats-grid">
-        <Panel title="Profile & resume"><strong className="stat-value">{data?.profile_status?.complete ? "Ready" : "Needs attention"}</strong><p className="muted">{data?.resume_status?.count ?? 0} active resume(s)</p></Panel>
-        <Panel title="Next steps"><strong className="stat-value">{data?.pending_actions ?? "—"}</strong><p className="muted">Pending application actions</p></Panel>
-        <Panel title="Interviews"><strong className="stat-value">{data?.upcoming_interviews?.length ?? 0}</strong><p className="muted">Upcoming · Completed rounds: {data?.completed_rounds?.length ?? 0}</p></Panel>
-        <Panel title="Notifications"><strong className="stat-value">{data?.notifications_unread ?? 0}</strong><p className="muted">Unread updates</p></Panel>
+      <div className="metric-grid" aria-label="Workspace overview">
+        <article className="metric-card"><span>Profile & resume</span><strong>{data?.profile_status?.complete ? "Ready" : "Needs attention"}</strong><small>{data?.resume_status?.count ?? 0} active resume(s)</small></article>
+        <article className="metric-card"><span>Next steps</span><strong>{data?.pending_actions ?? "—"}</strong><small>Pending application actions</small></article>
+        <article className="metric-card"><span>Interviews</span><strong>{data?.upcoming_interviews?.length ?? 0}</strong><small>Upcoming · Completed rounds: {data?.completed_rounds?.length ?? 0}</small></article>
+        <article className="metric-card"><span>Notifications</span><strong>{data?.notifications_unread ?? 0}</strong><small>Unread updates</small></article>
       </div>
       <LoadState {...query} retry={query.reload}>
         <section className="hero-card">
@@ -590,7 +590,7 @@ export function Dashboard() {
           </Panel>
         </div>
         <Panel title="Application pulse" subtitle="Your most recent application updates." action={<SectionLink to="/applications">Open applications</SectionLink>}>
-          {data?.application_timeline?.length ? <div className="timeline">
+          {data?.application_timeline?.length ? <div className="timeline dashboard-timeline">
             {data.application_timeline.slice(0, 5).map((item: Row) => <Link to={`/applications/${item.id}`} className="timeline-item" key={item.id}>
               <span className="timeline-dot" /><div><strong>{item.job_title}</strong><small>{item.company} · {String(item.status).replaceAll("_", " ")}</small></div><time>{date(item.updated_at, true)}</time>
             </Link>)}

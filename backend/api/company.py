@@ -1,6 +1,7 @@
 """Verified company employer job posting and ownership boundaries."""
 
 import hashlib
+from datetime import timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -12,7 +13,7 @@ from backend.matching import analyze_job_description
 from backend.recruiting_views import agency_job_view, clean_url, job_values
 from backend.recruitment_policy import enforce_posting_limit
 from backend.security import audit, company_user, public
-from backend.services import record_application_decision, rescore_job_applications
+from backend.services import notify, record_application_decision, rescore_job_applications
 
 router = APIRouter(prefix="/api/company", tags=["Company hiring"])
 
@@ -89,7 +90,7 @@ def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=De
         )
         db.add(company)
         db.flush()
-    if db.scalar(select(m.Job).where(m.Job.company_id == company.id, m.Job.fingerprint == fingerprint)):
+    if db.scalar(select(m.Job).where(m.Job.organization_id == organization.id, m.Job.fingerprint == fingerprint)):
         raise HTTPException(409, "Your company already has a job with this URL")
     job = m.Job(
         user_id=user.id,
@@ -128,11 +129,21 @@ def update_company_job(job_id: str, data: s.AgencyJobInput, user=Depends(company
     if job.lifecycle_status in {"CLOSED", "EXPIRED", "ARCHIVED"}:
         raise HTTPException(409, "Closed or expired jobs cannot be edited")
     values, url = job_values(data), clean_url(data.url)
+    fingerprint = hashlib.sha256((organization.id + "|" + url).encode()).hexdigest()
+    if db.scalar(
+        select(m.Job).where(
+            m.Job.organization_id == organization.id,
+            m.Job.fingerprint == fingerprint,
+            m.Job.id != job.id,
+        )
+    ):
+        raise HTTPException(409, "Your company already has a job with this URL")
     for key, value in values.items():
         if key != "details":
             setattr(job, key, value)
     job.details = values["details"]
     job.url = url
+    job.fingerprint = fingerprint
     job.requirements = analyze_job_description(job)
     job.requirements_version += 1
     rescore_job_applications(db, job)
@@ -254,12 +265,33 @@ def company_application_offer(
     offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
     if offer and offer.status in {"ACCEPTED", "DECLINED"}:
         raise HTTPException(409, "This offer has already received a candidate response")
+    pending_round = db.scalar(
+        select(m.InterviewSession).where(
+            m.InterviewSession.application_id == application.id,
+            m.InterviewSession.status.in_({"AUTHORIZED", "SCHEDULED", "IN_PROGRESS", "AWAITING_REVIEW"}),
+        )
+    )
+    if pending_round:
+        raise HTTPException(409, "All configured interview rounds must be reviewed before issuing an offer")
     offer = offer or m.Offer(application_id=application.id, agency_id=None, created_by_user_id=user.id)
-    for key, value in data.model_dump().items():
+    values = data.model_dump()
+    for field in ("start_date", "expires_at"):
+        if values[field]:
+            values[field] = values[field].astimezone(timezone.utc).replace(tzinfo=None)
+    for key, value in values.items():
         setattr(offer, key, value)
     offer.status = "SENT"
     db.add(offer)
-    record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
+    if application.status != "OFFER":
+        record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
+    notify(
+        db,
+        application.user_id,
+        "Offer received",
+        f"You received an offer for {offer.title}.",
+        f"/applications/{application.id}",
+        "application",
+    )
     audit(db, user.id, "company.application.offer_issued", application.id, offer_id=offer.id)
     db.commit()
     db.refresh(offer)

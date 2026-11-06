@@ -1,4 +1,5 @@
 """Add employee IT declarations."""
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -14,7 +15,9 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
-        sa.Column("organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("employee_id", sa.String(36), sa.ForeignKey("employees.id", ondelete="CASCADE"), nullable=False),
         sa.Column("financial_year", sa.String(12), nullable=False),
         sa.Column("tax_regime", sa.String(20), nullable=False, server_default="OLD"),

@@ -113,16 +113,18 @@ def _insert_permissions(op):
     now = datetime.utcnow()
     perms = []
     for name, display, desc, module, action in permissions:
-        perms.append({
-            "id": str(uuid.uuid4()),
-            "created_at": now,
-            "updated_at": now,
-            "name": name,
-            "display_name": display,
-            "description": desc,
-            "module": module,
-            "action": action,
-        })
+        perms.append(
+            {
+                "id": str(uuid.uuid4()),
+                "created_at": now,
+                "updated_at": now,
+                "name": name,
+                "display_name": display,
+                "description": desc,
+                "module": module,
+                "action": action,
+            }
+        )
     op.bulk_insert(
         sa.table(
             "permissions",
@@ -171,13 +173,15 @@ def _assign_permissions_to_roles(op):
     if super_admin_id and all_perm_ids:
         role_perms = []
         for perm_id in all_perm_ids:
-            role_perms.append({
-                "id": str(uuid.uuid4()),
-                "created_at": now,
-                "updated_at": now,
-                "role_id": super_admin_id,
-                "permission_id": perm_id,
-            })
+            role_perms.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "created_at": now,
+                    "updated_at": now,
+                    "role_id": super_admin_id,
+                    "permission_id": perm_id,
+                }
+            )
         op.bulk_insert(
             sa.table(
                 "role_permissions",
@@ -192,27 +196,46 @@ def _assign_permissions_to_roles(op):
 
     # admin permissions
     admin_perms = [
-        "users.create", "users.read", "users.update", "users.delete",
-        "users.reset_password", "users.manage_roles",
-        "organizations.read", "organizations.update",
-        "agencies.read", "agencies.update", "agencies.verify",
-        "jobs.read", "jobs.update", "jobs.publish",
-        "applications.read", "applications.update", "applications.manage",
-        "uploads.read", "reports.read", "reports.generate",
-        "audit.read", "notifications.read", "notifications.manage",
-        "profile.read", "profile.update", "settings.read",
+        "users.create",
+        "users.read",
+        "users.update",
+        "users.delete",
+        "users.reset_password",
+        "users.manage_roles",
+        "organizations.read",
+        "organizations.update",
+        "agencies.read",
+        "agencies.update",
+        "agencies.verify",
+        "jobs.read",
+        "jobs.update",
+        "jobs.publish",
+        "applications.read",
+        "applications.update",
+        "applications.manage",
+        "uploads.read",
+        "reports.read",
+        "reports.generate",
+        "audit.read",
+        "notifications.read",
+        "notifications.manage",
+        "profile.read",
+        "profile.update",
+        "settings.read",
     ]
     if admin_id:
         perm_map = get_permission_ids(admin_perms)
         role_perms = []
         for perm_name, perm_id in perm_map.items():
-            role_perms.append({
-                "id": str(uuid.uuid4()),
-                "created_at": now,
-                "updated_at": now,
-                "role_id": admin_id,
-                "permission_id": perm_id,
-            })
+            role_perms.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "created_at": now,
+                    "updated_at": now,
+                    "role_id": admin_id,
+                    "permission_id": perm_id,
+                }
+            )
         if role_perms:
             op.bulk_insert(
                 sa.table(
@@ -228,22 +251,30 @@ def _assign_permissions_to_roles(op):
 
     # company_user permissions
     company_perms = [
-        "uploads.create", "uploads.read", "uploads.delete",
-        "reports.read", "jobs.read", "applications.read",
-        "notifications.read", "profile.read", "profile.update",
+        "uploads.create",
+        "uploads.read",
+        "uploads.delete",
+        "reports.read",
+        "jobs.read",
+        "applications.read",
+        "notifications.read",
+        "profile.read",
+        "profile.update",
         "settings.read",
     ]
     if company_user_id:
         perm_map = get_permission_ids(company_perms)
         role_perms = []
         for perm_name, perm_id in perm_map.items():
-            role_perms.append({
-                "id": str(uuid.uuid4()),
-                "created_at": now,
-                "updated_at": now,
-                "role_id": company_user_id,
-                "permission_id": perm_id,
-            })
+            role_perms.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "created_at": now,
+                    "updated_at": now,
+                    "role_id": company_user_id,
+                    "permission_id": perm_id,
+                }
+            )
         if role_perms:
             op.bulk_insert(
                 sa.table(
@@ -259,23 +290,32 @@ def _assign_permissions_to_roles(op):
 
     # agency_user permissions
     agency_perms = [
-        "jobs.read", "jobs.create", "jobs.update",
-        "applications.read", "applications.update",
-        "uploads.create", "uploads.read",
-        "reports.read", "notifications.read",
-        "profile.read", "profile.update", "settings.read",
+        "jobs.read",
+        "jobs.create",
+        "jobs.update",
+        "applications.read",
+        "applications.update",
+        "uploads.create",
+        "uploads.read",
+        "reports.read",
+        "notifications.read",
+        "profile.read",
+        "profile.update",
+        "settings.read",
     ]
     if agency_user_id:
         perm_map = get_permission_ids(agency_perms)
         role_perms = []
         for perm_name, perm_id in perm_map.items():
-            role_perms.append({
-                "id": str(uuid.uuid4()),
-                "created_at": now,
-                "updated_at": now,
-                "role_id": agency_user_id,
-                "permission_id": perm_id,
-            })
+            role_perms.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "created_at": now,
+                    "updated_at": now,
+                    "role_id": agency_user_id,
+                    "permission_id": perm_id,
+                }
+            )
         if role_perms:
             op.bulk_insert(
                 sa.table(
@@ -325,8 +365,16 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
-        sa.Column("role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("permission_id", sa.String(36), sa.ForeignKey("permissions.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column(
+            "role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="CASCADE"), nullable=False, index=True
+        ),
+        sa.Column(
+            "permission_id",
+            sa.String(36),
+            sa.ForeignKey("permissions.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        ),
         sa.UniqueConstraint("role_id", "permission_id", name="uq_role_permissions_role_perm"),
     )
 
@@ -337,7 +385,9 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
         sa.Column("user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column(
+            "role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="CASCADE"), nullable=False, index=True
+        ),
         sa.Column("scope_type", sa.String(30), nullable=True, index=True),
         sa.Column("scope_id", sa.String(36), nullable=True, index=True),
         sa.Column("is_primary", sa.Boolean(), default=False),
@@ -367,7 +417,9 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
-        sa.Column("admin_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column(
+            "admin_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ),
         sa.Column("scope_type", sa.String(30), nullable=False, index=True),
         sa.Column("scope_id", sa.String(36), nullable=False, index=True),
         sa.UniqueConstraint("admin_user_id", "scope_type", "scope_id", name="uq_admin_scopes_user_scope"),
@@ -382,15 +434,42 @@ def upgrade():
             batch_op.add_column(sa.Column("primary_role_id", sa.String(36), nullable=True, index=True))
             batch_op.add_column(sa.Column("organization_id", sa.String(36), nullable=True, index=True))
     else:
-        op.add_column("users", sa.Column("primary_role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="SET NULL"), nullable=True, index=True))
-        op.add_column("users", sa.Column("organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True, index=True))
+        op.add_column(
+            "users",
+            sa.Column(
+                "primary_role_id",
+                sa.String(36),
+                sa.ForeignKey("system_roles.id", ondelete="SET NULL"),
+                nullable=True,
+                index=True,
+            ),
+        )
+        op.add_column(
+            "users",
+            sa.Column(
+                "organization_id",
+                sa.String(36),
+                sa.ForeignKey("organizations.id", ondelete="SET NULL"),
+                nullable=True,
+                index=True,
+            ),
+        )
 
     # Update AgencyMember to reference system_roles
     if is_sqlite:
         with op.batch_alter_table("agency_members") as batch_op:
             batch_op.add_column(sa.Column("role_id", sa.String(36), nullable=True, index=True))
     else:
-        op.add_column("agency_members", sa.Column("role_id", sa.String(36), sa.ForeignKey("system_roles.id", ondelete="SET NULL"), nullable=True, index=True))
+        op.add_column(
+            "agency_members",
+            sa.Column(
+                "role_id",
+                sa.String(36),
+                sa.ForeignKey("system_roles.id", ondelete="SET NULL"),
+                nullable=True,
+                index=True,
+            ),
+        )
 
     # Insert default system roles
     _insert_system_roles(op)
@@ -403,12 +482,22 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().dialect.name == "sqlite":
+        with op.batch_alter_table("users", recreate="always") as batch_op:
+            batch_op.drop_index("ix_users_primary_role_id")
+            batch_op.drop_index("ix_users_organization_id")
+            batch_op.drop_column("primary_role_id")
+            batch_op.drop_column("organization_id")
+        with op.batch_alter_table("agency_members", recreate="always") as batch_op:
+            batch_op.drop_index("ix_agency_members_role_id")
+            batch_op.drop_column("role_id")
+    else:
+        op.drop_column("users", "primary_role_id")
+        op.drop_column("users", "organization_id")
+        op.drop_column("agency_members", "role_id")
     op.drop_table("admin_scopes")
-    op.drop_table("organizations")
     op.drop_table("user_roles")
     op.drop_table("role_permissions")
     op.drop_table("permissions")
     op.drop_table("system_roles")
-    op.drop_column("users", "primary_role_id")
-    op.drop_column("users", "organization_id")
-    op.drop_column("agency_members", "role_id")
+    op.drop_table("organizations")

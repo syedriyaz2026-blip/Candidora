@@ -1,7 +1,7 @@
 """email_provider_oauth"""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision = "3e4527c71d2f"

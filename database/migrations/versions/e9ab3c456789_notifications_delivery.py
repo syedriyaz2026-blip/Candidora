@@ -27,9 +27,15 @@ def upgrade():
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("notification_id", "channel"),
     )
-    op.create_index("ix_notification_deliveries_notification_id", "notification_deliveries", ["notification_id"], unique=False)
-    op.create_index("ix_notification_deliveries_available_at", "notification_deliveries", ["available_at"], unique=False)
-    op.create_index("ix_notification_deliveries_status", "notification_deliveries", ["status", "available_at"], unique=False)
+    op.create_index(
+        "ix_notification_deliveries_notification_id", "notification_deliveries", ["notification_id"], unique=False
+    )
+    op.create_index(
+        "ix_notification_deliveries_available_at", "notification_deliveries", ["available_at"], unique=False
+    )
+    op.create_index(
+        "ix_notification_deliveries_status", "notification_deliveries", ["status", "available_at"], unique=False
+    )
 
 
 def downgrade():

@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   NavLink,
@@ -294,10 +294,22 @@ function ResetPassword({ onComplete }: { onComplete: () => void }) {
   return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">A FRESH START</span><h1>Choose a new password.</h1><p>Secure your workspace, then sign in with the new password.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Reset password</h2><p className="muted">Use at least 10 characters.</p><form onSubmit={async (event) => { event.preventDefault(); setMessage(""); if (!token || password !== confirmation) { setMessage("The recovery link is invalid or the passwords do not match."); return; } setBusy(true); try { await send("/auth/password/recovery/reset", { token, new_password: password }); setMessage("Password updated. You can sign in now."); setTimeout(onComplete, 700); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }}><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} /></Field><Field label="Confirm password"><input type="password" autoComplete="new-password" minLength={10} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>{message && <p className="form-error" role="alert">{message}</p>}<Button type="submit" busy={busy} className="full-width">Update password <ArrowUpRight size={17} /></Button></form><button className="text-button" onClick={onComplete}>Back to sign in</button></div></section></main>;
 }
 
-function VerifyEmail({ onComplete }: { onComplete: () => void }) {
+export function VerifyEmail({ onComplete, signedIn = false }: { onComplete: () => void; signedIn?: boolean }) {
   const [message, setMessage] = useState("Confirming your email…");
-  useEffect(() => { const token = new URLSearchParams(window.location.search).get("token") || ""; send("/auth/email-verification/confirm", { token }, "POST").then(() => setMessage("Email verified. You can sign in now.")).catch((error) => setMessage((error as Error).message)); }, []);
-  return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>Continue to sign in <ArrowUpRight size={17} /></Button></div></section></main>;
+  const confirmedToken = useRef<string | null>(null);
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("token") || "";
+    if (confirmedToken.current === token) return;
+    confirmedToken.current = token;
+    if (!token) {
+      setMessage("Verification link is invalid or missing.");
+      return;
+    }
+    send("/auth/email-verification/confirm", { token }, "POST")
+      .then(() => setMessage(signedIn ? "Email verified. You can return to your workspace." : "Email verified. You can sign in now."))
+      .catch((error) => setMessage((error as Error).message));
+  }, [signedIn]);
+  return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>{signedIn ? "Continue to workspace" : "Continue to sign in"} <ArrowUpRight size={17} /></Button></div></section></main>;
 }
 
 function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) {
@@ -321,8 +333,8 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
     { label: "Organizations", hint: "Manage organizations", path: "/admin/organizations", icon: Building2 },
     { label: "Agencies", hint: "Manage agencies", path: "/admin/agencies", icon: BriefcaseBusiness },
     { label: "Audit Logs", hint: "View system audit logs", path: "/admin/audit-logs", icon: FileText },
-    { label: "System Health", hint: "Monitor system health", path: "/system-health", icon: Activity },
   ];
+  const systemHealthItem = { label: "System Health", hint: "Monitor system health", path: "/system-health", icon: Activity };
 
   const agencyItems = [
     { label: "Agency Workspace", hint: "Agency dashboard", path: "/agency", icon: Building2 },
@@ -330,15 +342,28 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
     { label: "Agency Applications", hint: "Review applications", path: "/agency/applications", icon: UsersRound },
   ];
 
+  const employeeItems = [
+    { label: "My employee workspace", hint: "Employee self-service", path: "/people/self-service", icon: UsersRound },
+    { label: "Notifications", hint: "See what needs attention", path: "/notifications", icon: Bell },
+    { label: "Profile", hint: "Keep your details current", path: "/profile", icon: UserRound },
+  ];
+
   const isSuperAdminUser = isSuperAdmin(user);
   const isAdminUser = isAdmin(user);
-  const isAgency = isAgencyUser(user);
+  const isAgency = !isAdminUser && isAgencyUser(user);
+  const isEmployeeAccount = hasRole(user, "employee");
 
-  const allItems = [
-    ...baseItems,
-    ...(isSuperAdminUser || isAdminUser ? adminItems : []),
-    ...(isAgency ? agencyItems : []),
-  ];
+  const allItems = isEmployeeAccount
+    ? employeeItems
+    : isAgency
+      ? [...agencyItems, ...baseItems.filter((item) => ["/profile", "/notifications"].includes(item.path))]
+      : isAdminUser
+        ? [
+            ...baseItems.filter((item) => ["/dashboard", "/jobs", "/applications", "/profile", "/notifications"].includes(item.path)),
+            ...adminItems,
+            ...(isSuperAdminUser ? [systemHealthItem] : []),
+          ]
+        : baseItems;
 
   const filtered = allItems.filter((item) =>
     `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
@@ -363,7 +388,7 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [activeIndex, filtered, navigate, onClose]);
   useEffect(() => {
     document.body.classList.add("modal-open");
     return () => document.body.classList.remove("modal-open");
@@ -439,6 +464,13 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     return <Navigate to="/dashboard" replace />;
   }
   return <>{children}</>;
+}
+
+function workspacePath(user: User) {
+  if (isAdmin(user)) return "/admin";
+  if (isAgencyUser(user)) return "/agency";
+  if (hasRole(user, "employee")) return "/people/self-service";
+  return "/dashboard";
 }
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -535,8 +567,8 @@ export default function App() {
         <p>Opening your workspace…</p>
       </div>
     );
-  if (!user && location.pathname === "/verify-email")
-    return <VerifyEmail onComplete={() => navigate("/")} />;
+  if (location.pathname === "/verify-email")
+    return <VerifyEmail signedIn={Boolean(user)} onComplete={() => navigate(user ? workspacePath(user) : "/")} />;
   if (!user && location.pathname === "/reset-password")
     return <ResetPassword onComplete={() => navigate("/")} />;
   if (!user)
@@ -544,7 +576,7 @@ export default function App() {
       <Login
         onLogin={(data) => {
           login(data);
-          navigate("/dashboard");
+          navigate(workspacePath(data.user));
         }}
       />
     );
@@ -576,9 +608,14 @@ export default function App() {
     : navigation;
 
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
-  const title =
-    allNav.find(([path]) => location.pathname.startsWith(path))?.[1] ||
-    "Workspace";
+  const title = allNav.reduce(
+    (current, [path, name]) =>
+      (location.pathname === path || location.pathname.startsWith(path + "/")) &&
+      path.length > current.path.length
+        ? { path, name }
+        : current,
+    { path: "", name: "Workspace" },
+  ).name;
 return (
     <WebSocketProvider>
       <AppContext.Provider
@@ -622,6 +659,7 @@ return (
                   <NavLink
                     to={path}
                     key={path}
+                    end={path === "/admin"}
                     onClick={() => setMobile(false)}
                     className={({ isActive }) =>
                       "nav-item" + (isActive ? " active" : "")
@@ -638,7 +676,7 @@ return (
             ))}
           </nav>
           <div className="sidebar-bottom">
-            <div className="sidebar-tip">
+            {!isAdminUser && !isAgency && !isEmployeeAccount && <div className="sidebar-tip">
               <Sparkles size={18} />
               <strong>A search that works for you.</strong>
               <p>
@@ -649,8 +687,8 @@ return (
               <NavLink to="/roles">
                 Fine-tune your roles <ArrowUpRight size={14} />
               </NavLink>
-            </div>
-            {user.is_admin && (
+            </div>}
+            {isSuperAdminUser && (
               <NavLink to="/system-health" className="help-link">
                 <Activity size={16} /> System health <ArrowUpRight size={14} />
               </NavLink>
@@ -683,7 +721,7 @@ return (
                   <Download size={16} /> Install app
                 </button>
               )}
-              <form
+              {!isEmployeeAccount && <form
                 className="global-search"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -698,7 +736,7 @@ return (
                   onChange={(e) => setSearch(e.target.value)}
                 />
                 <kbd>Ctrl K</kbd>
-              </form>
+              </form>}
               <button
                 aria-label={
                   dark ? "Switch to light mode" : "Switch to dark mode"
@@ -779,7 +817,7 @@ return (
               <Route path="/scheduler" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Scheduler /></RoleGate>} />
               <Route path="/automation" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Automation /></RoleGate>} />
               <Route path="/companies" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Companies /></RoleGate>} />
-              <Route path="/notifications" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Notifications /></RoleGate>} />
+              <Route path="/notifications" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "agency_user", "admin", "super_admin"]}><Notifications /></RoleGate>} />
               <Route path="/agency" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard /></RoleGate>} />
               <Route path="/agency/jobs" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
               <Route path="/agency/applications" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
@@ -793,11 +831,12 @@ return (
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}
               />
-              <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/users" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/organizations" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/agencies" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin"]}><Health /></RoleGate>} />
               <Route
                 path="*"
@@ -815,12 +854,12 @@ return (
             <footer className="page-footer">
               <span>Built around your next chapter.</span>
               <div>
-                <NavLink to="/answer-bank">
+                {!isAdminUser && !isAgency && !isEmployeeAccount && <NavLink to="/answer-bank">
                   <BookOpen size={13} /> Answer bank
-                </NavLink>
-                <NavLink to="/companies">
+                </NavLink>}
+                {(isCompany || isAgency || isAdminUser) && <NavLink to="/companies">
                   <Building2 size={13} /> Companies
-                </NavLink>
+                </NavLink>}
                 {isAdmin(user) && (
                   <NavLink to="/admin">
                     <ShieldCheck size={13} /> Admin

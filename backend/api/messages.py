@@ -1,5 +1,5 @@
-from datetime import datetime
 from typing import Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -28,10 +28,19 @@ def send_message(
         owned(db, m.Application, data.related_application_id, user.id)
 
     thread_id = data.thread_id
-    if not thread_id:
-        thread_id = (
-            f"{min(user.id, data.recipient_id)}_{max(user.id, data.recipient_id)}_{int(datetime.utcnow().timestamp())}"
-        )
+    if thread_id:
+        participants = db.execute(
+            select(m.InternalMessage.sender_id, m.InternalMessage.recipient_id).where(
+                m.InternalMessage.thread_id == thread_id
+            )
+        ).all()
+        if not participants:
+            raise HTTPException(404, "Thread not found")
+        allowed_participants = {user.id, data.recipient_id}
+        if any({sender_id, recipient_id} != allowed_participants for sender_id, recipient_id in participants):
+            raise HTTPException(403, "Thread participants cannot be changed")
+    else:
+        thread_id = str(uuid4())
 
     message = m.InternalMessage(
         sender_id=user.id,
@@ -150,7 +159,10 @@ def list_threads(
     for thread in threads:
         latest = db.scalar(
             select(m.InternalMessage)
-            .where(m.InternalMessage.thread_id == thread.thread_id)
+            .where(
+                m.InternalMessage.thread_id == thread.thread_id,
+                or_(m.InternalMessage.sender_id == user.id, m.InternalMessage.recipient_id == user.id),
+            )
             .order_by(m.InternalMessage.created_at.desc())
         )
         other_user_id = latest.sender_id if latest.recipient_id == user.id else latest.recipient_id
@@ -234,6 +246,8 @@ def archive_message(
         message.archived_by_sender = True
     if message.recipient_id == user.id:
         message.archived_by_recipient = True
+    if message.sender_id != user.id and message.recipient_id != user.id:
+        raise HTTPException(404, "Message not found")
     db.commit()
     return {"ok": True}
 

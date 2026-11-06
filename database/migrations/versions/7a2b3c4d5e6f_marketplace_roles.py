@@ -42,7 +42,9 @@ def upgrade():
     op.create_index("ix_agency_members_agency_id", "agency_members", ["agency_id"], unique=False)
     op.create_index("ix_agency_members_user_id", "agency_members", ["user_id"], unique=False)
     op.add_column("users", sa.Column("account_type", sa.String(length=20), nullable=False, server_default="candidate"))
-    op.add_column("users", sa.Column("agency_status", sa.String(length=30), nullable=False, server_default="NOT_APPLICABLE"))
+    op.add_column(
+        "users", sa.Column("agency_status", sa.String(length=30), nullable=False, server_default="NOT_APPLICABLE")
+    )
     op.create_index("ix_users_agency_status", "users", ["agency_status"], unique=False)
     op.add_column("jobs", sa.Column("posting_type", sa.String(length=20), nullable=False, server_default="DISCOVERY"))
     op.add_column("jobs", sa.Column("approval_status", sa.String(length=30), nullable=False, server_default="APPROVED"))

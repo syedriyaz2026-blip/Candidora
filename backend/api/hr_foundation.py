@@ -4,7 +4,14 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.rbac import assign_role_to_user, get_user_permissions, get_user_primary_role, remove_role_from_user
+from backend.organization_profile import profile_metadata, replace_profile_metadata
+from backend.rbac import (
+    assign_role_to_user,
+    get_user_permissions,
+    get_user_primary_role,
+    remove_role_from_user,
+    user_has_role,
+)
 from backend.security import audit, require_permission
 from backend.services import notify
 
@@ -66,18 +73,32 @@ def company_details(user=Depends(require_permission("organizations.read")), db=D
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
-    return {"id": org.id, "name": org.name, "industry": org.industry, "location": org.location, "status": org.status, "contact_email": org.contact_email, "contact_phone": org.contact_phone, "website": org.website, "metadata": org.org_metadata or {}}
+    return {
+        "id": org.id,
+        "name": org.name,
+        "industry": org.industry,
+        "location": org.location,
+        "status": org.status,
+        "contact_email": org.contact_email,
+        "contact_phone": org.contact_phone,
+        "website": org.website,
+        "metadata": profile_metadata(org.org_metadata),
+    }
 
 
 @router.put("/company/details")
-def update_company_details(data: s.OrganizationUpdate, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def update_company_details(
+    data: s.OrganizationUpdate, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
     values = data.model_dump(exclude_unset=True)
+    if "status" in values and not user_has_role(db, user.id, "super_admin"):
+        raise HTTPException(403, "Only a super administrator can change organization status")
     metadata = values.pop("metadata", None)
     if metadata is not None:
-        org.org_metadata = metadata
+        org.org_metadata = replace_profile_metadata(org.org_metadata, metadata)
     if values.get("name"):
         org.normalized_name = values["name"].lower().strip()
     for field, value in values.items():
@@ -85,7 +106,17 @@ def update_company_details(data: s.OrganizationUpdate, user=Depends(require_perm
             setattr(org, field, str(value) if field == "website" else value)
     audit(db, user.id, "organization.company_details.updated", org.id)
     db.commit()
-    return {"id": org.id, "name": org.name, "industry": org.industry, "location": org.location, "status": org.status, "contact_email": org.contact_email, "contact_phone": org.contact_phone, "website": org.website, "metadata": org.org_metadata or {}}
+    return {
+        "id": org.id,
+        "name": org.name,
+        "industry": org.industry,
+        "location": org.location,
+        "status": org.status,
+        "contact_email": org.contact_email,
+        "contact_phone": org.contact_phone,
+        "website": org.website,
+        "metadata": profile_metadata(org.org_metadata),
+    }
 
 
 @router.get("/company/list")
@@ -93,7 +124,12 @@ def company_list(user=Depends(require_permission("organizations.read")), db=Depe
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
-    return {"items": [{"id": org.id, "name": org.name, "status": org.status, "industry": org.industry, "location": org.location}], "total": 1}
+    return {
+        "items": [
+            {"id": org.id, "name": org.name, "status": org.status, "industry": org.industry, "location": org.location}
+        ],
+        "total": 1,
+    }
 
 
 @router.get("/company/deputed")
@@ -103,11 +139,23 @@ def deputed_company_list(user=Depends(require_permission("organizations.read")),
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
-    return {"items": [{"id": org.id, "name": org.name, "status": org.status, "details": (org.org_metadata or {}).get("deputed_company", {})}], "total": 1}
+    return {
+        "items": [
+            {
+                "id": org.id,
+                "name": org.name,
+                "status": org.status,
+                "details": (org.org_metadata or {}).get("deputed_company", {}),
+            }
+        ],
+        "total": 1,
+    }
 
 
 @router.put("/company/deputed")
-def update_deputed_company_details(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def update_deputed_company_details(
+    data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -150,7 +198,11 @@ def company_client_id(user=Depends(require_permission("organizations.read")), db
     if not org:
         raise HTTPException(404, "Organization not found")
     metadata = org.org_metadata or {}
-    return {"organization_id": org.id, "client_id": metadata.get("client_id", org.id), "company_code": metadata.get("company_code", "LOCAL")}
+    return {
+        "organization_id": org.id,
+        "client_id": metadata.get("client_id", org.id),
+        "company_code": metadata.get("company_code", "LOCAL"),
+    }
 
 
 @router.get("/company/connection-test")
@@ -174,7 +226,19 @@ def company_ess_log_history(limit: int = 100, user=Depends(require_permission("a
         .order_by(m.Audit.created_at.desc())
         .limit(max(1, min(limit, 500)))
     ).all()
-    return {"items": [{"id": row.id, "action": row.action, "target_id": row.target_id, "actor": email, "created_at": row.created_at.isoformat(), "metadata": row.detail or {}} for row, email in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "action": row.action,
+                "target_id": row.target_id,
+                "actor": email,
+                "created_at": row.created_at.isoformat(),
+                "metadata": row.detail or {},
+            }
+            for row, email in rows
+        ]
+    }
 
 
 @router.get("/company/head-office")
@@ -213,17 +277,42 @@ def lookup_values(
     never used as tenant selectors; the authenticated organization is authoritative.
     """
     org_id = organization_for(user)
-    units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == org_id, m.OrganizationUnit.active.is_(True)).order_by(m.OrganizationUnit.name)).all()
-    positions = db.scalars(select(m.Position).where(m.Position.organization_id == org_id, m.Position.active.is_(True)).order_by(m.Position.title)).all()
-    employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)).all()
+    units = db.scalars(
+        select(m.OrganizationUnit)
+        .where(m.OrganizationUnit.organization_id == org_id, m.OrganizationUnit.active.is_(True))
+        .order_by(m.OrganizationUnit.name)
+    ).all()
+    positions = db.scalars(
+        select(m.Position)
+        .where(m.Position.organization_id == org_id, m.Position.active.is_(True))
+        .order_by(m.Position.title)
+    ).all()
+    employees = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id).order_by(m.Employee.employee_number)
+    ).all()
     return {
         "organization_id": org_id,
         "vendor_id": vendor_id,
         "company_id": company_id,
         "statutory_financial_year": statutory_financial_year,
-        "units": [{"id": row.id, "code": row.code, "name": row.name, "unit_type": row.unit_type, "parent_id": row.parent_id} for row in units],
-        "positions": [{"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id} for row in positions],
-        "employees": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "unit_id": row.unit_id, "position_id": row.position_id} for row in employees],
+        "units": [
+            {"id": row.id, "code": row.code, "name": row.name, "unit_type": row.unit_type, "parent_id": row.parent_id}
+            for row in units
+        ],
+        "positions": [
+            {"id": row.id, "code": row.code, "title": row.title, "level": row.level, "unit_id": row.unit_id}
+            for row in positions
+        ],
+        "employees": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "unit_id": row.unit_id,
+                "position_id": row.position_id,
+            }
+            for row in employees
+        ],
         "employment_types": ["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"],
         "employee_statuses": ["ACTIVE", "INACTIVE", "ON_LEAVE", "EXITED"],
     }
@@ -234,6 +323,29 @@ def create_unit(
     data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
 ):
     org_id = organization_for(user)
+    if data.parent_id and not db.scalar(
+        select(m.OrganizationUnit.id).where(
+            m.OrganizationUnit.id == data.parent_id,
+            m.OrganizationUnit.organization_id == org_id,
+        )
+    ):
+        raise HTTPException(422, "Parent unit does not belong to this organization")
+    if data.manager_user_id and not db.scalar(
+        select(m.User.id).where(
+            m.User.id == data.manager_user_id,
+            m.User.organization_id == org_id,
+            m.User.active.is_(True),
+        )
+    ):
+        raise HTTPException(422, "Unit manager does not belong to this organization")
+    if db.scalar(
+        select(m.OrganizationUnit.id).where(
+            m.OrganizationUnit.organization_id == org_id,
+            m.OrganizationUnit.unit_type == data.unit_type,
+            m.OrganizationUnit.name == data.name,
+        )
+    ):
+        raise HTTPException(409, "An organization unit with this name and type already exists")
     row = m.OrganizationUnit(organization_id=org_id, **data.model_dump())
     db.add(row)
     audit(db, user.id, "organization.unit.created", row.id, organization_id=org_id)
@@ -245,6 +357,15 @@ def create_unit(
 @router.post("/positions", status_code=201)
 def create_position(data: s.PositionInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
+    if data.unit_id and not db.scalar(
+        select(m.OrganizationUnit.id).where(
+            m.OrganizationUnit.id == data.unit_id,
+            m.OrganizationUnit.organization_id == org_id,
+        )
+    ):
+        raise HTTPException(422, "Position unit does not belong to this organization")
+    if db.scalar(select(m.Position.id).where(m.Position.organization_id == org_id, m.Position.code == data.code)):
+        raise HTTPException(409, "A position with this code already exists")
     row = m.Position(organization_id=org_id, **data.model_dump())
     db.add(row)
     audit(db, user.id, "organization.position.created", row.id, organization_id=org_id)
@@ -369,6 +490,8 @@ def decide_approval(
             )
         ):
             raise HTTPException(404, "Leave request not found")
+        if target.status != "PENDING":
+            raise HTTPException(409, "Leave request is no longer awaiting approval")
         target.status = data.decision
         target.decided_by = user.id
         target.decision_note = data.note

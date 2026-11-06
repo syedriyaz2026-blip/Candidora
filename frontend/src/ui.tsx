@@ -39,6 +39,8 @@ export function useQuery<T = any>(path: string) {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!path) {
+      setData(null);
+      setError("");
       setLoading(false);
       return;
     }
@@ -105,9 +107,10 @@ export function Button({
       {...props}
       type={props.type ?? "button"}
       disabled={props.disabled || busy}
+      aria-busy={busy || undefined}
       className={`button ${variant} ${className}`}
     >
-      {busy && <Loader2 size={16} className="spin" />}
+      {busy && <Loader2 size={16} className="spin" aria-hidden="true" />}
       {children}
     </button>
   );
@@ -312,10 +315,11 @@ export function Field({
   full?: boolean;
 }) {
   const id = useId();
-  const control =
+  const isControl =
     isValidElement<{ id?: string; "aria-describedby"?: string }>(children) &&
     typeof children.type === "string" &&
-    ["input", "select", "textarea"].includes(children.type)
+    ["input", "select", "textarea"].includes(children.type);
+  const control = isControl
       ? cloneElement(children, {
           id,
           "aria-describedby": hint ? id + "-hint" : undefined,
@@ -323,7 +327,7 @@ export function Field({
       : children;
   return (
     <div className={`field ${full ? "full" : ""}`}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={isControl ? id : undefined}>{label}</label>
       {control}
       {hint && <small id={id + "-hint"}>{hint}</small>}
     </div>

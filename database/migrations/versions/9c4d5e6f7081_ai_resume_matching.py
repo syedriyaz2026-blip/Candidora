@@ -10,7 +10,9 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("resume_versions", sa.Column("status", sa.String(length=30), nullable=False, server_default="COMPLETED"))
+    op.add_column(
+        "resume_versions", sa.Column("status", sa.String(length=30), nullable=False, server_default="COMPLETED")
+    )
     op.add_column("resume_versions", sa.Column("error", sa.String(length=500), nullable=True))
     op.add_column("resume_versions", sa.Column("parsed", sa.JSON(), nullable=False, server_default=sa.text("('{}')")))
     op.create_table(
@@ -32,10 +34,14 @@ def upgrade():
     op.add_column("jobs", sa.Column("requirements_version", sa.Integer(), nullable=False, server_default="1"))
     op.add_column("job_matches", sa.Column("resume_version_id", sa.String(length=36), nullable=True))
     op.add_column("job_matches", sa.Column("job_version", sa.Integer(), nullable=False, server_default="1"))
-    op.add_column("job_matches", sa.Column("engine_version", sa.String(length=30), nullable=False, server_default="rules-v2"))
+    op.add_column(
+        "job_matches", sa.Column("engine_version", sa.String(length=30), nullable=False, server_default="rules-v2")
+    )
     op.add_column("job_matches", sa.Column("input_hash", sa.String(length=64), nullable=False, server_default=""))
     with op.batch_alter_table("job_matches") as batch:
-        batch.create_foreign_key("fk_job_matches_resume_version", "resume_versions", ["resume_version_id"], ["id"], ondelete="SET NULL")
+        batch.create_foreign_key(
+            "fk_job_matches_resume_version", "resume_versions", ["resume_version_id"], ["id"], ondelete="SET NULL"
+        )
 
 
 def downgrade():

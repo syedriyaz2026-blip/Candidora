@@ -1,107 +1,107 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import io from "socket.io-client";
+import { send } from "../api";
+
+type RealtimeEvent = {
+  event_type: string;
+  aggregate_id?: string;
+  aggregate_type?: string;
+  payload?: Record<string, unknown>;
+  timestamp?: string;
+  version?: number;
+};
+
+type TicketResponse = {
+  ticket: string;
+  expires_in_seconds: number;
+};
+
+function createRealtimeSocket() {
+  return io(window.location.origin, {
+    path: "/ws/socket.io",
+    autoConnect: false,
+    auth: (callback: (data: { token: string }) => void) => {
+      send<TicketResponse>("/auth/websocket-ticket")
+        .then(({ ticket }) => callback({ token: ticket }))
+        .catch(() => callback({ token: "" }));
+    },
+    transports: ["websocket", "polling"],
+    reconnection: true,
+    reconnectionAttempts: 5,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 5000,
+    timeout: 10000,
+  });
+}
 
 export function useWebSocket() {
-  const socketRef = useRef<any>(null);
+  const socketRef = useRef<ReturnType<typeof io> | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [connectionError, setConnectionError] = useState<Error | null>(null);
 
   const connect = useCallback(() => {
-    if (socketRef.current?.connected) return;
+    if (socketRef.current) {
+      if (!socketRef.current.connected) socketRef.current.connect();
+      return;
+    }
 
-    const socket = io("/ws", {
-      path: "/ws/socket.io",
-      auth: { token: getCsrfToken() },
-      transports: ["websocket", "polling"],
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-      timeout: 10000,
-    });
-
+    const socket = createRealtimeSocket();
     socketRef.current = socket;
-
     socket.on("connect", () => {
-      console.log("[WebSocket] Connected");
+      setIsConnected(true);
+      setConnectionError(null);
     });
-
-    socket.on("disconnect", (reason: string) => {
-      console.log("[WebSocket] Disconnected:", reason);
-    });
-
+    socket.on("disconnect", () => setIsConnected(false));
     socket.on("connect_error", (error: Error) => {
-      console.error("[WebSocket] Connection error:", error);
+      setIsConnected(false);
+      setConnectionError(error);
     });
-
-    socket.on("reconnect_attempt", () => {
+    socket.on("event", (event: RealtimeEvent) => {
+      window.dispatchEvent(new CustomEvent("websocket:event", { detail: event }));
+      if (event.event_type === "notification.created") {
+        window.dispatchEvent(new CustomEvent("websocket:notification", { detail: event }));
+      }
     });
-
-    socket.on("reconnect", (attempt: number) => {
-      console.log("[WebSocket] Reconnected after", attempt, "attempts");
-    });
-
-    socket.on("event", () => {
-    });
-
-    socket.on("connected", (data: any) => {
-      console.log("[WebSocket] Session connected:", data);
-    });
-
-    socket.on("typing", (data: any) => {
+    socket.on("typing", (data: unknown) => {
       window.dispatchEvent(new CustomEvent("websocket:typing", { detail: data }));
     });
-
-    socket.on("typing_stop", (data: any) => {
+    socket.on("typing_stop", (data: unknown) => {
       window.dispatchEvent(new CustomEvent("websocket:typing_stop", { detail: data }));
     });
-
-    socketRef.current = socket;
     socket.connect();
   }, []);
 
   const disconnect = useCallback(() => {
-    if (socketRef.current) {
-      socketRef.current.disconnect();
-      socketRef.current = null;
-    }
+    socketRef.current?.disconnect();
+    socketRef.current = null;
+    setIsConnected(false);
   }, []);
 
-  const emit = useCallback((event: string, data: any) => {
+  const emit = useCallback((event: string, data: unknown) => {
     socketRef.current?.emit(event, data);
   }, []);
-
-  const joinRoom = useCallback((room: string) => {
-    socketRef.current?.emit("join_room", { room });
-  }, []);
-
-  const leaveRoom = useCallback((room: string) => {
-    socketRef.current?.emit("leave_room", { room });
-  }, []);
-
-  const startTyping = useCallback((room: string) => {
-    socketRef.current?.emit("typing_start", { room });
-  }, []);
-
-  const stopTyping = useCallback((room: string) => {
-    socketRef.current?.emit("typing_stop", { room });
-  }, []);
-
-  const adminBroadcast = useCallback((message: string, room?: string, eventType = "admin.message") => {
-    socketRef.current?.emit("admin_broadcast", { message, room: room || "all", event_type: eventType });
-  }, []);
+  const joinRoom = useCallback((room: string) => emit("join_room", { room }), [emit]);
+  const leaveRoom = useCallback((room: string) => emit("leave_room", { room }), [emit]);
+  const startTyping = useCallback((room: string) => emit("typing_start", { room }), [emit]);
+  const stopTyping = useCallback((room: string) => emit("typing_stop", { room }), [emit]);
+  const adminBroadcast = useCallback(
+    (message: string, room?: string, eventType = "admin.message") => {
+      emit("admin_broadcast", { message, room: room || "all", event_type: eventType });
+    },
+    [emit],
+  );
 
   useEffect(() => {
     connect();
     return () => {
-      if (socketRef.current) {
-        socketRef.current.disconnect();
-        socketRef.current = null;
-      }
+      socketRef.current?.disconnect();
+      socketRef.current = null;
     };
-  }, []);
+  }, [connect]);
 
   return {
-    isConnected: true,
-    connectionError: null,
+    isConnected,
+    connectionError,
     connect,
     disconnect,
     emit,
@@ -111,11 +111,6 @@ export function useWebSocket() {
     stopTyping,
     adminBroadcast,
   };
-}
-
-function getCsrfToken(): string {
-  const match = document.cookie.match(/(?:^|; )jobagent_session=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : "";
 }
 
 export type RealtimeEventType =
@@ -133,55 +128,79 @@ export type RealtimeEventType =
   | "admin.message"
   | "system.alert";
 
-export function useRealtimeEvent(
-  eventType: string,
-  handler: (event: any) => void
+function useRealtimeSubscription(
+  matches: (event: RealtimeEvent) => boolean,
+  handler: (event: RealtimeEvent) => void,
+  room?: string,
 ) {
-  useEffect(() => {
-    const socket = io("/ws", {
-      path: "/ws/socket.io",
-      auth: { token: getCsrfToken() },
-      transports: ["websocket", "polling"],
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-      timeout: 10000,
-    });
+  const handlerRef = useRef(handler);
+  const matchesRef = useRef(matches);
+  const [isConnected, setIsConnected] = useState(false);
+  const [connectionError, setConnectionError] = useState<Error | null>(null);
 
-    socket.on("event", (event: any) => {
-      if (event.event_type === eventType) {
-        handler(event);
-      }
+  useEffect(() => {
+    handlerRef.current = handler;
+    matchesRef.current = matches;
+  }, [handler, matches]);
+
+  useEffect(() => {
+    const socket = createRealtimeSocket();
+    socket.on("connect", () => {
+      setIsConnected(true);
+      setConnectionError(null);
+      if (room) socket.emit("join_room", { room });
     });
+    socket.on("disconnect", () => setIsConnected(false));
+    socket.on("connect_error", (error: Error) => {
+      setIsConnected(false);
+      setConnectionError(error);
+    });
+    socket.on("event", (event: RealtimeEvent) => {
+      if (matchesRef.current(event)) handlerRef.current(event);
+    });
+    socket.connect();
 
     return () => {
+      if (room && socket.connected) socket.emit("leave_room", { room });
       socket.disconnect();
     };
-  }, [handler]);
+  }, [room]);
 
-  return { isConnected: true };
+  return { isConnected, connectionError };
 }
 
-export function useJobUpdates(jobId: string, handler: (event: any) => void) {
-  const eventType = `job:${jobId}`;
-  return useRealtimeEvent(eventType, handler);
+export function useRealtimeEvent(eventType: string, handler: (event: RealtimeEvent) => void) {
+  return useRealtimeSubscription((event) => event.event_type === eventType, handler);
 }
 
-export function useApplicationUpdates(applicationId: string, handler: (event: any) => void) {
-  const eventType = `application:${applicationId}`;
-  return useRealtimeEvent(eventType, handler);
+export function useJobUpdates(jobId: string, handler: (event: RealtimeEvent) => void) {
+  return useRealtimeSubscription(
+    (event) => event.aggregate_id === jobId && event.event_type.startsWith("job."),
+    handler,
+    `job:${jobId}`,
+  );
 }
 
-export function useNotifications(handler: (event: any) => void) {
+export function useApplicationUpdates(applicationId: string, handler: (event: RealtimeEvent) => void) {
+  return useRealtimeSubscription(
+    (event) => event.aggregate_id === applicationId && event.event_type.startsWith("application."),
+    handler,
+    `application:${applicationId}`,
+  );
+}
+
+export function useNotifications(handler: (event: RealtimeEvent) => void) {
   return useRealtimeEvent("notification.created", handler);
 }
 
-export function useMessages(threadId: string, handler: (event: any) => void) {
-  const eventType = `thread:${threadId}`;
-  return useRealtimeEvent(eventType, handler);
+export function useMessages(threadId: string, handler: (event: RealtimeEvent) => void) {
+  return useRealtimeSubscription(
+    (event) => event.aggregate_id === threadId && event.event_type === "message.created",
+    handler,
+    `thread:${threadId}`,
+  );
 }
 
-export function useAdminAlerts(handler: (event: any) => void) {
+export function useAdminAlerts(handler: (event: RealtimeEvent) => void) {
   return useRealtimeEvent("system.alert", handler);
 }

@@ -28,6 +28,7 @@ def test_production_configuration_rejects_insecure_settings():
         "app_env": "production",
         "jwt_secret": "x" * 40,
         "encryption_key": Fernet.generate_key().decode(),
+        "rate_limit_storage_uri": "redis://127.0.0.1:28780/0",
     }
     for override in (
         {"database_url": "sqlite://", "cookie_secure": True, "frontend_origin": "https://example.com"},
@@ -79,6 +80,18 @@ def test_database_configuration_rejects_remote_hosts():
     }
     with pytest.raises(ValidationError, match="local database"):
         Settings(**values)
+
+
+def test_database_configuration_accepts_explicit_host_allowlist(monkeypatch):
+    monkeypatch.setenv("DATABASE_ALLOWED_HOSTS", '["mysql"]')
+    configured = Settings(
+        _env_file=None,
+        jwt_secret="x" * 40,
+        encryption_key=Fernet.generate_key().decode(),
+        database_url="mysql+pymysql://test:test@mysql/jobagent",
+    )
+
+    assert configured.database_allowed_hosts == ["mysql"]
 
 
 def test_authentication_rate_limit_applies(client, db):
@@ -162,7 +175,13 @@ def test_outbox_broker_failure_and_duplicate_dispatch(db, user, monkeypatch):
 
 
 def test_legacy_job_status_logs_and_result_use_local_worker_task(client, db, user, role):
-    run = m.Run(user_id=user["id"], role_id=role["id"], status="SUCCEEDED", counters={"processed": 2}, logs=[{"message": "done"}])
+    run = m.Run(
+        user_id=user["id"],
+        role_id=role["id"],
+        status="SUCCEEDED",
+        counters={"processed": 2},
+        logs=[{"message": "done"}],
+    )
     db.add(run)
     db.flush()
     task = m.Task(user_id=user["id"], kind="discovery", target_id=run.id, status="SUCCEEDED")

@@ -1,6 +1,7 @@
 """add payroll loans"""
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "ap12345678901"
 down_revision = "ao12345678901"

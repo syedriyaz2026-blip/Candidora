@@ -14,17 +14,29 @@ def upgrade():
         ("contact_email", sa.Column("contact_email", sa.String(length=254), nullable=False, server_default="")),
         ("contact_phone", sa.Column("contact_phone", sa.String(length=40), nullable=False, server_default="")),
         ("website", sa.Column("website", sa.String(length=500), nullable=False, server_default="")),
-        ("verification_info", sa.Column("verification_info", sa.JSON(), nullable=False, server_default=sa.text("('{}')"))),
+        (
+            "verification_info",
+            sa.Column("verification_info", sa.JSON(), nullable=False, server_default=sa.text("('{}')")),
+        ),
     ]:
         op.add_column("agencies", column)
     for name, column in [
-        ("lifecycle_status", sa.Column("lifecycle_status", sa.String(length=30), nullable=False, server_default="DISCOVERED")),
+        (
+            "lifecycle_status",
+            sa.Column("lifecycle_status", sa.String(length=30), nullable=False, server_default="DISCOVERED"),
+        ),
         # MySQL rejects defaults on TEXT columns. Add these nullable, backfill
         # existing rows, then enforce the model's non-null contract below.
         ("responsibilities", sa.Column("responsibilities", sa.Text(), nullable=True)),
         ("required_qualifications", sa.Column("required_qualifications", sa.Text(), nullable=True)),
-        ("mandatory_skills", sa.Column("mandatory_skills", sa.JSON(), nullable=False, server_default=sa.text("('[]')"))),
-        ("preferred_skills", sa.Column("preferred_skills", sa.JSON(), nullable=False, server_default=sa.text("('[]')"))),
+        (
+            "mandatory_skills",
+            sa.Column("mandatory_skills", sa.JSON(), nullable=False, server_default=sa.text("('[]')")),
+        ),
+        (
+            "preferred_skills",
+            sa.Column("preferred_skills", sa.JSON(), nullable=False, server_default=sa.text("('[]')")),
+        ),
         ("education", sa.Column("education", sa.Text(), nullable=True)),
         ("certifications", sa.Column("certifications", sa.JSON(), nullable=False, server_default=sa.text("('[]')"))),
         ("application_deadline", sa.Column("application_deadline", sa.DateTime(), nullable=True)),
@@ -44,7 +56,18 @@ def upgrade():
 
 def downgrade():
     op.drop_index("ix_jobs_lifecycle_status", table_name="jobs")
-    for name in ("recruiter_contact", "vacancies", "application_deadline", "certifications", "education", "preferred_skills", "mandatory_skills", "required_qualifications", "responsibilities", "lifecycle_status"):
+    for name in (
+        "recruiter_contact",
+        "vacancies",
+        "application_deadline",
+        "certifications",
+        "education",
+        "preferred_skills",
+        "mandatory_skills",
+        "required_qualifications",
+        "responsibilities",
+        "lifecycle_status",
+    ):
         op.drop_column("jobs", name)
     for name in ("verification_info", "website", "contact_phone", "contact_email"):
         op.drop_column("agencies", name)

@@ -1,4 +1,5 @@
 """Add tenant-scoped PF monthly processing batches."""
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -14,7 +15,9 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
-        sa.Column("organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("period_year", sa.Integer(), nullable=False),
         sa.Column("period_month", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(30), nullable=False, server_default="UPLOADED"),

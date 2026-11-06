@@ -1,19 +1,68 @@
 # Testing
 
-The current local verification passes the expanded backend suite (**73 passed** on SQLite), frontend component tests (**7 passed**), strict TypeScript/build, Ruff checks, and an isolated SQLite migration drift check. The historical regression report is retained as an audit trail; its six defects have corresponding regression coverage and no longer reproduce in the current source.
+## Current evidence
 
-Backend tests cover auth/cookies/CSRF/origin/RBAC, tenant ownership, secret masking/encryption, resume parsing and corrections, role limits, deduplication, matching uncertainty, adapter normalization, scheduler timezone/DST/idempotency, daily summaries, durable tasks, retry/dead-letter state, application evidence, SMTP authorization/ambiguity/cancellation and OAuth state/PKCE/replay/token refresh/provider receipts. Provider tests use fixtures; they do not prove a live account connection.
+The [integrated verification record](analysis/2026-11-04-verification.md) is the source for the current checkout's verified local results and unresolved gates. Counts in the [implementation ledger](Implementation.md) belong to their dated historical checkpoints and must not be treated as current evidence.
 
-`pytest` defaults to a project-local SQLite test file. `scripts/test-mysql.py` derives only the isolated `jobagent_test` schema from the workspace MySQL configuration and reruns the same suite. Test collection refuses non-SQLite databases without `_test` suffix. Tests reset their schema. Do not use real customer data in that schema.
+Local SQLite, mocked-provider, static, build, or Compose-parse success is not production certification. Fresh MySQL, Redis/Celery, built-container, hosted-CI, live-provider, backup/restore, and target-environment operational evidence remain separate release gates.
 
-Frontend Vitest tests verify pending-action locks, accessible control labels/toggles, unknown score display and list formatting. TypeScript strict checks run as part of the build.
+## Safe backend fixtures
 
-Playwright runs the user journey through registration, profile, resume upload/review, role creation/reload, import/match, shortlist/preparation, submission evidence, contacts, draft-only outreach and a paused schedule. It also opens all demo routes, checks dark/light themes, captures desktop/mobile screenshots and checks horizontal overflow. Browser tests never contact an employer or send an email.
+`pytest` defaults to a process-specific SQLite file beneath `.runtime/tests`. For a reproducible named shared-memory run from PowerShell:
 
-Run tests from README. Chromium and temporary files are stored inside the workspace. Browser reports are in `frontend/playwright-report`; screenshots and JUnit files in `.runtime`. CI uses MySQL, Redis, Linux Celery and Docker builds. The CI definition must execute in its hosting environment before calling it verified.
+```powershell
+$env:TEST_DATABASE_URL='sqlite:///file:candidora-test?mode=memory&cache=shared&uri=true'
+.venv\Scripts\python.exe -m pytest
+Remove-Item Env:TEST_DATABASE_URL
+```
 
-First actual MySQL run caught a precision bug: default DATETIME rounded task eligibility into the future. Migration `b56e1b22a907` preserves microseconds and the same suite then passed. Browser tests caught a form hint being included in its control name; form labels now use explicit `htmlFor` and hint `aria-describedby`.
+The autouse database fixture resets its target schema. Collection refuses normal SQLite/development paths: SQLite must be in memory or beneath `.runtime/tests`, and a non-SQLite database name must end in `_test`. Test uploads use a process-specific directory and rate-limit state uses isolated in-memory storage. These guards reduce accidental damage but do not make customer data an acceptable test target.
 
-The full MySQL migration rollback also caught generated index drops that violated active foreign-key requirements. Downgrades now drop dependent tables in order, allowing MySQL to remove their indexes with them. `scripts/check-migrations.py` verifies upgrade, schema drift, full downgrade, re-upgrade and microsecond precision using only `jobagent_test`.
+Provider tests use fixtures or local transports; they do not prove a live account connection, delivery, callback, payment, or external application submission.
 
-See Implementation.md for the final observed results and limitations. Dependency audits cover upstream packages; they do not replace application security testing.
+## Local source gates
+
+Run from the repository root after installing the locked development dependencies:
+
+```powershell
+.venv\Scripts\ruff.exe check backend workers scheduler tests scripts
+.venv\Scripts\ruff.exe format --check backend workers scheduler tests scripts
+$env:TEST_DATABASE_URL='sqlite:///file:candidora-test?mode=memory&cache=shared&uri=true'
+.venv\Scripts\python.exe -m pytest
+Remove-Item Env:TEST_DATABASE_URL
+.venv\Scripts\pip-audit.exe -r requirements.lock --disable-pip
+
+Set-Location frontend
+npm test
+npm run typecheck
+npm run build
+npm audit --audit-level=low
+Set-Location ..
+```
+
+Dependency audits report known upstream advisories at the time they run; they do not replace application security testing or an independent review.
+
+On a memory-constrained workstation, use `npm test -- --maxWorkers=1` to run the same frontend cases with bounded worker memory. The final local acceptance run used this option after parallel Vitest workers timed out during startup; all test assertions remained enabled.
+
+## Browser and service gates
+
+Playwright requires the local API and frontend plus the development seed. It exercises local candidate, HR, realtime, settings, outreach-without-send, theme, and responsive workflows. It does not contact an employer or prove a live provider integration.
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH=(Join-Path (Get-Location) '.cache\playwright')
+Set-Location frontend
+npx playwright install chromium
+npm run test:e2e
+Set-Location ..
+```
+
+Browser reports are written to `frontend/playwright-report`; other generated results and screenshots stay beneath `.runtime`.
+
+For MySQL, provision the isolated `jobagent_test` database and use the guarded helpers below. They must never target the development or production schema:
+
+```powershell
+.venv\Scripts\python.exe scripts\test-mysql.py
+.venv\Scripts\python.exe scripts\check-migrations.py
+```
+
+The MySQL helpers do not verify Redis/Celery, container startup, nginx, hosted CI, object storage, antivirus, providers, or production operations. The hosted workflow defines those additional jobs, but its configuration is not evidence that they ran successfully.

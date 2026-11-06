@@ -16,9 +16,7 @@ def upgrade():
 
 def downgrade():
     connection = op.get_bind()
-    long_links = connection.execute(
-        sa.text("SELECT COUNT(*) FROM notifications WHERE LENGTH(href) > 200")
-    ).scalar_one()
+    long_links = connection.execute(sa.text("SELECT COUNT(*) FROM notifications WHERE LENGTH(href) > 200")).scalar_one()
     if long_links:
         raise RuntimeError(
             f"Cannot downgrade notifications.href safely: {long_links} stored links exceed 200 characters"

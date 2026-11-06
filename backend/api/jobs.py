@@ -8,10 +8,10 @@ from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
 from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
+from backend.rbac import user_has_role
 from backend.recruiting_views import agency_job_view
 from backend.recruitment_policy import PUBLIC_JOB_STATES
 from backend.security import agency_membership, audit, current_user, owned, public
-from backend.rbac import user_has_role
 from backend.security import workspace_user as company_user
 from backend.services import (
     create_application,
@@ -132,13 +132,15 @@ def jobs(
     ).all()
     public_rows = []
     public_total = 0
-    if not role_id and min_score == 0:
+    if not role_id and min_score == 0 and not source_id:
         public_statement = select(m.Job).where(
+            m.Job.user_id != user.id,
             m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
             m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
             m.Job.approval_status == "APPROVED",
             m.Job.ignored.is_(False),
             (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow())),
+            (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow())),
         )
         if saved_only:
             public_statement = public_statement.where(m.Job.id.in_(saved_ids or ["__no_saved_jobs__"]))
@@ -187,7 +189,9 @@ def get_job(job_id: str, user=Depends(company_user), db=Depends(get_db)):
             m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
             m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
             m.Job.approval_status == "APPROVED",
+            m.Job.ignored.is_(False),
             (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow())),
+            (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow())),
         )
     )
     if not public_job:
@@ -209,9 +213,12 @@ def similar_jobs(job_id: str, user=Depends(company_user), db=Depends(get_db)):
         job = db.scalar(
             select(m.Job).where(
                 m.Job.id == job_id,
-                m.Job.posting_type == "AGENCY",
-                m.Job.lifecycle_status == "PUBLISHED",
+                m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
+                m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
                 m.Job.approval_status == "APPROVED",
+                m.Job.ignored.is_(False),
+                (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow())),
+                (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow())),
             )
         )
     if not job:
@@ -222,9 +229,11 @@ def similar_jobs(job_id: str, user=Depends(company_user), db=Depends(get_db)):
         m.Job.ignored.is_(False),
         (m.Job.user_id == user.id)
         | (
-            (m.Job.posting_type == "AGENCY")
-            & (m.Job.lifecycle_status == "PUBLISHED")
+            (m.Job.posting_type.in_(["AGENCY", "COMPANY"]))
+            & (m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES))
             & (m.Job.approval_status == "APPROVED")
+            & (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow()))
+            & (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow()))
         ),
     )
     if job.details.get("work_mode"):
@@ -424,6 +433,8 @@ def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(c
     offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
     if not offer or offer.status != "SENT":
         raise HTTPException(409, "There is no offer awaiting your response")
+    if offer.expires_at and offer.expires_at <= m.utcnow():
+        raise HTTPException(409, "This offer has expired")
     job = db.get(m.Job, application.job_id)
     target_status = "OFFER_ACCEPTED" if data.decision == "ACCEPT" else "OFFER_DECLINED"
     record_application_decision(db, application, user, target_status, data.note)
@@ -816,7 +827,11 @@ def prepare(application_id: str, user=Depends(company_user), db=Depends(get_db))
 @router.patch("/applications/{application_id}")
 def update_application(application_id: str, data: s.ApplicationUpdate, user=Depends(current_user), db=Depends(get_db)):
     row = accessible_application(db, application_id, user)
-    if row.user_id != user.id and not (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")) and user.account_type != "agency":
+    if (
+        row.user_id != user.id
+        and not (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin"))
+        and user.account_type != "agency"
+    ):
         raise HTTPException(403, "You cannot update this application")
     if row.user_id != user.id:
         raise HTTPException(403, "Use the agency decision endpoint for recruiter decisions")

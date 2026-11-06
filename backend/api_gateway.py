@@ -4,10 +4,11 @@ import logging
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from backend.config import settings
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+
+from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +32,22 @@ RATE_LIMITS = {
 
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
     """Handle rate limit exceeded errors."""
-    logger.warning(f"Rate limit exceeded: {request.client.host if request.client else 'unknown'} - {request.url.path}")
+    retry_after = 60
+    limit_item = getattr(getattr(exc, "limit", None), "limit", None)
+    if limit_item is not None and hasattr(limit_item, "get_expiry"):
+        retry_after = max(1, int(limit_item.get_expiry()))
+    logger.warning(
+        "Rate limit exceeded: %s - %s",
+        request.client.host if request.client else "unknown",
+        request.url.path,
+    )
     return JSONResponse(
         status_code=429,
         content={
             "detail": "Rate limit exceeded. Please try again later.",
-            "retry_after": exc.retry_after,
+            "retry_after": retry_after,
         },
-        headers={"Retry-After": str(exc.retry_after)},
+        headers={"Retry-After": str(retry_after)},
     )
 
 

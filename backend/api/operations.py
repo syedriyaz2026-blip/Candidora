@@ -10,6 +10,7 @@ from backend import privacy, retention, storage, storage_cleanup
 from backend import schemas as s
 from backend.config import settings
 from backend.db import Base, get_db
+from backend.rbac import user_has_role
 from backend.security import (
     admin_user,
     audit,
@@ -21,7 +22,6 @@ from backend.security import (
     require_permission,
     require_role,
 )
-from backend.rbac import user_has_role
 from backend.workflow_engine import validate_definition
 from scheduler.service import next_occurrence
 
@@ -38,7 +38,20 @@ def _local_job(job_id: str, user, db):
 @router.get("/legacy-jobs/GetStatus")
 def legacy_job_status(jobId: str, user=Depends(current_user), db=Depends(get_db)):
     task = _local_job(jobId, user, db)
-    return [{"Status": 1, "Message": "Job status fetched successfully", "data": {"job_id": task.id, "kind": task.kind, "status": task.status, "attempts": task.attempts, "error": task.error}, "local_only": True}]
+    return [
+        {
+            "Status": 1,
+            "Message": "Job status fetched successfully",
+            "data": {
+                "job_id": task.id,
+                "kind": task.kind,
+                "status": task.status,
+                "attempts": task.attempts,
+                "error": task.error,
+            },
+            "local_only": True,
+        }
+    ]
 
 
 @router.get("/legacy-jobs/GetLogs")
@@ -55,6 +68,7 @@ def legacy_job_result(jobId: str, user=Depends(current_user), db=Depends(get_db)
     run = db.get(m.Run, task.target_id) if task.kind == "discovery" else None
     result = {"status": task.status, "result": run.counters if run else {}, "error": task.error}
     return [{"Status": 1, "Message": "Job result fetched successfully", "data": result, "local_only": True}]
+
 
 ALLOWED_PRODUCT_EVENTS = {
     "dashboard.viewed",
@@ -651,7 +665,9 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
 
 @router.get("/agency/dashboard")
 def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
-    if (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")) or user.account_type != "agency":
+    if (
+        user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")
+    ) or user.account_type != "agency":
         raise HTTPException(403, "Agency access required")
     from backend.security import agency_membership
 

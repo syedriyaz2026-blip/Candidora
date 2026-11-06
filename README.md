@@ -1,14 +1,14 @@
 # Candidora
 
-A complete local job-search workspace built with React, TypeScript, FastAPI, SQLAlchemy, MySQL, Celery, and a separate scheduler. Manage resumes, independent roles, discovery, matching estimates, application review, recruiter contacts, email drafts, schedules, and run history.
+A local end-to-end job-search, recruiting, and HR workspace built with React, TypeScript, FastAPI, SQLAlchemy, MySQL, Celery, and a separate scheduler. Manage resumes, independent roles, discovery, matching estimates, application review, recruiter contacts, email drafts, schedules, and run history.
 
-All development and runtime artifacts for this installation live in **D:\JOB_AGENT**.
+Development and runtime artifacts stay inside the checked-out repository under `.venv`, `.cache`, and `.runtime`.
 
 ## Open the running application
 
-- UI: http://localhost:5177
-- API documentation: http://127.0.0.1:8177/docs
-- Health: http://127.0.0.1:8177/api/health
+- UI: http://localhost:28778
+- API documentation: http://127.0.0.1:28777/docs
+- Health: http://127.0.0.1:28777/api/health
 - Demo sign-in: generated locally in `.runtime/demo-login.txt`.
 - Create your own account on the sign-in screen for an empty, private workspace.
 
@@ -16,7 +16,7 @@ Demo records are explicitly marked illustrative. No seeded application or email 
 
 ## Capabilities and current boundaries
 
-| Area | Available |
+| Area | Implemented in source |
 | --- | --- |
 | Accounts | Argon2 passwords, HTTP-only JWT sessions, CSRF protection, session revocation, owner isolation, admin access, export, deletion |
 | Resumes | PDF/DOCX/TXT upload, encrypted originals, versioned structured extraction, correction/reparse, safe failure tracking |
@@ -31,16 +31,16 @@ Demo records are explicitly marked illustrative. No seeded application or email 
 
 Current source adapters **do not submit applications**. LinkedIn, Naukri, Indeed, and other restricted portals are marked **MANUAL**. Greenhouse/Lever discovery uses their public APIs; employer application API credentials are not assumed. The “automatic where permitted” role mode prepares these sources for human review and never invents success.
 
-Matching is an explainable rules engine, **not an LLM service**. It stores the resume version, job requirements version, engine version, input hash, evidence, missing requirements, and uncertainty for each comparison; it never auto-rejects a candidate. Resume extraction is heuristic and requires candidate review. OCR and a semantic model provider are not configured in this repository, so scanned PDFs are reported as unreadable and semantic availability is explicitly false. Contact suggestions are limited to public hiring-role mailboxes found verbatim in imported job descriptions; they require review before outreach. Broader contact enrichment, provider delivery/open/reply tracking, production password recovery, and an actual cloud deployment are not included. Gmail/Outlook OAuth requires your provider client credentials; SMTP requires a supported server and credentials. See [email OAuth setup](docs/EmailOAuth.md) and [implementation status](docs/Implementation.md) for acceptance gaps and verification evidence.
+Matching is an explainable rules engine, **not an LLM service**. It stores the resume version, job requirements version, engine version, input hash, evidence, missing requirements, and uncertainty for each comparison; it never auto-rejects a candidate. Resume extraction is heuristic and requires candidate review. OCR and a semantic model provider are not configured in this repository, so scanned PDFs are reported as unreadable and semantic availability is explicitly false. Contact suggestions are limited to public hiring-role mailboxes found verbatim in imported job descriptions; they require review before outreach. Broader contact enrichment, provider delivery/open/reply tracking, production password recovery, and an actual cloud deployment are not included. Gmail/Outlook OAuth requires your provider client credentials; SMTP requires a supported server and credentials. See [email OAuth setup](docs/EmailOAuth.md), the [current integrated verification record](docs/analysis/2026-11-04-verification.md), and the [historical implementation ledger](docs/Implementation.md).
 
 ## Local development
 
 Python 3.12+ and Node 22+ are required. Keep caches local:
 
 ```powershell
-Set-Location D:\JOB_AGENT
-$env:UV_CACHE_DIR='D:\JOB_AGENT\.cache\uv'
-$env:npm_config_cache='D:\JOB_AGENT\.cache\npm'
+Set-Location <repository-root>
+$env:UV_CACHE_DIR=(Join-Path (Get-Location) '.cache\uv')
+$env:npm_config_cache=(Join-Path (Get-Location) '.cache\npm')
 uv venv .venv
 uv sync --frozen --extra dev
 .venv\Scripts\python.exe -m backend.bootstrap --sqlite
@@ -51,7 +51,7 @@ Set-Location ..
 .\scripts\start-local.ps1 -Seed
 ```
 
-Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. The current installation is configured for the portable MySQL instance on port 28779. Database access is local-only: SQLite and loopback MySQL hosts are accepted; remote database hosts are rejected during startup.
+Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL configuration. The local launcher uses a separate database-polling worker and scheduler, useful on Windows when Docker is unavailable. Production uses Celery and Redis. Database hosts default to loopback-only; a non-loopback host requires an exact `DATABASE_ALLOWED_HOSTS` entry, and Compose explicitly allows only its `mysql` service name.
 
 The normal local launcher verifies that the API and frontend are healthy before it reports success. It uses the dedicated local ports API `28777`, frontend `28778`, MySQL `28779`, and Redis `28780`. For an isolated SQLite-only run, use `.\scripts\start-local-fallback.ps1`; this avoids requiring the portable MySQL process.
 
@@ -65,22 +65,30 @@ docker compose run --rm api python -m backend.seed
 
 Stop only this application's processes using ports 28778, 28777, 28779, and 28780 before starting the Docker stack. Do not stop unrelated processes. Docker mounts MySQL, Redis, and uploads under `.runtime`. The migration service must succeed before API and workers start.
 
+Compose configuration has been parsed locally, but that does not prove that the images build or the containerized services start correctly. Treat image builds, MySQL/Redis operation, Celery transport, nginx behavior, and hosted CI as release gates until they run successfully in an isolated environment.
+
 ## Tests
 
-The current local verification passes the backend suite, frontend component tests (**7 passed**), strict TypeScript, and the production frontend build. MySQL migration execution, Redis/Celery transport, live provider delivery, browser execution, and legacy Ruff cleanup remain environment-dependent or separate quality work; see the [testing guide](docs/Testing.md), [implementation ledger](docs/Implementation.md), and [scaling plan](docs/Scaling.md).
+These commands are local verification checks, not production certification. The SQLite and mocked-provider checks do not satisfy the separate MySQL, Redis/Celery, built-container, hosted-CI, or live-provider release gates. The [integrated verification record](docs/analysis/2026-11-04-verification.md) records verified local results and unresolved gates; see the [testing guide](docs/Testing.md) for fixture safety and service prerequisites.
 
 ```powershell
-.venv\Scripts\pytest.exe
-.venv\Scripts\python.exe scripts\test-mysql.py
+.venv\Scripts\ruff.exe check backend workers scheduler tests scripts
+.venv\Scripts\ruff.exe format --check backend workers scheduler tests scripts
+$env:TEST_DATABASE_URL='sqlite:///file:candidora-test?mode=memory&cache=shared&uri=true'
+.venv\Scripts\python.exe -m pytest
+Remove-Item Env:TEST_DATABASE_URL
+.venv\Scripts\pip-audit.exe -r requirements.lock --disable-pip
 Set-Location frontend
 npm test
+npm run typecheck
 npm run build
-$env:PLAYWRIGHT_BROWSERS_PATH='D:\JOB_AGENT\.cache\playwright'
+npm audit --audit-level=low
+$env:PLAYWRIGHT_BROWSERS_PATH=(Join-Path (Resolve-Path '..') '.cache\playwright')
 npx playwright install chromium
 npm run test:e2e
 ```
 
-Browser tests require the application and demo account running. Database tests reset only the isolated test schema; the MySQL helper checks the expected port and uses `jobagent_test`. Local test results and browser screenshots are under `.runtime` and `frontend/playwright-report`.
+Browser tests require the application and demo account running. The database fixtures reset their target schema, refuse normal SQLite/development paths, and accept only in-memory SQLite, SQLite files beneath `.runtime/tests`, or non-SQLite databases whose names end in `_test`. The guarded MySQL checks are `scripts/test-mysql.py` and `scripts/check-migrations.py`; run them only with a provisioned isolated `jobagent_test` service. Local test results and browser screenshots are under `.runtime` and `frontend/playwright-report`.
 
 ## Documentation
 

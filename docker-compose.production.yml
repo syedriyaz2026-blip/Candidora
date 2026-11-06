@@ -11,15 +11,27 @@ services:
       - mysql-data:/var/lib/mysql
     networks: [private]
     security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     volumes:
       - redis-data:/data
     networks: [private]
     security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
 
   migrate:
     build:
@@ -28,11 +40,13 @@ services:
     env_file: .env.production
     environment:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+      DATABASE_ALLOWED_HOSTS: '["mysql"]'
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD}@redis:6379/1
     command: ["alembic", "upgrade", "head"]
+    healthcheck: {disable: true}
     depends_on:
-      mysql: {condition: service_started}
+      mysql: {condition: service_healthy}
     networks: [private]
     restart: "no"
 
@@ -43,19 +57,60 @@ services:
     env_file: .env.production
     environment:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+      DATABASE_ALLOWED_HOSTS: '["mysql"]'
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD}@redis:6379/1
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
     networks: [private]
     security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    env_file: .env.production
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+      DATABASE_ALLOWED_HOSTS: '["mysql"]'
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD}@redis:6379/1
+    command: ["celery", "-A", "workers.celery_app:app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    healthcheck: {disable: true}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [private]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    env_file: .env.production
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?charset=utf8mb4
+      DATABASE_ALLOWED_HOSTS: '["mysql"]'
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD}@redis:6379/1
+    command: ["python", "-m", "scheduler.service"]
+    healthcheck: {disable: true}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [private]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
     depends_on:
-      api: {condition: service_started}
+      api: {condition: service_healthy}
     ports: ["127.0.0.1:8080:8080"]
     networks: [private]
     security_opt: [no-new-privileges:true]

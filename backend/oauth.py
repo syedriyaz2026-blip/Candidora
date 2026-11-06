@@ -143,7 +143,17 @@ def callback(provider: str, request: Request, state: str = "", code: str = "", e
         raise HTTPException(400, "OAuth request expired or was already used")
     session = db.get(m.Session, grant.session_id)
     user = db.get(m.User, grant.user_id)
-    if not session or session.revoked or session.expires_at <= m.utcnow() or not user or not user.active:
+    if (
+        not session
+        or session.revoked
+        or session.expires_at <= m.utcnow()
+        or (
+            session.last_activity_at
+            and session.last_activity_at <= m.utcnow() - timedelta(minutes=settings().session_idle_minutes)
+        )
+        or not user
+        or not user.active
+    ):
         raise HTTPException(400, "The initiating session is no longer active")
     verifier = decrypt(grant.encrypted_verifier).decode()
     db.delete(grant)

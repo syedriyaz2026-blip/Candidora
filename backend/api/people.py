@@ -3,8 +3,8 @@ import binascii
 import copy
 import csv
 import io
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -14,8 +14,7 @@ from sqlalchemy import func, select, union
 
 from backend import models as m
 from backend import schemas as s
-from backend import storage
-from backend import storage_cleanup
+from backend import storage, storage_cleanup
 from backend.benefits_service import benefits_from_profile, merge_benefits
 from backend.config import settings
 from backend.db import get_db
@@ -43,25 +42,60 @@ PROFILE_CARD_SECTIONS = {"bank", "education", "passport", "personal", "family", 
 org_id = organization_id_for
 
 
+def cancel_pending_approvals(db, target_type: str, target_id: str, actor_id: str, note: str) -> None:
+    rows = db.scalars(
+        select(m.ApprovalRequest).where(
+            m.ApprovalRequest.target_type == target_type,
+            m.ApprovalRequest.target_id == target_id,
+            m.ApprovalRequest.status == "PENDING",
+        )
+    ).all()
+    for row in rows:
+        row.status = "CANCELLED"
+        row.approver_id = actor_id
+        row.decision_note = note
+        row.decided_at = m.utcnow()
+
+
 @router.get("/monitoring/policy")
 def get_monitoring_policy(user=Depends(require_permission("settings.read")), db=Depends(get_db)):
     organization_id = org_id(user)
-    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    policy = db.scalar(
+        select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id)
+    )
     if not policy:
         policy = m.WorkforceMonitoringPolicy(organization_id=organization_id)
         db.add(policy)
-        db.flush()
-    return {"data": {"id": policy.id, "version": policy.version, "status": policy.status, "collection_mode": policy.collection_mode, "consent_required": policy.consent_required, "idle_threshold_minutes": policy.idle_threshold_minutes, "retention_days": policy.retention_days, "allowed_signals": policy.allowed_signals, "prohibited_signals": policy.prohibited_signals, "published_at": policy.published_at}}
+        db.commit()
+        db.refresh(policy)
+    return {
+        "data": {
+            "id": policy.id,
+            "version": policy.version,
+            "status": policy.status,
+            "collection_mode": policy.collection_mode,
+            "consent_required": policy.consent_required,
+            "idle_threshold_minutes": policy.idle_threshold_minutes,
+            "retention_days": policy.retention_days,
+            "allowed_signals": policy.allowed_signals,
+            "prohibited_signals": policy.prohibited_signals,
+            "published_at": policy.published_at,
+        }
+    }
 
 
 @router.put("/monitoring/policy")
-def update_monitoring_policy(data: s.WorkforceMonitoringPolicyInput, user=Depends(require_permission("settings.update")), db=Depends(get_db)):
+def update_monitoring_policy(
+    data: s.WorkforceMonitoringPolicyInput, user=Depends(require_permission("settings.update")), db=Depends(get_db)
+):
     organization_id = org_id(user)
-    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    policy = db.scalar(
+        select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id)
+    )
     if not policy:
         policy = m.WorkforceMonitoringPolicy(organization_id=organization_id)
         db.add(policy)
-    policy.version += 1
+    policy.version = int(policy.version or 0) + 1
     policy.status = "DRAFT"
     policy.collection_mode = data.collection_mode
     policy.consent_required = data.consent_required
@@ -69,21 +103,33 @@ def update_monitoring_policy(data: s.WorkforceMonitoringPolicyInput, user=Depend
     policy.retention_days = data.retention_days
     policy.allowed_signals = data.allowed_signals
     audit(db, user.id, "monitoring.policy.updated", policy.id, version=policy.version)
-    db.flush()
+    db.commit()
+    db.refresh(policy)
     return {"data": {"id": policy.id, "version": policy.version, "status": policy.status}}
 
 
 @router.post("/monitoring/policy/publish")
 def publish_monitoring_policy(user=Depends(require_permission("settings.update")), db=Depends(get_db)):
     organization_id = org_id(user)
-    policy = db.scalar(select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id))
+    policy = db.scalar(
+        select(m.WorkforceMonitoringPolicy).where(m.WorkforceMonitoringPolicy.organization_id == organization_id)
+    )
     if not policy:
         raise HTTPException(404, "Create a monitoring policy before publishing")
     policy.status = "ACTIVE"
     policy.published_by = user.id
     policy.published_at = m.utcnow()
     audit(db, user.id, "monitoring.policy.published", policy.id, version=policy.version)
-    return {"data": {"id": policy.id, "version": policy.version, "status": policy.status, "published_at": policy.published_at}}
+    db.commit()
+    db.refresh(policy)
+    return {
+        "data": {
+            "id": policy.id,
+            "version": policy.version,
+            "status": policy.status,
+            "published_at": policy.published_at,
+        }
+    }
 
 
 @router.get("/dashboard")
@@ -355,13 +401,40 @@ def workforce_report(user=Depends(require_permission("reports.read")), db=Depend
 @router.get("/reports/catalog")
 def report_catalog(user=Depends(require_permission("reports.read"))):
     """List the local report definitions available to the HR report gallery."""
-    return {"items": [
-        {"id": "WORKFORCE", "name": "Workforce summary", "path": "/people/reports/workforce", "supports_date_range": False},
-        {"id": "ATTENDANCE", "name": "Attendance report", "path": "/people/reports/attendance", "supports_date_range": True},
-        {"id": "LEAVE_BALANCE", "name": "Leave balances", "path": "/people/reports/data/LEAVE_BALANCE", "supports_date_range": False},
-        {"id": "PAYROLL", "name": "Payroll runs", "path": "/people/reports/data/PAYROLL", "supports_date_range": False},
-        {"id": "STATUTORY_CALENDAR", "name": "Statutory calendar", "path": "/statutory/calendar", "supports_date_range": False},
-    ]}
+    return {
+        "items": [
+            {
+                "id": "WORKFORCE",
+                "name": "Workforce summary",
+                "path": "/people/reports/workforce",
+                "supports_date_range": False,
+            },
+            {
+                "id": "ATTENDANCE",
+                "name": "Attendance report",
+                "path": "/people/reports/attendance",
+                "supports_date_range": True,
+            },
+            {
+                "id": "LEAVE_BALANCE",
+                "name": "Leave balances",
+                "path": "/people/reports/data/LEAVE_BALANCE",
+                "supports_date_range": False,
+            },
+            {
+                "id": "PAYROLL",
+                "name": "Payroll runs",
+                "path": "/people/reports/data/PAYROLL",
+                "supports_date_range": False,
+            },
+            {
+                "id": "STATUTORY_CALENDAR",
+                "name": "Statutory calendar",
+                "path": "/statutory/calendar",
+                "supports_date_range": False,
+            },
+        ]
+    }
 
 
 @router.post("/reports/modules")
@@ -372,7 +445,14 @@ def report_modules_compat(user=Depends(require_permission("reports.read"))):
 @router.post("/reports/columns")
 def report_columns_compat(data: dict, user=Depends(require_permission("reports.read"))):
     columns = {
-        "WORKFORCE": ["employee_status", "leave_status", "payroll_status", "job_lifecycle", "application_status", "offer_status"],
+        "WORKFORCE": [
+            "employee_status",
+            "leave_status",
+            "payroll_status",
+            "job_lifecycle",
+            "application_status",
+            "offer_status",
+        ],
         "ATTENDANCE": ["employee_number", "work_date", "status", "hours", "source"],
         "LEAVE_BALANCE": ["employee_number", "policy_name", "annual_days", "used_days", "remaining_days"],
         "PAYROLL": ["period_start", "period_end", "status", "totals"],
@@ -407,24 +487,71 @@ def save_report_format(data: dict, user=Depends(require_permission("organization
 
 
 @router.get("/reports/data/{report_id}")
-def dynamic_report_data(report_id: str, from_date: datetime | None = None, to_date: datetime | None = None, user=Depends(require_permission("reports.read")), db=Depends(get_db)):
+def dynamic_report_data(
+    report_id: str,
+    from_date: datetime | None = None,
+    to_date: datetime | None = None,
+    user=Depends(require_permission("reports.read")),
+    db=Depends(get_db),
+):
     organization_id = org_id(user)
     if report_id.upper() == "WORKFORCE":
         return workforce_report(user, db)
     if report_id.upper() == "ATTENDANCE":
         return attendance_report(from_date=from_date, to_date=to_date, employee_id=None, user=user, db=db)
     if report_id.upper() == "LEAVE_BALANCE":
-        employees = db.scalars(select(m.Employee).where(m.Employee.organization_id == organization_id).order_by(m.Employee.employee_number)).all()
-        policies = db.scalars(select(m.LeavePolicy).where(m.LeavePolicy.organization_id == organization_id, m.LeavePolicy.active.is_(True))).all()
+        employees = db.scalars(
+            select(m.Employee).where(m.Employee.organization_id == organization_id).order_by(m.Employee.employee_number)
+        ).all()
+        policies = db.scalars(
+            select(m.LeavePolicy).where(
+                m.LeavePolicy.organization_id == organization_id, m.LeavePolicy.active.is_(True)
+            )
+        ).all()
         items = []
         for employee in employees:
             for policy in policies:
-                used = db.scalar(select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(m.LeaveRequest.employee_id == employee.id, m.LeaveRequest.policy_id == policy.id, m.LeaveRequest.status.in_(["PENDING", "APPROVED"]))) or 0
-                items.append({"employee_id": employee.id, "employee_number": employee.employee_number, "policy_id": policy.id, "policy_name": policy.name, "annual_days": policy.annual_days, "used_days": float(used), "remaining_days": max(0, float(policy.annual_days) - float(used))})
+                used = (
+                    db.scalar(
+                        select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
+                            m.LeaveRequest.employee_id == employee.id,
+                            m.LeaveRequest.policy_id == policy.id,
+                            m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+                        )
+                    )
+                    or 0
+                )
+                items.append(
+                    {
+                        "employee_id": employee.id,
+                        "employee_number": employee.employee_number,
+                        "policy_id": policy.id,
+                        "policy_name": policy.name,
+                        "annual_days": policy.annual_days,
+                        "used_days": float(used),
+                        "remaining_days": max(0, float(policy.annual_days) - float(used)),
+                    }
+                )
         return {"report_id": "LEAVE_BALANCE", "items": items}
     if report_id.upper() == "PAYROLL":
-        runs = db.scalars(select(m.PayrollRun).where(m.PayrollRun.organization_id == organization_id).order_by(m.PayrollRun.period_end.desc())).all()
-        return {"report_id": "PAYROLL", "items": [{"id": run.id, "period_start": run.period_start.isoformat(), "period_end": run.period_end.isoformat(), "status": run.status, "totals": run.totals} for run in runs]}
+        runs = db.scalars(
+            select(m.PayrollRun)
+            .where(m.PayrollRun.organization_id == organization_id)
+            .order_by(m.PayrollRun.period_end.desc())
+        ).all()
+        return {
+            "report_id": "PAYROLL",
+            "items": [
+                {
+                    "id": run.id,
+                    "period_start": run.period_start.isoformat(),
+                    "period_end": run.period_end.isoformat(),
+                    "status": run.status,
+                    "totals": run.totals,
+                }
+                for run in runs
+            ],
+        }
     raise HTTPException(404, "Report not found")
 
 
@@ -449,7 +576,21 @@ def attendance_report(
     if to_date:
         query = query.where(m.AttendanceRecord.work_date < to_date)
     rows = db.execute(query.order_by(m.AttendanceRecord.work_date.desc())).all()
-    return {"items": [{"id": record.id, "employee_id": record.employee_id, "employee_number": number, "work_date": record.work_date.isoformat(), "status": record.status, "hours": record.hours, "source": record.source, "note": record.note} for record, number in rows]}
+    return {
+        "items": [
+            {
+                "id": record.id,
+                "employee_id": record.employee_id,
+                "employee_number": number,
+                "work_date": record.work_date.isoformat(),
+                "status": record.status,
+                "hours": record.hours,
+                "source": record.source,
+                "note": record.note,
+            }
+            for record, number in rows
+        ]
+    }
 
 
 @router.get("/reports/attendance/export")
@@ -476,7 +617,11 @@ def export_attendance_report(
     writer.writerow(["employee_number", "work_date", "status", "hours", "source", "note"])
     for record, number in db.execute(query.order_by(m.AttendanceRecord.work_date.desc())).all():
         writer.writerow([number, record.work_date.isoformat(), record.status, record.hours, record.source, record.note])
-    return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="attendance-report.csv"'})
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="attendance-report.csv"'},
+    )
 
 
 @router.get("/offers")
@@ -513,36 +658,69 @@ def offers(user=Depends(require_permission("employees.read")), db=Depends(get_db
 
 @router.get("/exit-cases/{case_id}/checklist")
 def get_exit_checklist(case_id: str, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    case = db.scalar(select(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user)))
-    if not case: raise HTTPException(404, "Exit case not found")
+    case = db.scalar(
+        select(m.ExitCase)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user))
+    )
+    if not case:
+        raise HTTPException(404, "Exit case not found")
     return {"id": case.id, "employee_id": case.employee_id, "checklist": case.checklist or {}}
 
 
 @router.put("/exit-cases/{case_id}/checklist")
-def update_exit_checklist(case_id: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    case = db.scalar(select(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user)))
-    if not case: raise HTTPException(404, "Exit case not found")
+def update_exit_checklist(
+    case_id: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
+):
+    case = db.scalar(
+        select(m.ExitCase)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user))
+    )
+    if not case:
+        raise HTTPException(404, "Exit case not found")
     case.checklist = data
-    audit(db, user.id, "employee.exit.checklist.updated", case.id, employee_id=case.employee_id, sections=list(data.keys()))
+    audit(
+        db,
+        user.id,
+        "employee.exit.checklist.updated",
+        case.id,
+        employee_id=case.employee_id,
+        sections=list(data.keys()),
+    )
     db.commit()
     return {"id": case.id, "employee_id": case.employee_id, "checklist": case.checklist}
 
 
 @router.get("/exit-cases/{case_id}/relieving-letter")
 def get_relieving_letter(case_id: str, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    case = db.scalar(select(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user)))
-    if not case: raise HTTPException(404, "Exit case not found")
+    case = db.scalar(
+        select(m.ExitCase)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user))
+    )
+    if not case:
+        raise HTTPException(404, "Exit case not found")
     return {"id": case.id, "letter": (case.checklist or {}).get("relieving_letter")}
 
 
 @router.post("/exit-cases/{case_id}/relieving-letter/release")
-def release_relieving_letter(case_id: str, data: s.RelievingLetterInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    case = db.scalar(select(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user)))
-    if not case: raise HTTPException(404, "Exit case not found")
-    if case.status not in {"APPROVED", "COMPLETED", "SETTLED"}: raise HTTPException(409, "Exit case must be approved before releasing the relieving letter")
+def release_relieving_letter(
+    case_id: str, data: s.RelievingLetterInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
+):
+    case = db.scalar(
+        select(m.ExitCase)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.ExitCase.id == case_id, m.Employee.organization_id == org_id(user))
+    )
+    if not case:
+        raise HTTPException(404, "Exit case not found")
+    if case.status not in {"APPROVED", "COMPLETED", "SETTLED"}:
+        raise HTTPException(409, "Exit case must be approved before releasing the relieving letter")
     checklist = case.checklist or {}
     existing = checklist.get("relieving_letter")
-    if existing and existing.get("released_at"): raise HTTPException(409, "Relieving letter is already released")
+    if existing and existing.get("released_at"):
+        raise HTTPException(409, "Relieving letter is already released")
     letter = {"status": "RELEASED", "released_at": m.utcnow().isoformat(), "released_by": user.id, "note": data.note}
     case.checklist = {**checklist, "relieving_letter": letter}
     audit(db, user.id, "employee.exit.relieving_letter.released", case.id, employee_id=case.employee_id)
@@ -553,7 +731,9 @@ def release_relieving_letter(case_id: str, data: s.RelievingLetterInput, user=De
 @router.post("/exit-cases/{case_id}/early-relief")
 def submit_early_relief(case_id: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     case = db.get(m.ExitCase, case_id)
-    if not case or not db.scalar(select(m.Employee.id).where(m.Employee.id == case.employee_id, m.Employee.organization_id == org_id(user))):
+    if not case or not db.scalar(
+        select(m.Employee.id).where(m.Employee.id == case.employee_id, m.Employee.organization_id == org_id(user))
+    ):
         raise HTTPException(404, "Exit case not found")
     if case.status in {"COMPLETED", "CANCELLED", "WITHDRAWN"}:
         raise HTTPException(409, "Exit case is already closed")
@@ -564,10 +744,29 @@ def submit_early_relief(case_id: str, data: dict, user=Depends(require_permissio
     if case.last_working_day and requested >= case.last_working_day:
         raise HTTPException(422, "Early relief date must be earlier than the current last working day")
     case.last_working_day = requested
-    case.checklist = {**(case.checklist or {}), "early_relief": {"requested_at": m.utcnow().isoformat(), "requested_by": user.id, "reason": str(data.get("reason") or "")}}
-    audit(db, user.id, "employee.exit.early_relief.requested", case.id, employee_id=case.employee_id, last_working_day=requested.isoformat())
+    case.checklist = {
+        **(case.checklist or {}),
+        "early_relief": {
+            "requested_at": m.utcnow().isoformat(),
+            "requested_by": user.id,
+            "reason": str(data.get("reason") or ""),
+        },
+    }
+    audit(
+        db,
+        user.id,
+        "employee.exit.early_relief.requested",
+        case.id,
+        employee_id=case.employee_id,
+        last_working_day=requested.isoformat(),
+    )
     db.commit()
-    return {"id": case.id, "last_working_day": case.last_working_day.isoformat(), "status": case.status, "early_relief": case.checklist["early_relief"]}
+    return {
+        "id": case.id,
+        "last_working_day": case.last_working_day.isoformat(),
+        "status": case.status,
+        "early_relief": case.checklist["early_relief"],
+    }
 
 
 @router.post("/offers/{offer_id}/convert-to-employee", status_code=201)
@@ -649,8 +848,15 @@ def convert_offer_to_employee(
 
 
 @router.post("/offers/{offer_id}/decline")
-def decline_offer(offer_id: str, data: dict | None = None, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = db.execute(select(m.Offer, m.Application, m.Job).join(m.Application, m.Application.id == m.Offer.application_id).join(m.Job, m.Job.id == m.Application.job_id).where(m.Offer.id == offer_id, m.Job.organization_id == org_id(user))).first()
+def decline_offer(
+    offer_id: str, data: dict | None = None, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    row = db.execute(
+        select(m.Offer, m.Application, m.Job)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Offer.id == offer_id, m.Job.organization_id == org_id(user))
+    ).first()
     if not row:
         raise HTTPException(404, "Offer not found")
     offer, application, _job = row
@@ -832,25 +1038,61 @@ def employees(user=Depends(require_permission("employees.read")), db=Depends(get
 @router.get("/employees/master-dropdowns")
 def employee_master_dropdowns(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     organization_id = org_id(user)
-    units = db.scalars(select(m.OrganizationUnit).where(m.OrganizationUnit.organization_id == organization_id, m.OrganizationUnit.active.is_(True)).order_by(m.OrganizationUnit.name)).all()
-    positions = db.scalars(select(m.Position).where(m.Position.organization_id == organization_id, m.Position.active.is_(True)).order_by(m.Position.title)).all()
-    shifts = db.scalars(select(m.WorkShift).where(m.WorkShift.organization_id == organization_id, m.WorkShift.active.is_(True)).order_by(m.WorkShift.name)).all()
-    return {"units": [{"id": row.id, "code": row.code, "name": row.name, "unit_type": row.unit_type} for row in units], "positions": [{"id": row.id, "code": row.code, "title": row.title, "level": row.level} for row in positions], "shifts": [{"id": row.id, "code": row.code, "name": row.name} for row in shifts], "statuses": ["ONBOARDING", "ACTIVE", "EXIT_PENDING", "EXITED", "INACTIVE"], "employment_types": ["FULL_TIME", "PART_TIME", "CONTRACT", "CONSULTANT", "INTERN"], "local_only": True}
+    units = db.scalars(
+        select(m.OrganizationUnit)
+        .where(m.OrganizationUnit.organization_id == organization_id, m.OrganizationUnit.active.is_(True))
+        .order_by(m.OrganizationUnit.name)
+    ).all()
+    positions = db.scalars(
+        select(m.Position)
+        .where(m.Position.organization_id == organization_id, m.Position.active.is_(True))
+        .order_by(m.Position.title)
+    ).all()
+    shifts = db.scalars(
+        select(m.WorkShift)
+        .where(m.WorkShift.organization_id == organization_id, m.WorkShift.active.is_(True))
+        .order_by(m.WorkShift.name)
+    ).all()
+    return {
+        "units": [{"id": row.id, "code": row.code, "name": row.name, "unit_type": row.unit_type} for row in units],
+        "positions": [{"id": row.id, "code": row.code, "title": row.title, "level": row.level} for row in positions],
+        "shifts": [{"id": row.id, "code": row.code, "name": row.name} for row in shifts],
+        "statuses": ["ONBOARDING", "ACTIVE", "EXIT_PENDING", "EXITED", "INACTIVE"],
+        "employment_types": ["FULL_TIME", "PART_TIME", "CONTRACT", "CONSULTANT", "INTERN"],
+        "local_only": True,
+    }
 
 
 @router.get("/employees/series")
 def employee_series(prefix: str = "EMP", user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     prefix = (prefix or "EMP").strip().upper()[:20]
-    numbers = db.scalars(select(m.Employee.employee_number).where(m.Employee.organization_id == org_id(user), m.Employee.employee_number.like(prefix + "%"))).all()
+    numbers = db.scalars(
+        select(m.Employee.employee_number).where(
+            m.Employee.organization_id == org_id(user), m.Employee.employee_number.like(prefix + "%")
+        )
+    ).all()
     highest = 0
     for number in numbers:
-        suffix = str(number)[len(prefix):]
-        if suffix.isdigit(): highest = max(highest, int(suffix))
-    return {"prefix": prefix, "next_employee_number": f"{prefix}{highest + 1:04d}", "existing_count": len(numbers), "local_only": True}
+        suffix = str(number)[len(prefix) :]
+        if suffix.isdigit():
+            highest = max(highest, int(suffix))
+    return {
+        "prefix": prefix,
+        "next_employee_number": f"{prefix}{highest + 1:04d}",
+        "existing_count": len(numbers),
+        "local_only": True,
+    }
 
 
 @router.get("/employees/paged")
-def employees_paged(page: int = Query(default=1, ge=1), page_size: int = Query(default=25, ge=1, le=100), search: str | None = Query(default=None), status: str | None = Query(default=None), user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employees_paged(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    search: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    user=Depends(require_permission("employees.read")),
+    db=Depends(get_db),
+):
     query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
     if search:
         query = query.where(m.Employee.employee_number.ilike(f"%{search.strip()}%"))
@@ -858,7 +1100,22 @@ def employees_paged(page: int = Query(default=1, ge=1), page_size: int = Query(d
         query = query.where(m.Employee.status == status)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(query.order_by(m.Employee.employee_number).offset((page - 1) * page_size).limit(page_size)).all()
-    return {"items": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "joined_at": row.joined_at.isoformat() if row.joined_at else None} for row in rows], "page": page, "page_size": page_size, "total": total, "pages": (total + page_size - 1) // page_size}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "employment_type": row.employment_type,
+                "joined_at": row.joined_at.isoformat() if row.joined_at else None,
+            }
+            for row in rows
+        ],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": (total + page_size - 1) // page_size,
+    }
 
 
 @router.get("/onboarding")
@@ -924,26 +1181,70 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
 
 
 @router.post("/employees/import")
-def import_employees(data: s.EmployeeBulkImportInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def import_employees(
+    data: s.EmployeeBulkImportInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     organization_id = org_id(user)
     employee_numbers = [row.employee_number for row in data.rows]
+    user_ids = [row.user_id for row in data.rows]
     errors = []
-    if len(set(employee_numbers)) != len(employee_numbers):
-        errors.append({"row": 0, "errors": ["Duplicate employee number in import"]})
-    existing = set(db.scalars(select(m.Employee.employee_number).where(m.Employee.organization_id == organization_id, m.Employee.employee_number.in_(employee_numbers))).all())
+    duplicate_employee_numbers = {value for value in employee_numbers if employee_numbers.count(value) > 1}
+    duplicate_user_ids = {value for value in user_ids if user_ids.count(value) > 1}
+    existing = set(
+        db.scalars(
+            select(m.Employee.employee_number).where(
+                m.Employee.organization_id == organization_id, m.Employee.employee_number.in_(employee_numbers)
+            )
+        ).all()
+    )
     for index, row in enumerate(data.rows, start=1):
         row_errors = []
+        if row.employee_number in duplicate_employee_numbers:
+            row_errors.append("Duplicate employee number in import")
+        if row.user_id in duplicate_user_ids:
+            row_errors.append("A user may appear only once in an employee import")
         linked_user = db.get(m.User, row.user_id)
         if not linked_user or linked_user.organization_id != organization_id:
             row_errors.append("Employee user must belong to this organization")
         if row.employee_number in existing:
             row_errors.append("Employee number already exists in this organization")
-        if db.scalar(select(m.Employee.id).where(m.Employee.organization_id == organization_id, m.Employee.user_id == row.user_id)):
+        if db.scalar(
+            select(m.Employee.id).where(
+                m.Employee.organization_id == organization_id, m.Employee.user_id == row.user_id
+            )
+        ):
             row_errors.append("User is already linked to an employee in this organization")
+        if row.unit_id and not db.scalar(
+            select(m.OrganizationUnit.id).where(
+                m.OrganizationUnit.id == row.unit_id,
+                m.OrganizationUnit.organization_id == organization_id,
+            )
+        ):
+            row_errors.append("Employee unit does not belong to this organization")
+        if row.position_id and not db.scalar(
+            select(m.Position.id).where(
+                m.Position.id == row.position_id,
+                m.Position.organization_id == organization_id,
+            )
+        ):
+            row_errors.append("Employee position does not belong to this organization")
+        if row.manager_id and not db.scalar(
+            select(m.Employee.id).where(
+                m.Employee.id == row.manager_id,
+                m.Employee.organization_id == organization_id,
+            )
+        ):
+            row_errors.append("Employee manager does not belong to this organization")
         if row_errors:
             errors.append({"row": index, "employee_number": row.employee_number, "errors": row_errors})
     if errors or data.dry_run:
-        return {"dry_run": data.dry_run, "total": len(data.rows), "valid": len(data.rows) - len(errors), "invalid": len(errors), "errors": errors}
+        return {
+            "dry_run": data.dry_run,
+            "total": len(data.rows),
+            "valid": len(data.rows) - len(errors),
+            "invalid": len(errors),
+            "errors": errors,
+        }
     created = []
     for row in data.rows:
         employee = m.Employee(organization_id=organization_id, status="ONBOARDING", **row.model_dump())
@@ -956,7 +1257,9 @@ def import_employees(data: s.EmployeeBulkImportInput, user=Depends(require_permi
 
 
 @router.post("/employees/import-spreadsheet")
-def import_employees_spreadsheet(data: s.EmployeeSpreadsheetImportInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def import_employees_spreadsheet(
+    data: s.EmployeeSpreadsheetImportInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     """Parse a local CSV/XLSX employee sheet and reuse the validated import path."""
     try:
         raw = base64.b64decode(data.base64_data, validate=True)
@@ -986,7 +1289,10 @@ def import_employees_spreadsheet(data: s.EmployeeSpreadsheetImportInput, user=De
             raise HTTPException(422, "Only CSV and XLSX employee spreadsheets are supported")
         if not rows:
             raise HTTPException(422, "The spreadsheet contains no data rows")
-        normalized = [s.EmployeeInput(**{key: value for key, value in row.items() if value not in (None, "")}).model_dump() for row in rows]
+        normalized = [
+            s.EmployeeInput(**{key: value for key, value in row.items() if value not in (None, "")}).model_dump()
+            for row in rows
+        ]
         return import_employees(s.EmployeeBulkImportInput(rows=normalized, dry_run=data.dry_run), user, db)
     except (ValueError, UnicodeDecodeError, zipfile.BadZipFile, ET.ParseError) as exc:
         raise HTTPException(422, f"Invalid employee spreadsheet: {exc}") from exc
@@ -1043,7 +1349,9 @@ def employee(employee_id: str, user=Depends(require_permission("employees.read")
 
 
 @router.post("/employees/{employee_id}/custom-parameters")
-def save_employee_custom_parameters(employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def save_employee_custom_parameters(
+    employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     """Persist dynamic employee-detail fields in the local profile document."""
     row = employee_for(db, user, employee_id)
     if not isinstance(data, dict):
@@ -1059,19 +1367,32 @@ def save_employee_custom_parameters(employee_id: str, data: dict, user=Depends(r
 
 
 @router.get("/employees/{employee_id}/custom-parameters")
-def employee_custom_parameters(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employee_custom_parameters(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     return {"employee_id": row.id, "parameters": (row.profile or {}).get("custom_parameters", {}), "local_only": True}
 
 
 @router.get("/employees/{employee_id}/internal-external")
-def employee_internal_external(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employee_internal_external(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     profile = row.profile or {}
-    classification = str(profile.get("employee_classification") or profile.get("worker_category") or ("INTERNAL" if row.employment_type not in {"CONTRACT", "CONSULTANT", "VENDOR"} else "EXTERNAL")).upper()
+    classification = str(
+        profile.get("employee_classification")
+        or profile.get("worker_category")
+        or ("INTERNAL" if row.employment_type not in {"CONTRACT", "CONSULTANT", "VENDOR"} else "EXTERNAL")
+    ).upper()
     if classification not in {"INTERNAL", "EXTERNAL"}:
         classification = "INTERNAL"
-    return {"employee_id": row.id, "classification": classification, "employment_type": row.employment_type, "local_only": True}
+    return {
+        "employee_id": row.id,
+        "classification": classification,
+        "employment_type": row.employment_type,
+        "local_only": True,
+    }
 
 
 @router.get("/employees/{employee_id}/benefits")
@@ -1081,17 +1402,24 @@ def employee_benefits(employee_id: str, user=Depends(require_permission("employe
 
 
 @router.get("/employees/{employee_id}/profile-sections/{section}")
-def get_employee_profile_section(employee_id: str, section: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def get_employee_profile_section(
+    employee_id: str, section: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
-    if section not in PROFILE_CARD_SECTIONS: raise HTTPException(404, "Profile section not found")
+    if section not in PROFILE_CARD_SECTIONS:
+        raise HTTPException(404, "Profile section not found")
     return {"employee_id": row.id, "section": section, "data": (row.profile or {}).get(f"profile_{section}", {})}
 
 
 @router.put("/employees/{employee_id}/profile-sections/{section}")
-def save_employee_profile_section(employee_id: str, section: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def save_employee_profile_section(
+    employee_id: str, section: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
-    if section not in PROFILE_CARD_SECTIONS: raise HTTPException(404, "Profile section not found")
-    if not isinstance(data, dict): raise HTTPException(422, "Profile section data must be an object")
+    if section not in PROFILE_CARD_SECTIONS:
+        raise HTTPException(404, "Profile section not found")
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Profile section data must be an object")
     row.profile = {**(row.profile or {}), f"profile_{section}": data}
     audit(db, user.id, "employee.profile_section.saved", row.id, employee_id=employee_id, section=section)
     db.commit()
@@ -1099,9 +1427,12 @@ def save_employee_profile_section(employee_id: str, section: str, data: dict, us
 
 
 @router.delete("/employees/{employee_id}/profile-sections/{section}")
-def delete_employee_profile_section(employee_id: str, section: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def delete_employee_profile_section(
+    employee_id: str, section: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
-    if section not in PROFILE_CARD_SECTIONS: raise HTTPException(404, "Profile section not found")
+    if section not in PROFILE_CARD_SECTIONS:
+        raise HTTPException(404, "Profile section not found")
     profile = dict(row.profile or {})
     profile.pop(f"profile_{section}", None)
     row.profile = profile
@@ -1111,7 +1442,12 @@ def delete_employee_profile_section(employee_id: str, section: str, user=Depends
 
 
 @router.put("/employees/{employee_id}/benefits")
-def save_employee_benefits(employee_id: str, data: s.EmployeeBenefitsInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def save_employee_benefits(
+    employee_id: str,
+    data: s.EmployeeBenefitsInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     row = employee_for(db, user, employee_id)
     benefits = data.model_dump()
     row.profile = merge_benefits(row.profile, benefits)
@@ -1124,11 +1460,16 @@ def save_employee_benefits(employee_id: str, data: s.EmployeeBenefitsInput, user
 def employee_insurance(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
     benefits = benefits_from_profile(row.profile)
-    return {"employee_id": row.id, "insurance": {**benefits, "final_status": (row.profile or {}).get("insurance_final_status", "DRAFT")}}
+    return {
+        "employee_id": row.id,
+        "insurance": {**benefits, "final_status": (row.profile or {}).get("insurance_final_status", "DRAFT")},
+    }
 
 
 @router.post("/employees/{employee_id}/insurance/finalize")
-def finalize_employee_insurance(employee_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def finalize_employee_insurance(
+    employee_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     profile = dict(row.profile or {})
     benefits = benefits_from_profile(profile)
@@ -1144,61 +1485,147 @@ def finalize_employee_insurance(employee_id: str, user=Depends(require_permissio
 @router.get("/employees/{employee_id}/assets")
 def employee_assets(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
-    rows = db.scalars(select(m.EmployeeAsset).where(m.EmployeeAsset.employee_id == employee_id, m.EmployeeAsset.organization_id == org_id(user)).order_by(m.EmployeeAsset.created_at.desc())).all()
-    return {"items": [{"id": x.id, "asset_code": x.asset_code, "asset_type": x.asset_type, "description": x.description, "issued_at": x.issued_at.isoformat(), "returned_at": x.returned_at.isoformat() if x.returned_at else None, "status": x.status} for x in rows]}
+    rows = db.scalars(
+        select(m.EmployeeAsset)
+        .where(m.EmployeeAsset.employee_id == employee_id, m.EmployeeAsset.organization_id == org_id(user))
+        .order_by(m.EmployeeAsset.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "asset_code": x.asset_code,
+                "asset_type": x.asset_type,
+                "description": x.description,
+                "issued_at": x.issued_at.isoformat(),
+                "returned_at": x.returned_at.isoformat() if x.returned_at else None,
+                "status": x.status,
+            }
+            for x in rows
+        ]
+    }
 
 
 @router.get("/employees/{employee_id}/projects")
 def employee_projects(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
-    rows = db.scalars(select(m.EmployeeProject).where(m.EmployeeProject.employee_id == employee_id, m.EmployeeProject.organization_id == org_id(user)).order_by(m.EmployeeProject.starts_at.desc())).all()
-    return {"items": [{"id": x.id, "project_code": x.project_code, "project_name": x.project_name, "role": x.role, "starts_at": x.starts_at.isoformat(), "ends_at": x.ends_at.isoformat() if x.ends_at else None, "status": x.status} for x in rows]}
+    rows = db.scalars(
+        select(m.EmployeeProject)
+        .where(m.EmployeeProject.employee_id == employee_id, m.EmployeeProject.organization_id == org_id(user))
+        .order_by(m.EmployeeProject.starts_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "project_code": x.project_code,
+                "project_name": x.project_name,
+                "role": x.role,
+                "starts_at": x.starts_at.isoformat(),
+                "ends_at": x.ends_at.isoformat() if x.ends_at else None,
+                "status": x.status,
+            }
+            for x in rows
+        ]
+    }
 
 
 @router.post("/employees/{employee_id}/projects", status_code=201)
-def assign_employee_project(employee_id: str, data: s.EmployeeProjectInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def assign_employee_project(
+    employee_id: str,
+    data: s.EmployeeProjectInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     employee_for(db, user, employee_id)
-    if data.employee_id != employee_id: raise HTTPException(422, "Employee id does not match project path")
-    if data.ends_at and data.ends_at < data.starts_at: raise HTTPException(422, "Project end must be after project start")
+    if data.employee_id != employee_id:
+        raise HTTPException(422, "Employee id does not match project path")
+    if data.ends_at and data.ends_at < data.starts_at:
+        raise HTTPException(422, "Project end must be after project start")
     row = m.EmployeeProject(organization_id=org_id(user), **data.model_dump())
-    db.add(row); audit(db, user.id, "employee.project.assigned", row.id, employee_id=employee_id, project_code=data.project_code); db.commit(); db.refresh(row)
+    db.add(row)
+    audit(db, user.id, "employee.project.assigned", row.id, employee_id=employee_id, project_code=data.project_code)
+    db.commit()
+    db.refresh(row)
     return {"id": row.id, "status": row.status, "project_code": row.project_code}
 
 
 @router.delete("/employees/projects/{project_id}")
 def remove_employee_project(project_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.EmployeeProject).where(m.EmployeeProject.id == project_id, m.EmployeeProject.organization_id == org_id(user)))
-    if not row: raise HTTPException(404, "Employee project not found")
-    row.status = "REMOVED"; audit(db, user.id, "employee.project.removed", row.id, employee_id=row.employee_id); db.commit()
+    row = db.scalar(
+        select(m.EmployeeProject).where(
+            m.EmployeeProject.id == project_id, m.EmployeeProject.organization_id == org_id(user)
+        )
+    )
+    if not row:
+        raise HTTPException(404, "Employee project not found")
+    row.status = "REMOVED"
+    audit(db, user.id, "employee.project.removed", row.id, employee_id=row.employee_id)
+    db.commit()
     return {"id": row.id, "status": row.status}
 
 
 @router.post("/employees/{employee_id}/assets", status_code=201)
-def issue_employee_asset(employee_id: str, data: s.EmployeeAssetInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def issue_employee_asset(
+    employee_id: str,
+    data: s.EmployeeAssetInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     employee_for(db, user, employee_id)
-    if data.employee_id != employee_id: raise HTTPException(422, "Employee id does not match asset path")
+    if data.employee_id != employee_id:
+        raise HTTPException(422, "Employee id does not match asset path")
     row = m.EmployeeAsset(organization_id=org_id(user), **data.model_dump())
-    db.add(row); audit(db, user.id, "employee.asset.issued", row.id, employee_id=employee_id, asset_code=data.asset_code); db.commit(); db.refresh(row)
+    db.add(row)
+    audit(db, user.id, "employee.asset.issued", row.id, employee_id=employee_id, asset_code=data.asset_code)
+    db.commit()
+    db.refresh(row)
     return {"id": row.id, "status": row.status, "asset_code": row.asset_code}
 
 
 @router.post("/employees/assets/{asset_id}/return")
 def return_employee_asset(asset_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.EmployeeAsset).where(m.EmployeeAsset.id == asset_id, m.EmployeeAsset.organization_id == org_id(user)))
-    if not row: raise HTTPException(404, "Employee asset not found")
-    if row.status == "RETURNED": raise HTTPException(409, "Asset already returned")
-    row.status, row.returned_at = "RETURNED", datetime.utcnow(); audit(db, user.id, "employee.asset.returned", row.id, employee_id=row.employee_id); db.commit()
+    row = db.scalar(
+        select(m.EmployeeAsset).where(m.EmployeeAsset.id == asset_id, m.EmployeeAsset.organization_id == org_id(user))
+    )
+    if not row:
+        raise HTTPException(404, "Employee asset not found")
+    if row.status == "RETURNED":
+        raise HTTPException(409, "Asset already returned")
+    row.status, row.returned_at = "RETURNED", datetime.utcnow()
+    audit(db, user.id, "employee.asset.returned", row.id, employee_id=row.employee_id)
+    db.commit()
     return {"id": row.id, "status": row.status, "returned_at": row.returned_at.isoformat()}
 
 
 @router.get("/it-declarations")
 def it_declarations(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user)).order_by(m.ItDeclaration.created_at.desc())).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "financial_year": row.financial_year, "tax_regime": row.tax_regime, "components": row.components, "total_declared": row.total_declared, "status": row.status, "review_note": row.review_note} for row in rows]}
+    rows = db.scalars(
+        select(m.ItDeclaration)
+        .where(m.ItDeclaration.organization_id == org_id(user))
+        .order_by(m.ItDeclaration.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "financial_year": row.financial_year,
+                "tax_regime": row.tax_regime,
+                "components": row.components,
+                "total_declared": row.total_declared,
+                "status": row.status,
+                "review_note": row.review_note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/it-declarations/{employee_id}/form16")
-def form16_summary(employee_id: str, financial_year: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def form16_summary(
+    employee_id: str, financial_year: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
     try:
         start_year = int(financial_year[:4])
@@ -1211,30 +1638,79 @@ def form16_summary(employee_id: str, financial_year: str, user=Depends(require_p
     entries = db.scalars(
         select(m.PayrollEntry, m.PayrollRun)
         .join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id)
-        .where(m.PayrollEntry.employee_id == employee_id, m.PayrollRun.organization_id == org_id(user), m.PayrollRun.period_end >= start, m.PayrollRun.period_end < end, m.PayrollRun.status.in_(["APPROVED", "PAID"]))
+        .where(
+            m.PayrollEntry.employee_id == employee_id,
+            m.PayrollRun.organization_id == org_id(user),
+            m.PayrollRun.period_end >= start,
+            m.PayrollRun.period_end < end,
+            m.PayrollRun.status.in_(["APPROVED", "PAID"]),
+        )
     ).all()
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee_id, m.ItDeclaration.financial_year == financial_year, m.ItDeclaration.status.in_(["APPROVED", "RELEASED"])))
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee_id,
+            m.ItDeclaration.financial_year == financial_year,
+            m.ItDeclaration.status.in_(["APPROVED", "RELEASED"]),
+        )
+    )
     gross = round(sum(entry.gross for entry, _ in entries), 2)
     deductions = round(sum(sum((entry.deductions or {}).values()) for entry, _ in entries), 2)
     net = round(sum(entry.net for entry, _ in entries), 2)
-    return {"employee_id": employee_id, "financial_year": financial_year, "payroll_periods": len(entries), "gross_income": gross, "payroll_deductions": deductions, "net_income": net, "approved_declarations": declaration.components if declaration and declaration.status in {"APPROVED", "RELEASED"} else {}, "approved_declaration_total": declaration.total_declared if declaration and declaration.status in {"APPROVED", "RELEASED"} else 0}
+    return {
+        "employee_id": employee_id,
+        "financial_year": financial_year,
+        "payroll_periods": len(entries),
+        "gross_income": gross,
+        "payroll_deductions": deductions,
+        "net_income": net,
+        "approved_declarations": declaration.components
+        if declaration and declaration.status in {"APPROVED", "RELEASED"}
+        else {},
+        "approved_declaration_total": declaration.total_declared
+        if declaration and declaration.status in {"APPROVED", "RELEASED"}
+        else 0,
+    }
 
 
 @router.get("/it-declarations/{employee_id}/tax-tabs")
-def employee_tax_tabs(employee_id: str, financial_year: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def employee_tax_tabs(
+    employee_id: str, financial_year: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
-    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee_id, m.ItDeclaration.financial_year == financial_year))
-    return {"employee_id": employee_id, "financial_year": financial_year, "tax_regime": row.tax_regime if row else "OLD", "components": row.components if row else {}, "total_declared": row.total_declared if row else 0, "status": row.status if row else "NOT_STARTED"}
+    row = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee_id,
+            m.ItDeclaration.financial_year == financial_year,
+        )
+    )
+    return {
+        "employee_id": employee_id,
+        "financial_year": financial_year,
+        "tax_regime": row.tax_regime if row else "OLD",
+        "components": row.components if row else {},
+        "total_declared": row.total_declared if row else 0,
+        "status": row.status if row else "NOT_STARTED",
+    }
 
 
 @router.put("/it-declarations/{employee_id}/tax-tabs")
-def save_employee_tax_tabs(employee_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def save_employee_tax_tabs(
+    employee_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
     financial_year = str(data.get("financial_year") or "")
     components = data.get("components") or {}
     if not financial_year or not isinstance(components, dict):
         raise HTTPException(422, "financial_year and components are required")
-    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee_id, m.ItDeclaration.financial_year == financial_year))
+    row = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee_id,
+            m.ItDeclaration.financial_year == financial_year,
+        )
+    )
     if not row:
         row = m.ItDeclaration(organization_id=org_id(user), employee_id=employee_id, financial_year=financial_year)
         db.add(row)
@@ -1242,13 +1718,25 @@ def save_employee_tax_tabs(employee_id: str, data: dict, user=Depends(require_pe
     row.components = components
     row.total_declared = round(sum(float(value) for value in components.values() if isinstance(value, (int, float))), 2)
     row.status = "DRAFT"
-    audit(db, user.id, "payroll.it_declaration.tabs.saved", row.id, employee_id=employee_id, financial_year=financial_year)
-    db.commit(); db.refresh(row)
-    return {"id": row.id, "employee_id": employee_id, "financial_year": financial_year, "components": row.components, "total_declared": row.total_declared, "status": row.status}
+    audit(
+        db, user.id, "payroll.it_declaration.tabs.saved", row.id, employee_id=employee_id, financial_year=financial_year
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "employee_id": employee_id,
+        "financial_year": financial_year,
+        "components": row.components,
+        "total_declared": row.total_declared,
+        "status": row.status,
+    }
 
 
 @router.put("/it-declarations/{employee_id}/rent-override")
-def save_employee_rent_override(employee_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def save_employee_rent_override(
+    employee_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
     financial_year = str(data.get("financial_year") or "")
     try:
@@ -1257,49 +1745,121 @@ def save_employee_rent_override(employee_id: str, data: dict, user=Depends(requi
         raise HTTPException(422, "rent_paid_monthly must be numeric") from None
     if not financial_year or rent_paid_monthly < 0:
         raise HTTPException(422, "financial_year and a non-negative rent value are required")
-    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee_id, m.ItDeclaration.financial_year == financial_year))
+    row = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee_id,
+            m.ItDeclaration.financial_year == financial_year,
+        )
+    )
     if not row:
-        row = m.ItDeclaration(organization_id=org_id(user), employee_id=employee_id, financial_year=financial_year, components={})
+        row = m.ItDeclaration(
+            organization_id=org_id(user), employee_id=employee_id, financial_year=financial_year, components={}
+        )
         db.add(row)
     row.components = {**(row.components or {}), "rent_paid_monthly": rent_paid_monthly}
-    row.total_declared = round(sum(float(value) for value in row.components.values() if isinstance(value, (int, float))), 2)
+    row.total_declared = round(
+        sum(float(value) for value in row.components.values() if isinstance(value, (int, float))), 2
+    )
     row.status = "DRAFT"
-    audit(db, user.id, "payroll.it_declaration.rent_override.saved", row.id, employee_id=employee_id, financial_year=financial_year)
+    audit(
+        db,
+        user.id,
+        "payroll.it_declaration.rent_override.saved",
+        row.id,
+        employee_id=employee_id,
+        financial_year=financial_year,
+    )
     db.commit()
-    return {"id": row.id, "employee_id": employee_id, "financial_year": financial_year, "rent_paid_monthly": rent_paid_monthly, "status": row.status}
+    return {
+        "id": row.id,
+        "employee_id": employee_id,
+        "financial_year": financial_year,
+        "rent_paid_monthly": rent_paid_monthly,
+        "status": row.status,
+    }
 
 
 @router.post("/self-service/it-declarations", status_code=201)
 def submit_it_declaration(data: s.ItDeclarationInput, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id, m.ItDeclaration.financial_year == data.financial_year))
+    row = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee.id,
+            m.ItDeclaration.financial_year == data.financial_year,
+        )
+    )
     if row and row.status in {"SUBMITTED", "APPROVED"}:
         raise HTTPException(409, "A submitted declaration already exists for this financial year")
-    row = row or m.ItDeclaration(organization_id=org_id(user), employee_id=employee.id, financial_year=data.financial_year)
+    row = row or m.ItDeclaration(
+        organization_id=org_id(user), employee_id=employee.id, financial_year=data.financial_year
+    )
     row.tax_regime, row.components = data.tax_regime, data.components
     row.total_declared, row.status, row.review_note = round(sum(data.components.values()), 2), "SUBMITTED", ""
     db.add(row)
-    audit(db, user.id, "payroll.it_declaration.submitted", row.id, employee_id=employee.id, financial_year=data.financial_year)
+    audit(
+        db,
+        user.id,
+        "payroll.it_declaration.submitted",
+        row.id,
+        employee_id=employee.id,
+        financial_year=data.financial_year,
+    )
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "financial_year": row.financial_year, "total_declared": row.total_declared, "status": row.status}
+    return {
+        "id": row.id,
+        "financial_year": row.financial_year,
+        "total_declared": row.total_declared,
+        "status": row.status,
+    }
 
 
 @router.get("/self-service/it-declarations")
 def self_service_it_declarations(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id).order_by(m.ItDeclaration.financial_year.desc())).all()
-    return {"items": [{"id": row.id, "financial_year": row.financial_year, "tax_regime": row.tax_regime, "components": row.components, "total_declared": row.total_declared, "status": row.status, "review_note": row.review_note} for row in rows]}
+    rows = db.scalars(
+        select(m.ItDeclaration)
+        .where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id)
+        .order_by(m.ItDeclaration.financial_year.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "financial_year": row.financial_year,
+                "tax_regime": row.tax_regime,
+                "components": row.components,
+                "total_declared": row.total_declared,
+                "status": row.status,
+                "review_note": row.review_note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/self-service/it-declarations/{declaration_id}/download")
 def download_self_service_it_declaration(declaration_id: str, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == (employee.id if employee else "")))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == declaration_id,
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == (employee.id if employee else ""),
+        )
+    )
     if not declaration:
         raise HTTPException(404, "IT declaration not found")
     output = io.StringIO()
@@ -1307,31 +1867,84 @@ def download_self_service_it_declaration(declaration_id: str, user=Depends(curre
     writer.writerow(["FINANCIAL_YEAR", "TAX_REGIME", "COMPONENT", "AMOUNT", "STATUS"])
     for component, amount in (declaration.components or {}).items():
         writer.writerow([declaration.financial_year, declaration.tax_regime, component, amount, declaration.status])
-    return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="it-declaration-{declaration.financial_year}.csv"'})
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="it-declaration-{declaration.financial_year}.csv"'},
+    )
 
 
 @router.post("/self-service/it-declarations/{declaration_id}/mail")
 def request_it_declaration_mail(declaration_id: str, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == (employee.id if employee else "")))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == declaration_id,
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == (employee.id if employee else ""),
+        )
+    )
     if not declaration:
         raise HTTPException(404, "IT declaration not found")
-    notification = m.Notification(user_id=user.id, title="IT declaration export requested", body=f"Local export is ready for financial year {declaration.financial_year}.", category="payroll", href=f"/api/people/self-service/it-declarations/{declaration.id}/download")
+    notification = m.Notification(
+        user_id=user.id,
+        title="IT declaration export requested",
+        body=f"Local export is ready for financial year {declaration.financial_year}.",
+        category="payroll",
+        href=f"/api/people/self-service/it-declarations/{declaration.id}/download",
+    )
     db.add(notification)
-    audit(db, user.id, "payroll.it_declaration.export_requested", declaration.id, financial_year=declaration.financial_year)
+    audit(
+        db,
+        user.id,
+        "payroll.it_declaration.export_requested",
+        declaration.id,
+        financial_year=declaration.financial_year,
+    )
     db.commit()
-    return {"id": notification.id, "status": "QUEUED", "download_path": f"/api/people/self-service/it-declarations/{declaration.id}/download"}
+    return {
+        "id": notification.id,
+        "status": "QUEUED",
+        "download_path": f"/api/people/self-service/it-declarations/{declaration.id}/download",
+    }
 
 
 @router.get("/self-service/hr-forms")
 def self_service_hr_forms(user=Depends(current_user), db=Depends(get_db)):
-    rows = db.scalars(select(m.FormDefinition).where(m.FormDefinition.organization_id == org_id(user), m.FormDefinition.active.is_(True)).order_by(m.FormDefinition.name)).all()
-    return {"items": [{"id": row.id, "code": row.code, "name": row.name, "description": row.description, "fields": row.fields, "category": "POLICY" if "POLICY" in row.code.upper() else "FORM"} for row in rows]}
+    rows = db.scalars(
+        select(m.FormDefinition)
+        .where(m.FormDefinition.organization_id == org_id(user), m.FormDefinition.active.is_(True))
+        .order_by(m.FormDefinition.name)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "description": row.description,
+                "fields": row.fields,
+                "category": "POLICY" if "POLICY" in row.code.upper() else "FORM",
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/it-declarations/{declaration_id}/decision")
-def decide_it_declaration(declaration_id: str, data: s.ItDeclarationDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)))
+def decide_it_declaration(
+    declaration_id: str,
+    data: s.ItDeclarationDecisionInput,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
+    row = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)
+        )
+    )
     if not row:
         raise HTTPException(404, "IT declaration not found")
     if row.status != "SUBMITTED":
@@ -1350,7 +1963,11 @@ def release_income_tax_declarations(data: dict, user=Depends(require_permission(
     declaration_ids = data.get("declaration_ids") or ([data["declaration_id"]] if data.get("declaration_id") else [])
     if not declaration_ids:
         raise HTTPException(422, "declaration_ids is required")
-    rows = db.scalars(select(m.ItDeclaration).where(m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.id.in_(declaration_ids))).all()
+    rows = db.scalars(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.id.in_(declaration_ids)
+        )
+    ).all()
     if len(rows) != len(set(declaration_ids)):
         raise HTTPException(404, "One or more IT declarations were not found")
     if any(row.status != "APPROVED" for row in rows):
@@ -1365,19 +1982,47 @@ def release_income_tax_declarations(data: dict, user=Depends(require_permission(
 
 @router.get("/it-declarations/{declaration_id}/proofs")
 def list_it_proofs(declaration_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)))
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)
+        )
+    )
     if not declaration:
         raise HTTPException(404, "IT declaration not found")
-    rows = db.scalars(select(m.ItProofDocument).where(m.ItProofDocument.declaration_id == declaration_id).order_by(m.ItProofDocument.created_at)).all()
-    return {"items": [{"id": x.id, "component": x.component, "file_name": x.file_name, "vouched_amount": x.vouched_amount, "status": x.status, "review_note": x.review_note} for x in rows]}
+    rows = db.scalars(
+        select(m.ItProofDocument)
+        .where(m.ItProofDocument.declaration_id == declaration_id)
+        .order_by(m.ItProofDocument.created_at)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "component": x.component,
+                "file_name": x.file_name,
+                "vouched_amount": x.vouched_amount,
+                "status": x.status,
+                "review_note": x.review_note,
+            }
+            for x in rows
+        ]
+    }
 
 
 @router.get("/it-declarations/{declaration_id}/proofs/download")
 def download_it_proofs(declaration_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)))
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == declaration_id, m.ItDeclaration.organization_id == org_id(user)
+        )
+    )
     if not declaration:
         raise HTTPException(404, "IT declaration not found")
-    rows = db.scalars(select(m.ItProofDocument).where(m.ItProofDocument.declaration_id == declaration_id, m.ItProofDocument.organization_id == org_id(user)).order_by(m.ItProofDocument.created_at)).all()
+    rows = db.scalars(
+        select(m.ItProofDocument)
+        .where(m.ItProofDocument.declaration_id == declaration_id, m.ItProofDocument.organization_id == org_id(user))
+        .order_by(m.ItProofDocument.created_at)
+    ).all()
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for index, row in enumerate(rows, start=1):
@@ -1389,19 +2034,33 @@ def download_it_proofs(declaration_id: str, user=Depends(require_permission("pay
             bundle.writestr(f"{index:03d}-{file_name}", content)
     audit(db, user.id, "payroll.it_proof.bulk_downloaded", declaration_id, count=len(rows))
     db.commit()
-    return Response(content=archive.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="it-proofs-{declaration.financial_year}.zip"'})
+    return Response(
+        content=archive.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="it-proofs-{declaration.financial_year}.zip"'},
+    )
 
 
 @router.post("/self-service/it-declarations/proofs", status_code=201)
 def submit_it_proof(data: s.ItProofDocumentInput, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    declaration = db.scalar(select(m.ItDeclaration).where(m.ItDeclaration.id == data.declaration_id, m.ItDeclaration.organization_id == org_id(user), m.ItDeclaration.employee_id == employee.id if employee else ""))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    declaration = db.scalar(
+        select(m.ItDeclaration).where(
+            m.ItDeclaration.id == data.declaration_id,
+            m.ItDeclaration.organization_id == org_id(user),
+            m.ItDeclaration.employee_id == employee.id if employee else "",
+        )
+    )
     if not employee or not declaration:
         raise HTTPException(404, "IT declaration not found")
     if declaration.status not in {"SUBMITTED", "APPROVED"}:
         raise HTTPException(409, "Submit the IT declaration before uploading proof")
     proof_values = data.model_dump(exclude={"declaration_id"})
-    row = m.ItProofDocument(organization_id=org_id(user), declaration_id=declaration.id, employee_id=employee.id, **proof_values)
+    row = m.ItProofDocument(
+        organization_id=org_id(user), declaration_id=declaration.id, employee_id=employee.id, **proof_values
+    )
     db.add(row)
     audit(db, user.id, "payroll.it_proof.submitted", row.id, declaration_id=declaration.id)
     db.commit()
@@ -1410,8 +2069,14 @@ def submit_it_proof(data: s.ItProofDocumentInput, user=Depends(current_user), db
 
 
 @router.post("/it-declarations/proofs/{proof_id}/decision")
-def decide_it_proof(proof_id: str, data: s.ItProofDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.ItProofDocument).where(m.ItProofDocument.id == proof_id, m.ItProofDocument.organization_id == org_id(user)))
+def decide_it_proof(
+    proof_id: str, data: s.ItProofDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
+    row = db.scalar(
+        select(m.ItProofDocument).where(
+            m.ItProofDocument.id == proof_id, m.ItProofDocument.organization_id == org_id(user)
+        )
+    )
     if not row:
         raise HTTPException(404, "IT proof document not found")
     if row.status not in {"SUBMITTED", "PENDING"}:
@@ -1433,26 +2098,84 @@ def employee_transfers(employee_id: str, user=Depends(require_permission("employ
 
 
 @router.post("/employees/{employee_id}/transfers", status_code=201)
-def transfer_employee(employee_id: str, data: s.EmployeeTransferInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def transfer_employee(
+    employee_id: str,
+    data: s.EmployeeTransferInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     row = employee_for(db, user, employee_id)
-    if data.effective_at.tzinfo is None: raise HTTPException(422, "Transfer effective date must include a timezone")
-    if data.unit_id and not db.scalar(select(m.OrganizationUnit.id).where(m.OrganizationUnit.id == data.unit_id, m.OrganizationUnit.organization_id == org_id(user))): raise HTTPException(404, "Target unit not found")
-    if data.position_id and not db.scalar(select(m.Position.id).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))): raise HTTPException(404, "Target position not found")
-    transaction = {"transaction_id": str(uuid4()), "effective_at": data.effective_at.isoformat(), "from_unit_id": row.unit_id, "from_position_id": row.position_id, "to_unit_id": data.unit_id, "to_position_id": data.position_id, "reason": data.reason, "recorded_by": user.id}
-    transactions = list((row.profile or {}).get("career_transactions", [])); transactions.append(transaction)
+    if data.effective_at.tzinfo is None:
+        raise HTTPException(422, "Transfer effective date must include a timezone")
+    if data.unit_id and not db.scalar(
+        select(m.OrganizationUnit.id).where(
+            m.OrganizationUnit.id == data.unit_id, m.OrganizationUnit.organization_id == org_id(user)
+        )
+    ):
+        raise HTTPException(404, "Target unit not found")
+    if data.position_id and not db.scalar(
+        select(m.Position.id).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))
+    ):
+        raise HTTPException(404, "Target position not found")
+    transaction = {
+        "transaction_id": str(uuid4()),
+        "effective_at": data.effective_at.isoformat(),
+        "from_unit_id": row.unit_id,
+        "from_position_id": row.position_id,
+        "to_unit_id": data.unit_id,
+        "to_position_id": data.position_id,
+        "reason": data.reason,
+        "recorded_by": user.id,
+    }
+    transactions = list((row.profile or {}).get("career_transactions", []))
+    transactions.append(transaction)
     row.unit_id, row.position_id = data.unit_id, data.position_id
     row.profile = {**(row.profile or {}), "career_transactions": transactions}
-    audit(db, user.id, "employee.transfer.created", row.id, effective_at=data.effective_at.isoformat(), reason=data.reason); db.commit()
+    audit(
+        db, user.id, "employee.transfer.created", row.id, effective_at=data.effective_at.isoformat(), reason=data.reason
+    )
+    db.commit()
     return {"employee_id": row.id, "unit_id": row.unit_id, "position_id": row.position_id, "transaction": transaction}
 
 
 @router.put("/employees/{employee_id}/transfers/{transaction_id}")
-def update_employee_transfer(employee_id: str, transaction_id: str, data: s.EmployeeTransferInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def update_employee_transfer(
+    employee_id: str,
+    transaction_id: str,
+    data: s.EmployeeTransferInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     row = employee_for(db, user, employee_id)
+    if data.effective_at.tzinfo is None:
+        raise HTTPException(422, "Transfer effective date must include a timezone")
+    if data.unit_id and not db.scalar(
+        select(m.OrganizationUnit.id).where(
+            m.OrganizationUnit.id == data.unit_id,
+            m.OrganizationUnit.organization_id == org_id(user),
+        )
+    ):
+        raise HTTPException(404, "Target unit not found")
+    if data.position_id and not db.scalar(
+        select(m.Position.id).where(
+            m.Position.id == data.position_id,
+            m.Position.organization_id == org_id(user),
+        )
+    ):
+        raise HTTPException(404, "Target position not found")
     transactions = list((row.profile or {}).get("career_transactions", []))
     transaction = next((item for item in transactions if item.get("transaction_id") == transaction_id), None)
-    if not transaction: raise HTTPException(404, "Career transaction not found")
-    transaction.update({"effective_at": data.effective_at.isoformat(), "to_unit_id": data.unit_id, "to_position_id": data.position_id, "reason": data.reason, "updated_by": user.id})
+    if not transaction:
+        raise HTTPException(404, "Career transaction not found")
+    transaction.update(
+        {
+            "effective_at": data.effective_at.isoformat(),
+            "to_unit_id": data.unit_id,
+            "to_position_id": data.position_id,
+            "reason": data.reason,
+            "updated_by": user.id,
+        }
+    )
     row.profile = {**(row.profile or {}), "career_transactions": transactions}
     audit(db, user.id, "employee.transfer.updated", row.id, transaction_id=transaction_id)
     db.commit()
@@ -1460,11 +2183,14 @@ def update_employee_transfer(employee_id: str, transaction_id: str, data: s.Empl
 
 
 @router.delete("/employees/{employee_id}/transfers/{transaction_id}")
-def delete_employee_transfer(employee_id: str, transaction_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def delete_employee_transfer(
+    employee_id: str, transaction_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     transactions = list((row.profile or {}).get("career_transactions", []))
     remaining = [item for item in transactions if item.get("transaction_id") != transaction_id]
-    if len(remaining) == len(transactions): raise HTTPException(404, "Career transaction not found")
+    if len(remaining) == len(transactions):
+        raise HTTPException(404, "Career transaction not found")
     row.profile = {**(row.profile or {}), "career_transactions": remaining}
     audit(db, user.id, "employee.transfer.deleted", row.id, transaction_id=transaction_id)
     db.commit()
@@ -1571,7 +2297,13 @@ def submit_employee_confirmation(
 @router.get("/employees/{employee_id}/confirmation/letters")
 def confirmation_letters(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     row = employee_for(db, user, employee_id)
-    return {"employee_id": row.id, "items": [{"letter_type": key, **value} for key, value in ((row.profile or {}).get("confirmation_letters", {})).items()]}
+    return {
+        "employee_id": row.id,
+        "items": [
+            {"letter_type": key, **value}
+            for key, value in ((row.profile or {}).get("confirmation_letters", {})).items()
+        ],
+    }
 
 
 @router.get("/confirmation/report")
@@ -1587,12 +2319,18 @@ def confirmation_report(user=Depends(require_permission("reports.read")), db=Dep
 
 
 @router.post("/employees/{employee_id}/confirmation/letters/release")
-def release_confirmation_letter(employee_id: str, data: s.ConfirmationLetterInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def release_confirmation_letter(
+    employee_id: str,
+    data: s.ConfirmationLetterInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
     row = employee_for(db, user, employee_id)
     if (row.profile or {}).get("confirmation_decision") != "CONFIRM":
         raise HTTPException(409, "An approved confirmation decision is required before releasing a letter")
     letters = dict((row.profile or {}).get("confirmation_letters", {}))
-    if data.letter_type in letters: raise HTTPException(409, "This confirmation letter has already been released")
+    if data.letter_type in letters:
+        raise HTTPException(409, "This confirmation letter has already been released")
     letters[data.letter_type] = {"released_at": m.utcnow().isoformat(), "released_by": user.id, "note": data.note}
     row.profile = {**(row.profile or {}), "confirmation_letters": letters}
     audit(db, user.id, "employee.confirmation_letter.released", row.id, letter_type=data.letter_type)
@@ -1602,16 +2340,21 @@ def release_confirmation_letter(employee_id: str, data: s.ConfirmationLetterInpu
 
 @router.post("/self-service/confirmation/letters/{letter_type}/sign")
 def sign_confirmation_letter(letter_type: str, user=Depends(current_user), db=Depends(get_db)):
-    if letter_type not in {"CONFIRMATION", "FINAL_CONFIRMATION"}: raise HTTPException(422, "Invalid confirmation letter type")
+    if letter_type not in {"CONFIRMATION", "FINAL_CONFIRMATION"}:
+        raise HTTPException(422, "Invalid confirmation letter type")
     row = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    if not row: raise HTTPException(404, "Employee profile not found")
+    if not row:
+        raise HTTPException(404, "Employee profile not found")
     letters = dict((row.profile or {}).get("confirmation_letters", {}))
     letter = letters.get(letter_type)
-    if not letter: raise HTTPException(404, "Confirmation letter has not been released")
-    if letter.get("signed_at"): raise HTTPException(409, "Confirmation letter is already acknowledged")
+    if not letter:
+        raise HTTPException(404, "Confirmation letter has not been released")
+    if letter.get("signed_at"):
+        raise HTTPException(409, "Confirmation letter is already acknowledged")
     letters[letter_type] = {**letter, "signed_at": m.utcnow().isoformat(), "signed_by": user.id}
     row.profile = {**(row.profile or {}), "confirmation_letters": letters}
-    audit(db, user.id, "employee.confirmation_letter.signed", row.id, letter_type=letter_type); db.commit()
+    audit(db, user.id, "employee.confirmation_letter.signed", row.id, letter_type=letter_type)
+    db.commit()
     return {"employee_id": row.id, "letter_type": letter_type, **letters[letter_type]}
 
 
@@ -1740,19 +2483,48 @@ def salary_history(employee_id: str, user=Depends(require_permission("payroll.re
 
 
 @router.get("/employees/{employee_id}/salary-data")
-def employee_salary_data(employee_id: str, effective_date: datetime | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def employee_salary_data(
+    employee_id: str,
+    effective_date: datetime | None = None,
+    user=Depends(require_permission("payroll.read")),
+    db=Depends(get_db),
+):
     row = employee_for(db, user, employee_id)
-    query = select(m.SalaryStructure).where(m.SalaryStructure.employee_id == row.id, m.SalaryStructure.organization_id == org_id(user))
+    query = select(m.SalaryStructure).where(
+        m.SalaryStructure.employee_id == row.id, m.SalaryStructure.organization_id == org_id(user)
+    )
     if effective_date is not None:
-        query = query.where(m.SalaryStructure.effective_from <= effective_date, (m.SalaryStructure.effective_to.is_(None) | (m.SalaryStructure.effective_to >= effective_date)))
+        query = query.where(
+            m.SalaryStructure.effective_from <= effective_date,
+            (m.SalaryStructure.effective_to.is_(None) | (m.SalaryStructure.effective_to >= effective_date)),
+        )
     salaries = db.scalars(query.order_by(m.SalaryStructure.effective_from.desc())).all()
-    return {"employee_id": row.id, "items": [{"id": item.id, "currency": item.currency, "components": item.components or {}, "effective_from": item.effective_from.isoformat(), "effective_to": item.effective_to.isoformat() if item.effective_to else None, "status": item.status} for item in salaries], "local_only": True}
+    return {
+        "employee_id": row.id,
+        "items": [
+            {
+                "id": item.id,
+                "currency": item.currency,
+                "components": item.components or {},
+                "effective_from": item.effective_from.isoformat(),
+                "effective_to": item.effective_to.isoformat() if item.effective_to else None,
+                "status": item.status,
+            }
+            for item in salaries
+        ],
+        "local_only": True,
+    }
 
 
 @router.get("/employees/{employee_id}/salary-data/current")
-def employee_current_salary_data(employee_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def employee_current_salary_data(
+    employee_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     result = employee_salary_data(employee_id, None, user, db)
-    result["current"] = next((item for item in result["items"] if item["status"] == "ACTIVE"), result["items"][0] if result["items"] else None)
+    result["current"] = next(
+        (item for item in result["items"] if item["status"] == "ACTIVE"),
+        result["items"][0] if result["items"] else None,
+    )
     return result
 
 
@@ -1788,7 +2560,9 @@ def employee_ctc(employee_id: str, user=Depends(require_permission("payroll.read
 
 
 @router.post("/employees/{employee_id}/salary/{salary_id}/release")
-def release_salary(employee_id: str, salary_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def release_salary(
+    employee_id: str, salary_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     salary = db.scalar(
         select(m.SalaryStructure).where(
@@ -1809,32 +2583,84 @@ def release_salary(employee_id: str, salary_id: str, user=Depends(require_permis
 
 
 @router.get("/payroll/advances")
-def payroll_advances(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def payroll_advances(
+    employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     query = select(m.PayrollAdvance).where(m.PayrollAdvance.organization_id == org_id(user))
     if employee_id:
         query = query.where(m.PayrollAdvance.employee_id == employee_id)
     rows = db.scalars(query.order_by(m.PayrollAdvance.created_at.desc())).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "amount": row.amount, "installments": row.installments, "outstanding": row.outstanding, "status": row.status, "note": row.note} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "amount": row.amount,
+                "installments": row.installments,
+                "outstanding": row.outstanding,
+                "status": row.status,
+                "note": row.note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/payroll/loans")
 def payroll_loans(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     query = select(m.PayrollLoan).where(m.PayrollLoan.organization_id == org_id(user))
-    if employee_id: query = query.where(m.PayrollLoan.employee_id == employee_id)
+    if employee_id:
+        query = query.where(m.PayrollLoan.employee_id == employee_id)
     rows = db.scalars(query.order_by(m.PayrollLoan.created_at.desc())).all()
-    return {"items": [{"id": x.id, "employee_id": x.employee_id, "principal": x.principal, "installments": x.installments, "interest_rate": x.interest_rate, "outstanding": x.outstanding, "status": x.status, "note": x.note} for x in rows]}
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "employee_id": x.employee_id,
+                "principal": x.principal,
+                "installments": x.installments,
+                "interest_rate": x.interest_rate,
+                "outstanding": x.outstanding,
+                "status": x.status,
+                "note": x.note,
+            }
+            for x in rows
+        ]
+    }
 
 
 @router.get("/payroll/services")
-def payroll_service_enablements(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def payroll_service_enablements(
+    employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
-    if employee_id: query = query.where(m.Employee.id == employee_id)
+    if employee_id:
+        query = query.where(m.Employee.id == employee_id)
     rows = db.scalars(query.order_by(m.Employee.employee_number)).all()
-    return {"items": [{"employee_id": row.id, "employee_number": row.employee_number, "fbp_enabled": bool((row.profile or {}).get("payroll_services", {}).get("fbp_enabled", False)), "investment_enabled": bool((row.profile or {}).get("payroll_services", {}).get("investment_enabled", True)), "tax_regime": (row.profile or {}).get("payroll_services", {}).get("tax_regime", "OLD")} for row in rows]}
+    return {
+        "items": [
+            {
+                "employee_id": row.id,
+                "employee_number": row.employee_number,
+                "fbp_enabled": bool((row.profile or {}).get("payroll_services", {}).get("fbp_enabled", False)),
+                "investment_enabled": bool(
+                    (row.profile or {}).get("payroll_services", {}).get("investment_enabled", True)
+                ),
+                "tax_regime": (row.profile or {}).get("payroll_services", {}).get("tax_regime", "OLD"),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.patch("/payroll/services/enable/{service}/{employee_id}")
-def update_payroll_service(service: str, employee_id: str, data: s.PayrollServiceEnablementInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def update_payroll_service(
+    service: str,
+    employee_id: str,
+    data: s.PayrollServiceEnablementInput,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
     if data.employee_id != employee_id or service not in {"fbp", "investment"}:
         raise HTTPException(422, "Invalid payroll service request")
     employee = employee_for(db, user, employee_id)
@@ -1846,7 +2672,9 @@ def update_payroll_service(service: str, employee_id: str, data: s.PayrollServic
 
 
 @router.patch("/payroll/services/tax-regime/{employee_id}")
-def update_payroll_tax_regime(employee_id: str, data: s.ItDeclarationInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def update_payroll_tax_regime(
+    employee_id: str, data: s.ItDeclarationInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, employee_id)
     services = {**(employee.profile or {}).get("payroll_services", {}), "tax_regime": data.tax_regime}
     employee.profile = {**(employee.profile or {}), "payroll_services": services}
@@ -1856,21 +2684,45 @@ def update_payroll_tax_regime(employee_id: str, data: s.ItDeclarationInput, user
 
 
 @router.post("/payroll/loans", status_code=201)
-def create_payroll_loan(data: s.PayrollLoanInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def create_payroll_loan(
+    data: s.PayrollLoanInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, data.employee_id)
-    loan = m.PayrollLoan(organization_id=org_id(user), employee_id=employee.id, principal=data.principal, installments=data.installments, interest_rate=data.interest_rate, outstanding=data.principal, note=data.note)
+    loan = m.PayrollLoan(
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        principal=data.principal,
+        installments=data.installments,
+        interest_rate=data.interest_rate,
+        outstanding=data.principal,
+        note=data.note,
+    )
     db.add(loan)
     audit(db, user.id, "payroll.loan.created", loan.id, employee_id=employee.id, principal=data.principal)
-    db.commit(); db.refresh(loan)
-    return {"id": loan.id, "employee_id": loan.employee_id, "principal": loan.principal, "outstanding": loan.outstanding, "status": loan.status}
+    db.commit()
+    db.refresh(loan)
+    return {
+        "id": loan.id,
+        "employee_id": loan.employee_id,
+        "principal": loan.principal,
+        "outstanding": loan.outstanding,
+        "status": loan.status,
+    }
 
 
 @router.post("/payroll/loans/{loan_id}/decision")
-def decide_payroll_loan(loan_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    loan = db.scalar(select(m.PayrollLoan).where(m.PayrollLoan.id == loan_id, m.PayrollLoan.organization_id == org_id(user)))
-    if not loan: raise HTTPException(404, "Payroll loan not found")
-    if loan.status != "PENDING": raise HTTPException(409, "Only pending loans can be decided")
-    if data.decision not in {"APPROVED", "REJECTED"}: raise HTTPException(422, "Decision must be APPROVED or REJECTED")
+def decide_payroll_loan(
+    loan_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
+    loan = db.scalar(
+        select(m.PayrollLoan).where(m.PayrollLoan.id == loan_id, m.PayrollLoan.organization_id == org_id(user))
+    )
+    if not loan:
+        raise HTTPException(404, "Payroll loan not found")
+    if loan.status != "PENDING":
+        raise HTTPException(409, "Only pending loans can be decided")
+    if data.decision not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(422, "Decision must be APPROVED or REJECTED")
     loan.status = data.decision
     audit(db, user.id, f"payroll.loan.{data.decision.lower()}", loan.id, employee_id=loan.employee_id, note=data.note)
     db.commit()
@@ -1878,31 +2730,72 @@ def decide_payroll_loan(loan_id: str, data: s.StatusDecisionInput, user=Depends(
 
 
 @router.get("/payroll/adjustments")
-def payroll_adjustments(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def payroll_adjustments(
+    employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     query = select(m.PayrollAdjustment).where(m.PayrollAdjustment.organization_id == org_id(user))
     if employee_id:
         query = query.where(m.PayrollAdjustment.employee_id == employee_id)
-    rows = db.scalars(query.order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "adjustment_type": row.adjustment_type, "amount": row.amount, "period_year": row.period_year, "period_month": row.period_month, "status": row.status, "note": row.note} for row in rows]}
+    rows = db.scalars(
+        query.order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "adjustment_type": row.adjustment_type,
+                "amount": row.amount,
+                "period_year": row.period_year,
+                "period_month": row.period_month,
+                "status": row.status,
+                "note": row.note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.put("/payroll/advances/{advance_id}")
-def update_payroll_advance(advance_id: str, data: s.PayrollAdvanceInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    advance = db.scalar(select(m.PayrollAdvance).where(m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)))
+def update_payroll_advance(
+    advance_id: str, data: s.PayrollAdvanceInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
+    advance = db.scalar(
+        select(m.PayrollAdvance).where(
+            m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)
+        )
+    )
     employee_for(db, user, data.employee_id)
     if not advance:
         raise HTTPException(404, "Payroll advance not found")
     if advance.status != "ACTIVE" or advance.outstanding != advance.amount:
         raise HTTPException(409, "Only an unreleased payroll advance can be edited")
-    advance.employee_id, advance.amount, advance.installments, advance.outstanding, advance.note = data.employee_id, data.amount, data.installments, data.amount, data.note
+    advance.employee_id, advance.amount, advance.installments, advance.outstanding, advance.note = (
+        data.employee_id,
+        data.amount,
+        data.installments,
+        data.amount,
+        data.note,
+    )
     audit(db, user.id, "payroll.advance.updated", advance.id, employee_id=advance.employee_id, amount=advance.amount)
     db.commit()
-    return {"id": advance.id, "employee_id": advance.employee_id, "amount": advance.amount, "installments": advance.installments, "outstanding": advance.outstanding, "status": advance.status}
+    return {
+        "id": advance.id,
+        "employee_id": advance.employee_id,
+        "amount": advance.amount,
+        "installments": advance.installments,
+        "outstanding": advance.outstanding,
+        "status": advance.status,
+    }
 
 
 @router.delete("/payroll/advances/{advance_id}")
 def delete_payroll_advance(advance_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    advance = db.scalar(select(m.PayrollAdvance).where(m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)))
+    advance = db.scalar(
+        select(m.PayrollAdvance).where(
+            m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)
+        )
+    )
     if not advance:
         raise HTTPException(404, "Payroll advance not found")
     if advance.status != "ACTIVE" or advance.outstanding != advance.amount:
@@ -1914,19 +2807,41 @@ def delete_payroll_advance(advance_id: str, user=Depends(require_permission("pay
 
 
 @router.post("/payroll/adjustments", status_code=201)
-def create_payroll_adjustment(data: s.PayrollAdjustmentInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def create_payroll_adjustment(
+    data: s.PayrollAdjustmentInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, data.employee_id)
     adjustment = m.PayrollAdjustment(organization_id=org_id(user), **data.model_dump())
     db.add(adjustment)
-    audit(db, user.id, "payroll.adjustment.created", adjustment.id, employee_id=employee.id, adjustment_type=data.adjustment_type, amount=data.amount)
+    audit(
+        db,
+        user.id,
+        "payroll.adjustment.created",
+        adjustment.id,
+        employee_id=employee.id,
+        adjustment_type=data.adjustment_type,
+        amount=data.amount,
+    )
     db.commit()
     db.refresh(adjustment)
-    return {"id": adjustment.id, "employee_id": adjustment.employee_id, "adjustment_type": adjustment.adjustment_type, "amount": adjustment.amount, "status": adjustment.status}
+    return {
+        "id": adjustment.id,
+        "employee_id": adjustment.employee_id,
+        "adjustment_type": adjustment.adjustment_type,
+        "amount": adjustment.amount,
+        "status": adjustment.status,
+    }
 
 
 @router.post("/payroll/adjustments/{adjustment_id}/approve")
-def approve_payroll_adjustment(adjustment_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    adjustment = db.scalar(select(m.PayrollAdjustment).where(m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)))
+def approve_payroll_adjustment(
+    adjustment_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
+    adjustment = db.scalar(
+        select(m.PayrollAdjustment).where(
+            m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)
+        )
+    )
     if not adjustment:
         raise HTTPException(404, "Payroll adjustment not found")
     if adjustment.status != "PENDING":
@@ -1938,8 +2853,17 @@ def approve_payroll_adjustment(adjustment_id: str, user=Depends(require_permissi
 
 
 @router.put("/payroll/adjustments/{adjustment_id}")
-def update_payroll_adjustment(adjustment_id: str, data: s.PayrollAdjustmentInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    adjustment = db.scalar(select(m.PayrollAdjustment).where(m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)))
+def update_payroll_adjustment(
+    adjustment_id: str,
+    data: s.PayrollAdjustmentInput,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
+    adjustment = db.scalar(
+        select(m.PayrollAdjustment).where(
+            m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)
+        )
+    )
     employee_for(db, user, data.employee_id)
     if not adjustment:
         raise HTTPException(404, "Payroll adjustment not found")
@@ -1947,14 +2871,33 @@ def update_payroll_adjustment(adjustment_id: str, data: s.PayrollAdjustmentInput
         raise HTTPException(409, "Only pending payroll adjustments can be edited")
     for key, value in data.model_dump().items():
         setattr(adjustment, key, value)
-    audit(db, user.id, "payroll.adjustment.updated", adjustment.id, employee_id=adjustment.employee_id, adjustment_type=adjustment.adjustment_type)
+    audit(
+        db,
+        user.id,
+        "payroll.adjustment.updated",
+        adjustment.id,
+        employee_id=adjustment.employee_id,
+        adjustment_type=adjustment.adjustment_type,
+    )
     db.commit()
-    return {"id": adjustment.id, "employee_id": adjustment.employee_id, "adjustment_type": adjustment.adjustment_type, "amount": adjustment.amount, "status": adjustment.status}
+    return {
+        "id": adjustment.id,
+        "employee_id": adjustment.employee_id,
+        "adjustment_type": adjustment.adjustment_type,
+        "amount": adjustment.amount,
+        "status": adjustment.status,
+    }
 
 
 @router.delete("/payroll/adjustments/{adjustment_id}")
-def delete_payroll_adjustment(adjustment_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    adjustment = db.scalar(select(m.PayrollAdjustment).where(m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)))
+def delete_payroll_adjustment(
+    adjustment_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
+    adjustment = db.scalar(
+        select(m.PayrollAdjustment).where(
+            m.PayrollAdjustment.id == adjustment_id, m.PayrollAdjustment.organization_id == org_id(user)
+        )
+    )
     if not adjustment:
         raise HTTPException(404, "Payroll adjustment not found")
     if adjustment.status != "PENDING":
@@ -1975,35 +2918,84 @@ def payroll_flexi_components(user=Depends(require_permission("payroll.read")), d
 
 
 @router.get("/payroll/flexi/allocations")
-def payroll_flexi_allocations(employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def payroll_flexi_allocations(
+    employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     query = select(m.PayrollAdjustment).where(
         m.PayrollAdjustment.organization_id == org_id(user),
         m.PayrollAdjustment.adjustment_type == "FLEXI_ALLOCATION",
     )
     if employee_id:
         query = query.where(m.PayrollAdjustment.employee_id == employee_id)
-    rows = db.scalars(query.order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "component": row.note.split(" | ", 1)[0].removeprefix("component="), "amount": row.amount, "period_year": row.period_year, "period_month": row.period_month, "status": row.status, "note": row.note} for row in rows]}
+    rows = db.scalars(
+        query.order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "component": row.note.split(" | ", 1)[0].removeprefix("component="),
+                "amount": row.amount,
+                "period_year": row.period_year,
+                "period_month": row.period_month,
+                "status": row.status,
+                "note": row.note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/payroll/flexi/allocations", status_code=201)
-def create_payroll_flexi_allocation(data: s.FlexiAllocationInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def create_payroll_flexi_allocation(
+    data: s.FlexiAllocationInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, data.employee_id)
     allocation = m.PayrollAdjustment(
-        organization_id=org_id(user), employee_id=employee.id, adjustment_type="FLEXI_ALLOCATION",
-        amount=data.amount, period_year=data.period_year, period_month=data.period_month,
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        adjustment_type="FLEXI_ALLOCATION",
+        amount=data.amount,
+        period_year=data.period_year,
+        period_month=data.period_month,
         note=f"component={data.component} | {data.note}".strip(" |"),
     )
     db.add(allocation)
-    audit(db, user.id, "payroll.flexi.created", allocation.id, employee_id=employee.id, component=data.component, amount=data.amount)
+    audit(
+        db,
+        user.id,
+        "payroll.flexi.created",
+        allocation.id,
+        employee_id=employee.id,
+        component=data.component,
+        amount=data.amount,
+    )
     db.commit()
     db.refresh(allocation)
-    return {"id": allocation.id, "employee_id": allocation.employee_id, "component": data.component, "amount": allocation.amount, "status": allocation.status}
+    return {
+        "id": allocation.id,
+        "employee_id": allocation.employee_id,
+        "component": data.component,
+        "amount": allocation.amount,
+        "status": allocation.status,
+    }
 
 
 @router.post("/payroll/flexi/allocations/{allocation_id}/decision")
-def decide_payroll_flexi_allocation(allocation_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    allocation = db.scalar(select(m.PayrollAdjustment).where(m.PayrollAdjustment.id == allocation_id, m.PayrollAdjustment.organization_id == org_id(user), m.PayrollAdjustment.adjustment_type == "FLEXI_ALLOCATION"))
+def decide_payroll_flexi_allocation(
+    allocation_id: str,
+    data: s.StatusDecisionInput,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
+    allocation = db.scalar(
+        select(m.PayrollAdjustment).where(
+            m.PayrollAdjustment.id == allocation_id,
+            m.PayrollAdjustment.organization_id == org_id(user),
+            m.PayrollAdjustment.adjustment_type == "FLEXI_ALLOCATION",
+        )
+    )
     if not allocation:
         raise HTTPException(404, "Flexi allocation not found")
     if allocation.status != "PENDING":
@@ -2011,25 +3003,51 @@ def decide_payroll_flexi_allocation(allocation_id: str, data: s.StatusDecisionIn
     if data.decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "Decision must be APPROVED or REJECTED")
     allocation.status = data.decision
-    audit(db, user.id, f"payroll.flexi.{data.decision.lower()}", allocation.id, employee_id=allocation.employee_id, note=data.note)
+    audit(
+        db,
+        user.id,
+        f"payroll.flexi.{data.decision.lower()}",
+        allocation.id,
+        employee_id=allocation.employee_id,
+        note=data.note,
+    )
     db.commit()
     return {"id": allocation.id, "status": allocation.status}
 
 
 @router.post("/payroll/advances", status_code=201)
-def create_payroll_advance(data: s.PayrollAdvanceInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def create_payroll_advance(
+    data: s.PayrollAdvanceInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, data.employee_id)
-    advance = m.PayrollAdvance(organization_id=org_id(user), employee_id=employee.id, amount=data.amount, installments=data.installments, outstanding=data.amount, note=data.note)
+    advance = m.PayrollAdvance(
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        amount=data.amount,
+        installments=data.installments,
+        outstanding=data.amount,
+        note=data.note,
+    )
     db.add(advance)
     audit(db, user.id, "payroll.advance.created", advance.id, employee_id=employee.id, amount=data.amount)
     db.commit()
     db.refresh(advance)
-    return {"id": advance.id, "employee_id": advance.employee_id, "amount": advance.amount, "outstanding": advance.outstanding, "status": advance.status}
+    return {
+        "id": advance.id,
+        "employee_id": advance.employee_id,
+        "amount": advance.amount,
+        "outstanding": advance.outstanding,
+        "status": advance.status,
+    }
 
 
 @router.post("/payroll/advances/{advance_id}/release")
 def release_payroll_advance(advance_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
-    advance = db.scalar(select(m.PayrollAdvance).where(m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)))
+    advance = db.scalar(
+        select(m.PayrollAdvance).where(
+            m.PayrollAdvance.id == advance_id, m.PayrollAdvance.organization_id == org_id(user)
+        )
+    )
     if not advance:
         raise HTTPException(404, "Payroll advance not found")
     if advance.status != "ACTIVE":
@@ -2046,7 +3064,21 @@ def leave_policies(user=Depends(require_permission("leave.read")), db=Depends(ge
         select(m.LeavePolicy).where(m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True))
     ).all()
     return {
-        "items": [{"id": x.id, "name": x.name, "leave_type": x.leave_type, "annual_days": x.annual_days, "requires_approval": x.requires_approval, "grant_frequency": x.grant_frequency, "carry_forward_days": x.carry_forward_days, "weekend_rule": x.weekend_rule, "prorate_enabled": x.prorate_enabled, "year_end_action": x.year_end_action} for x in rows]
+        "items": [
+            {
+                "id": x.id,
+                "name": x.name,
+                "leave_type": x.leave_type,
+                "annual_days": x.annual_days,
+                "requires_approval": x.requires_approval,
+                "grant_frequency": x.grant_frequency,
+                "carry_forward_days": x.carry_forward_days,
+                "weekend_rule": x.weekend_rule,
+                "prorate_enabled": x.prorate_enabled,
+                "year_end_action": x.year_end_action,
+            }
+            for x in rows
+        ]
     }
 
 
@@ -2134,23 +3166,28 @@ def request_leave(
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user):
         raise HTTPException(404, "Leave policy not found")
+    leave_year_start = datetime(data.start_date.year, 1, 1)
+    leave_year_end = datetime(data.start_date.year + 1, 1, 1)
     used_days = (
         db.scalar(
             select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
                 m.LeaveRequest.employee_id == row.id,
                 m.LeaveRequest.policy_id == policy.id,
                 m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+                m.LeaveRequest.start_date >= leave_year_start,
+                m.LeaveRequest.start_date < leave_year_end,
             )
         )
         or 0
     )
+    grant_days = granted_leave_days(db, org_id(user), row.id, policy.id, data.start_date.year)
     allowance = policy.annual_days
-    allowance += granted_leave_days(db, org_id(user), row.id, policy.id, data.start_date.year)
     if policy.prorate_enabled and row.joined_at:
         joined = row.joined_at.date()
         if joined.year == data.start_date.year:
             months_remaining = 12 - joined.month + 1
             allowance = round(policy.annual_days * months_remaining / 12, 2)
+    allowance += grant_days
     validate_leave_request(data.start_date, data.end_date, data.days, allowance, used_days, policy.weekend_rule)
     overlap = (
         db.scalar(
@@ -2170,16 +3207,20 @@ def request_leave(
     leave = m.LeaveRequest(employee_id=row.id, **data.model_dump())
     db.add(leave)
     db.flush()
-    queue_approval(
-        db,
-        user.id,
-        org_id(user),
-        "LEAVE",
-        "LEAVE_REQUEST",
-        leave.id,
-        data.reason or "Leave request submitted",
-        {"employee_id": row.id, "days": data.days},
-    )
+    if policy.requires_approval:
+        queue_approval(
+            db,
+            user.id,
+            org_id(user),
+            "LEAVE",
+            "LEAVE_REQUEST",
+            leave.id,
+            data.reason or "Leave request submitted",
+            {"employee_id": row.id, "days": data.days},
+        )
+    else:
+        leave.status = "APPROVED"
+        leave.decision_note = "Automatically approved by leave policy"
     audit(db, user.id, "leave.requested", leave.id, employee_id=row.id)
     db.commit()
     db.refresh(leave)
@@ -2214,19 +3255,48 @@ def leave_requests(user=Depends(require_permission("leave.read")), db=Depends(ge
 @router.get("/leave/employees/{employee_id}/history")
 def employee_leave_history(employee_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
-    rows = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee_id).order_by(m.LeaveRequest.start_date.desc())).all()
-    return {"employee_id": employee_id, "items": [{"id": row.id, "policy_id": row.policy_id, "status": row.status, "days": row.days, "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(), "reason": row.reason, "decision_note": row.decision_note} for row in rows]}
+    rows = db.scalars(
+        select(m.LeaveRequest)
+        .where(m.LeaveRequest.employee_id == employee_id)
+        .order_by(m.LeaveRequest.start_date.desc())
+    ).all()
+    return {
+        "employee_id": employee_id,
+        "items": [
+            {
+                "id": row.id,
+                "policy_id": row.policy_id,
+                "status": row.status,
+                "days": row.days,
+                "start_date": row.start_date.isoformat(),
+                "end_date": row.end_date.isoformat(),
+                "reason": row.reason,
+                "decision_note": row.decision_note,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.get("/leave/employees/{employee_id}/summary")
 def employee_leave_summary(employee_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
     rows = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee_id)).all()
-    return {"employee_id": employee_id, "total_requested_days": round(sum(row.days for row in rows), 2), "approved_days": round(sum(row.days for row in rows if row.status == "APPROVED"), 2), "pending_days": round(sum(row.days for row in rows if row.status == "PENDING"), 2), "by_status": {status: sum(row.status == status for row in rows) for status in {row.status for row in rows}}}
+    return {
+        "employee_id": employee_id,
+        "total_requested_days": round(sum(row.days for row in rows), 2),
+        "approved_days": round(sum(row.days for row in rows if row.status == "APPROVED"), 2),
+        "pending_days": round(sum(row.days for row in rows if row.status == "PENDING"), 2),
+        "by_status": {status: sum(row.status == status for row in rows) for status in {row.status for row in rows}},
+    }
 
 
 @router.get("/leave/calendar")
-def leave_calendar(year: int = Query(default=2026, ge=2000, le=2200), user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+def leave_calendar(
+    year: int = Query(default=2026, ge=2000, le=2200),
+    user=Depends(require_permission("leave.read")),
+    db=Depends(get_db),
+):
     """Return the local organization leave and holiday calendar for an employment year."""
     org = org_id(user)
     start, end = datetime(year, 1, 1), datetime(year + 1, 1, 1)
@@ -2253,8 +3323,22 @@ def leave_calendar(year: int = Query(default=2026, ge=2000, le=2200), user=Depen
     ).all()
     return {
         "year": year,
-        "leave": [{"id": row.id, "employee_id": row.employee_id, "employee_number": number, "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(), "days": row.days, "status": row.status} for row, number in requests],
-        "holidays": [{"id": row.id, "date": row.holiday_date.isoformat(), "name": row.name, "state": row.state} for row in holidays],
+        "leave": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "employee_number": number,
+                "start_date": row.start_date.isoformat(),
+                "end_date": row.end_date.isoformat(),
+                "days": row.days,
+                "status": row.status,
+            }
+            for row, number in requests
+        ],
+        "holidays": [
+            {"id": row.id, "date": row.holiday_date.isoformat(), "name": row.name, "state": row.state}
+            for row in holidays
+        ],
     }
 
 
@@ -2274,6 +3358,7 @@ def cancel_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)):
     leave.status = "CANCELLED"
     leave.decision_note = "Cancelled by employee" if owns_request else "Cancelled by HR"
     leave.decided_by = user.id
+    cancel_pending_approvals(db, "LEAVE_REQUEST", leave.id, user.id, leave.decision_note)
     audit(db, user.id, "leave.cancelled", leave.id, employee_id=employee.id)
     db.commit()
     return {"id": leave.id, "status": leave.status}
@@ -2293,6 +3378,7 @@ def withdraw_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)
     leave.status = "WITHDRAWN"
     leave.decision_note = "Withdrawn by employee"
     leave.decided_by = user.id
+    cancel_pending_approvals(db, "LEAVE_REQUEST", leave.id, user.id, leave.decision_note)
     audit(db, user.id, "leave.withdrawn", leave.id, employee_id=employee.id)
     db.commit()
     return {"id": leave.id, "status": leave.status}
@@ -2309,21 +3395,30 @@ def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(ge
         .order_by(m.LeavePolicy.name)
     ).all()
     items = []
+    today = m.utcnow()
+    balance_year_start = datetime(today.year, 1, 1)
+    balance_year_end = datetime(today.year + 1, 1, 1)
     for employee in employees:
         for policy in policies:
             allowance = policy.annual_days
-            grants = granted_leave_days(db, org_id(user), employee.id, policy.id, datetime.utcnow().year)
-            allowance += float(grants)
-            if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == datetime.utcnow().year:
-                allowance = round(policy.annual_days * (12 - employee.joined_at.month + 1) / 12, 2)
             if policy.grant_frequency == "MONTHLY":
-                allowance = round(policy.annual_days / 12 * datetime.utcnow().month, 2)
+                allowance = round(policy.annual_days / 12 * today.month, 2)
+            if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == today.year:
+                if policy.grant_frequency == "MONTHLY":
+                    eligible_months = max(0, today.month - employee.joined_at.month + 1)
+                    allowance = round(policy.annual_days / 12 * eligible_months, 2)
+                else:
+                    allowance = round(policy.annual_days * (12 - employee.joined_at.month + 1) / 12, 2)
+            grants = granted_leave_days(db, org_id(user), employee.id, policy.id, today.year)
+            allowance += float(grants)
             used = (
                 db.scalar(
                     select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
                         m.LeaveRequest.employee_id == employee.id,
                         m.LeaveRequest.policy_id == policy.id,
                         m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+                        m.LeaveRequest.start_date >= balance_year_start,
+                        m.LeaveRequest.start_date < balance_year_end,
                     )
                 )
                 or 0
@@ -2345,7 +3440,11 @@ def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(ge
 @router.get("/onboarding/reference-data")
 def onboarding_reference_data(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     """Return local reference values used by the pre-onboarding form."""
-    states = db.scalars(select(m.StatutoryLocation.state).where(m.StatutoryLocation.organization_id == org_id(user), m.StatutoryLocation.active.is_(True)).distinct()).all()
+    states = db.scalars(
+        select(m.StatutoryLocation.state)
+        .where(m.StatutoryLocation.organization_id == org_id(user), m.StatutoryLocation.active.is_(True))
+        .distinct()
+    ).all()
     return {
         "states": sorted({value for value in states if value}),
         "nationalities": ["INDIAN", "OTHER"],
@@ -2358,33 +3457,68 @@ def onboarding_reference_data(user=Depends(require_permission("employees.read"))
 
 
 @router.get("/employees/{employee_id}/onboarding/validation")
-def onboarding_submission_validation(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def onboarding_submission_validation(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     """Validate the local onboarding record before HR final submission."""
     row = db.scalar(select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user)))
     if not row:
         raise HTTPException(404, "Employee not found")
     profile = row.profile or {}
     review = profile.get("onboarding_review") or {}
-    documents = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == row.id, m.EmployeeDocument.organization_id == org_id(user))).all()
+    documents = db.scalars(
+        select(m.EmployeeDocument).where(
+            m.EmployeeDocument.employee_id == row.id, m.EmployeeDocument.organization_id == org_id(user)
+        )
+    ).all()
     required_fields = ["full_name", "date_of_birth", "gender", "present_address", "permanent_address"]
     missing_fields = [field for field in required_fields if not review.get(field) and not profile.get(field)]
     pending_documents = [doc.id for doc in documents if doc.status in {"PENDING", "REJECTED"}]
     errors = [f"Missing {field}" for field in missing_fields]
     if pending_documents:
         errors.append("All onboarding documents must be verified")
-    return {"employee_id": row.id, "valid": not errors, "errors": errors, "missing_fields": missing_fields, "pending_document_ids": pending_documents, "status": row.status}
+    return {
+        "employee_id": row.id,
+        "valid": not errors,
+        "errors": errors,
+        "missing_fields": missing_fields,
+        "pending_document_ids": pending_documents,
+        "status": row.status,
+    }
 
 
 @router.get("/leave/grants")
 def leave_grants(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.LeaveGrant).where(m.LeaveGrant.organization_id == org_id(user), m.LeaveGrant.active.is_(True)).order_by(m.LeaveGrant.created_at.desc())).all()
-    return {"items": [{"id": x.id, "employee_id": x.employee_id, "policy_id": x.policy_id, "grant_year": x.grant_year, "days": x.days, "reason": x.reason} for x in rows]}
+    rows = db.scalars(
+        select(m.LeaveGrant)
+        .where(m.LeaveGrant.organization_id == org_id(user), m.LeaveGrant.active.is_(True))
+        .order_by(m.LeaveGrant.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": x.id,
+                "employee_id": x.employee_id,
+                "policy_id": x.policy_id,
+                "grant_year": x.grant_year,
+                "days": x.days,
+                "reason": x.reason,
+            }
+            for x in rows
+        ]
+    }
 
 
 @router.post("/leave/grants", status_code=201)
 def create_leave_grant(data: s.LeaveGrantInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     employee = employee_for(db, user, data.employee_id)
-    policy = db.scalar(select(m.LeavePolicy).where(m.LeavePolicy.id == data.policy_id, m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True)))
+    policy = db.scalar(
+        select(m.LeavePolicy).where(
+            m.LeavePolicy.id == data.policy_id,
+            m.LeavePolicy.organization_id == org_id(user),
+            m.LeavePolicy.active.is_(True),
+        )
+    )
     if not policy:
         raise HTTPException(404, "Leave policy not found")
     row = m.LeaveGrant(organization_id=org_id(user), employee_id=employee.id, **data.model_dump())
@@ -2392,7 +3526,14 @@ def create_leave_grant(data: s.LeaveGrantInput, user=Depends(require_permission(
     audit(db, user.id, "leave.grant.created", row.id, employee_id=employee.id, policy_id=policy.id, days=data.days)
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "employee_id": row.employee_id, "policy_id": row.policy_id, "grant_year": row.grant_year, "days": row.days, "reason": row.reason}
+    return {
+        "id": row.id,
+        "employee_id": row.employee_id,
+        "policy_id": row.policy_id,
+        "grant_year": row.grant_year,
+        "days": row.days,
+        "reason": row.reason,
+    }
 
 
 @router.post("/leave/grants/batch", status_code=201)
@@ -2404,14 +3545,37 @@ def create_leave_grant_batch(data: dict, user=Depends(require_permission("leave.
     for item in items:
         grant_data = s.LeaveGrantInput.model_validate(item)
         employee = employee_for(db, user, grant_data.employee_id)
-        policy = db.scalar(select(m.LeavePolicy).where(m.LeavePolicy.id == grant_data.policy_id, m.LeavePolicy.organization_id == org_id(user), m.LeavePolicy.active.is_(True)))
+        policy = db.scalar(
+            select(m.LeavePolicy).where(
+                m.LeavePolicy.id == grant_data.policy_id,
+                m.LeavePolicy.organization_id == org_id(user),
+                m.LeavePolicy.active.is_(True),
+            )
+        )
         if not policy:
             raise HTTPException(404, f"Leave policy not found: {grant_data.policy_id}")
         grant_values = grant_data.model_dump(exclude={"employee_id"})
         row = m.LeaveGrant(organization_id=org_id(user), employee_id=employee.id, **grant_values)
-        db.add(row); db.flush()
-        created.append({"id": row.id, "employee_id": row.employee_id, "policy_id": row.policy_id, "grant_year": row.grant_year, "days": row.days})
-        audit(db, user.id, "leave.grant.batch_created", row.id, employee_id=employee.id, policy_id=policy.id, days=row.days)
+        db.add(row)
+        db.flush()
+        created.append(
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "policy_id": row.policy_id,
+                "grant_year": row.grant_year,
+                "days": row.days,
+            }
+        )
+        audit(
+            db,
+            user.id,
+            "leave.grant.batch_created",
+            row.id,
+            employee_id=employee.id,
+            policy_id=policy.id,
+            days=row.days,
+        )
     db.commit()
     return {"items": created, "count": len(created)}
 
@@ -2422,7 +3586,11 @@ def rollback_leave_grants(data: dict, user=Depends(require_permission("leave.man
         grant_year = int(data.get("grant_year"))
     except (TypeError, ValueError):
         raise HTTPException(422, "grant_year is required") from None
-    query = select(m.LeaveGrant).where(m.LeaveGrant.organization_id == org_id(user), m.LeaveGrant.grant_year == grant_year, m.LeaveGrant.active.is_(True))
+    query = select(m.LeaveGrant).where(
+        m.LeaveGrant.organization_id == org_id(user),
+        m.LeaveGrant.grant_year == grant_year,
+        m.LeaveGrant.active.is_(True),
+    )
     if data.get("policy_id"):
         query = query.where(m.LeaveGrant.policy_id == data["policy_id"])
     rows = db.scalars(query).all()
@@ -2434,9 +3602,15 @@ def rollback_leave_grants(data: dict, user=Depends(require_permission("leave.man
 
 
 @router.put("/leave/requests/{leave_id}/admin")
-def admin_update_leave_request(leave_id: str, data: dict, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def admin_update_leave_request(
+    leave_id: str, data: dict, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     """Update an existing leave transaction using local, organization-scoped records."""
-    row = db.scalar(select(m.LeaveRequest).join(m.Employee).where(m.LeaveRequest.id == leave_id, m.Employee.organization_id == org_id(user)))
+    row = db.scalar(
+        select(m.LeaveRequest)
+        .join(m.Employee)
+        .where(m.LeaveRequest.id == leave_id, m.Employee.organization_id == org_id(user))
+    )
     if not row:
         raise HTTPException(404, "Leave request not found")
     if data.get("status") and data["status"] not in {"PENDING", "APPROVED", "REJECTED", "CANCELLED", "WITHDRAWN"}:
@@ -2453,7 +3627,11 @@ def admin_update_leave_request(leave_id: str, data: dict, user=Depends(require_p
 
 @router.delete("/leave/requests/{leave_id}/admin")
 def admin_remove_leave_request(leave_id: str, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.LeaveRequest).join(m.Employee).where(m.LeaveRequest.id == leave_id, m.Employee.organization_id == org_id(user)))
+    row = db.scalar(
+        select(m.LeaveRequest)
+        .join(m.Employee)
+        .where(m.LeaveRequest.id == leave_id, m.Employee.organization_id == org_id(user))
+    )
     if not row:
         raise HTTPException(404, "Leave request not found")
     row.status = "CANCELLED"
@@ -2465,8 +3643,19 @@ def admin_remove_leave_request(leave_id: str, user=Depends(require_permission("l
 
 
 @router.get("/leave/reports/consolidated")
-def consolidated_leave_report(date_from: datetime | None = None, date_to: datetime | None = None, status: str | None = None, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    query = select(m.LeaveRequest, m.Employee, m.LeavePolicy).join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id).join(m.LeavePolicy, m.LeavePolicy.id == m.LeaveRequest.policy_id).where(m.Employee.organization_id == org_id(user))
+def consolidated_leave_report(
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    status: str | None = None,
+    user=Depends(require_permission("leave.read")),
+    db=Depends(get_db),
+):
+    query = (
+        select(m.LeaveRequest, m.Employee, m.LeavePolicy)
+        .join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id)
+        .join(m.LeavePolicy, m.LeavePolicy.id == m.LeaveRequest.policy_id)
+        .where(m.Employee.organization_id == org_id(user))
+    )
     if date_from:
         query = query.where(m.LeaveRequest.end_date >= date_from)
     if date_to:
@@ -2474,7 +3663,25 @@ def consolidated_leave_report(date_from: datetime | None = None, date_to: dateti
     if status:
         query = query.where(m.LeaveRequest.status == status.upper())
     rows = db.execute(query.order_by(m.LeaveRequest.start_date.desc())).all()
-    return {"items": [{"id": leave.id, "employee_id": employee.id, "employee_number": employee.employee_number, "policy_id": policy.id, "leave_type": policy.leave_type, "start_date": leave.start_date.isoformat(), "end_date": leave.end_date.isoformat(), "days": leave.days, "status": leave.status, "reason": leave.reason} for leave, employee, policy in rows], "count": len(rows), "local_only": True}
+    return {
+        "items": [
+            {
+                "id": leave.id,
+                "employee_id": employee.id,
+                "employee_number": employee.employee_number,
+                "policy_id": policy.id,
+                "leave_type": policy.leave_type,
+                "start_date": leave.start_date.isoformat(),
+                "end_date": leave.end_date.isoformat(),
+                "days": leave.days,
+                "status": leave.status,
+                "reason": leave.reason,
+            }
+            for leave, employee, policy in rows
+        ],
+        "count": len(rows),
+        "local_only": True,
+    }
 
 
 def _leave_admin_settings(db, user):
@@ -2487,7 +3694,12 @@ def _leave_admin_settings(db, user):
 @router.get("/leave/admin-settings")
 def leave_admin_settings(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     _, _, settings = _leave_admin_settings(db, user)
-    return {"categories": settings.get("categories", []), "schemes": settings.get("schemes", []), "options": settings.get("options", {"year": datetime.utcnow().year, "allow_only_current_year": True}), "local_only": True}
+    return {
+        "categories": settings.get("categories", []),
+        "schemes": settings.get("schemes", []),
+        "options": settings.get("options", {"year": datetime.utcnow().year, "allow_only_current_year": True}),
+        "local_only": True,
+    }
 
 
 @router.put("/leave/admin-settings")
@@ -2528,7 +3740,12 @@ def payroll_runs(user=Depends(require_permission("payroll.read")), db=Depends(ge
 
 
 @router.get("/payroll/month-data")
-def payroll_month_data(period_year: int | None = None, period_month: int | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def payroll_month_data(
+    period_year: int | None = None,
+    period_month: int | None = None,
+    user=Depends(require_permission("payroll.read")),
+    db=Depends(get_db),
+):
     """Return payroll month headers and employee-level data from local runs."""
     query = select(m.PayrollRun).where(m.PayrollRun.organization_id == org_id(user))
     if period_year is not None:
@@ -2536,17 +3753,46 @@ def payroll_month_data(period_year: int | None = None, period_month: int | None 
     if period_month is not None:
         query = query.where(func.extract("month", m.PayrollRun.period_end) == period_month)
     runs = db.scalars(query.order_by(m.PayrollRun.period_end.desc())).all()
-    return {"items": [{"id": run.id, "period_start": run.period_start.isoformat(), "period_end": run.period_end.isoformat(), "status": run.status, "totals": run.totals, "entries_path": f"/api/people/payroll/runs/{run.id}/entries"} for run in runs], "local_only": True}
+    return {
+        "items": [
+            {
+                "id": run.id,
+                "period_start": run.period_start.isoformat(),
+                "period_end": run.period_end.isoformat(),
+                "status": run.status,
+                "totals": run.totals,
+                "entries_path": f"/api/people/payroll/runs/{run.id}/entries",
+            }
+            for run in runs
+        ],
+        "local_only": True,
+    }
 
 
 @router.get("/payroll/month-logs")
 def payroll_month_logs(run_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     """Return organization-scoped audit events for payroll month processing."""
-    query = select(m.Audit).join(m.User, m.User.id == m.Audit.user_id).where(m.User.organization_id == org_id(user), m.Audit.action.like("payroll.%"))
+    query = (
+        select(m.Audit)
+        .join(m.User, m.User.id == m.Audit.user_id)
+        .where(m.User.organization_id == org_id(user), m.Audit.action.like("payroll.%"))
+    )
     if run_id:
         query = query.where(m.Audit.target_id == run_id)
     rows = db.scalars(query.order_by(m.Audit.created_at.desc()).limit(200)).all()
-    return {"items": [{"id": row.id, "action": row.action, "target_id": row.target_id, "detail": row.detail, "created_at": row.created_at.isoformat()} for row in rows], "local_only": True}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "action": row.action,
+                "target_id": row.target_id,
+                "detail": row.detail,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in rows
+        ],
+        "local_only": True,
+    }
 
 
 @router.post("/payroll/formula/evaluate")
@@ -2562,7 +3808,13 @@ def evaluate_payroll_formula_endpoint(data: dict, user=Depends(require_permissio
 def payroll_components(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     organization = db.get(m.Organization, org_id(user))
     settings = (organization.org_metadata or {}).get("payroll_components", {}) if organization else {}
-    return {"items": [{"code": code, **(value if isinstance(value, dict) else {"name": code, "formula": str(value)})} for code, value in sorted(settings.items())], "local_only": True}
+    return {
+        "items": [
+            {"code": code, **(value if isinstance(value, dict) else {"name": code, "formula": str(value)})}
+            for code, value in sorted(settings.items())
+        ],
+        "local_only": True,
+    }
 
 
 @router.put("/payroll/components")
@@ -2595,11 +3847,20 @@ def _purchase_orders(db, user):
 
 
 @router.get("/purchase-orders")
-def list_purchase_orders(search: str | None = None, status: str | None = None, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def list_purchase_orders(
+    search: str | None = None,
+    status: str | None = None,
+    user=Depends(require_permission("employees.read")),
+    db=Depends(get_db),
+):
     _, _, rows = _purchase_orders(db, user)
     if search:
         needle = search.casefold()
-        rows = [row for row in rows if needle in str(row.get("po_number", "")).casefold() or needle in str(row.get("vendor", "")).casefold()]
+        rows = [
+            row
+            for row in rows
+            if needle in str(row.get("po_number", "")).casefold() or needle in str(row.get("vendor", "")).casefold()
+        ]
     if status:
         rows = [row for row in rows if row.get("status") == status.upper()]
     return {"items": rows, "count": len(rows), "local_only": True}
@@ -2625,23 +3886,40 @@ def create_purchase_order(data: dict, user=Depends(require_permission("employees
         raise HTTPException(422, "po_number and vendor are required")
     if any(item.get("po_number") == po_number for item in rows):
         raise HTTPException(409, "PO number already exists")
-    row = {"id": str(uuid4()), "po_number": po_number, "vendor": vendor, "deputed_company": str(data.get("deputed_company") or "").strip(), "status": str(data.get("status") or "DRAFT").upper(), "start_date": data.get("start_date"), "end_date": data.get("end_date"), "employees": [], "attachments": []}
-    rows.append(row); organization.org_metadata = {**metadata, "purchase_orders": rows}
+    row = {
+        "id": str(uuid4()),
+        "po_number": po_number,
+        "vendor": vendor,
+        "deputed_company": str(data.get("deputed_company") or "").strip(),
+        "status": str(data.get("status") or "DRAFT").upper(),
+        "start_date": data.get("start_date"),
+        "end_date": data.get("end_date"),
+        "employees": [],
+        "attachments": [],
+    }
+    rows.append(row)
+    organization.org_metadata = {**metadata, "purchase_orders": rows}
     audit(db, user.id, "purchase_order.created", row["id"], po_number=po_number)
     db.commit()
     return row
 
 
 @router.put("/purchase-orders/{po_id}")
-def update_purchase_order(po_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def update_purchase_order(
+    po_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     organization, metadata, rows = _purchase_orders(db, user)
     row = next((item for item in rows if item.get("id") == po_id), None)
     if not organization or not row:
         raise HTTPException(404, "Purchase order not found")
     for field in ("po_number", "vendor", "deputed_company", "start_date", "end_date"):
-        if field in data: row[field] = str(data[field]).strip()
-    if "status" in data: row["status"] = str(data["status"]).upper()
-    organization.org_metadata = {**metadata, "purchase_orders": rows}; audit(db, user.id, "purchase_order.updated", po_id); db.commit()
+        if field in data:
+            row[field] = str(data[field]).strip()
+    if "status" in data:
+        row["status"] = str(data["status"]).upper()
+    organization.org_metadata = {**metadata, "purchase_orders": rows}
+    audit(db, user.id, "purchase_order.updated", po_id)
+    db.commit()
     return row
 
 
@@ -2650,42 +3928,82 @@ def delete_purchase_order(po_id: str, user=Depends(require_permission("employees
     organization, metadata, rows = _purchase_orders(db, user)
     if not organization or not any(item.get("id") == po_id for item in rows):
         raise HTTPException(404, "Purchase order not found")
-    organization.org_metadata = {**metadata, "purchase_orders": [item for item in rows if item.get("id") != po_id]}; audit(db, user.id, "purchase_order.deleted", po_id); db.commit()
+    organization.org_metadata = {**metadata, "purchase_orders": [item for item in rows if item.get("id") != po_id]}
+    audit(db, user.id, "purchase_order.deleted", po_id)
+    db.commit()
     return {"id": po_id, "deleted": True}
 
 
 @router.post("/purchase-orders/{po_id}/employees")
-def add_purchase_order_employee(po_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def add_purchase_order_employee(
+    po_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     organization, metadata, rows = _purchase_orders(db, user)
     row = next((item for item in rows if item.get("id") == po_id), None)
     employee = employee_for(db, user, str(data.get("employee_id") or ""))
-    if not organization or not row: raise HTTPException(404, "Purchase order not found")
-    assignment = {"id": str(uuid4()), "employee_id": employee.id, "employee_number": employee.employee_number, "role": str(data.get("role") or ""), "status": "ACTIVE"}
-    row.setdefault("employees", []).append(assignment); organization.org_metadata = {**metadata, "purchase_orders": rows}; audit(db, user.id, "purchase_order.employee_added", po_id, employee_id=employee.id); db.commit()
+    if not organization or not row:
+        raise HTTPException(404, "Purchase order not found")
+    assignment = {
+        "id": str(uuid4()),
+        "employee_id": employee.id,
+        "employee_number": employee.employee_number,
+        "role": str(data.get("role") or ""),
+        "status": "ACTIVE",
+    }
+    row.setdefault("employees", []).append(assignment)
+    organization.org_metadata = {**metadata, "purchase_orders": rows}
+    audit(db, user.id, "purchase_order.employee_added", po_id, employee_id=employee.id)
+    db.commit()
     return assignment
 
 
 @router.delete("/purchase-orders/{po_id}/employees/{assignment_id}")
-def remove_purchase_order_employee(po_id: str, assignment_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    organization, metadata, rows = _purchase_orders(db, user); row = next((item for item in rows if item.get("id") == po_id), None)
-    if not organization or not row: raise HTTPException(404, "Purchase order not found")
-    before = len(row.get("employees", [])); row["employees"] = [item for item in row.get("employees", []) if item.get("id") != assignment_id]
-    if len(row["employees"]) == before: raise HTTPException(404, "PO employee assignment not found")
-    organization.org_metadata = {**metadata, "purchase_orders": rows}; audit(db, user.id, "purchase_order.employee_removed", po_id, assignment_id=assignment_id); db.commit(); return {"id": assignment_id, "deleted": True}
+def remove_purchase_order_employee(
+    po_id: str, assignment_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    organization, metadata, rows = _purchase_orders(db, user)
+    row = next((item for item in rows if item.get("id") == po_id), None)
+    if not organization or not row:
+        raise HTTPException(404, "Purchase order not found")
+    before = len(row.get("employees", []))
+    row["employees"] = [item for item in row.get("employees", []) if item.get("id") != assignment_id]
+    if len(row["employees"]) == before:
+        raise HTTPException(404, "PO employee assignment not found")
+    organization.org_metadata = {**metadata, "purchase_orders": rows}
+    audit(db, user.id, "purchase_order.employee_removed", po_id, assignment_id=assignment_id)
+    db.commit()
+    return {"id": assignment_id, "deleted": True}
 
 
 @router.post("/purchase-orders/{po_id}/attachments")
-def add_purchase_order_attachment(po_id: str, data: dict, user=Depends(require_permission("documents.manage")), db=Depends(get_db)):
-    organization, metadata, rows = _purchase_orders(db, user); row = next((item for item in rows if item.get("id") == po_id), None)
-    if not organization or not row: raise HTTPException(404, "Purchase order not found")
-    name = str(data.get("file_name") or "").strip(); content = str(data.get("content_base64") or "").strip()
-    if not name or not content: raise HTTPException(422, "file_name and content_base64 are required")
-    attachment = {"id": str(uuid4()), "file_name": name, "content_base64": content, "created_at": datetime.utcnow().isoformat()}
-    row.setdefault("attachments", []).append(attachment); organization.org_metadata = {**metadata, "purchase_orders": rows}; audit(db, user.id, "purchase_order.attachment_added", po_id, file_name=name); db.commit(); return {k: v for k, v in attachment.items() if k != "content_base64"}
+def add_purchase_order_attachment(
+    po_id: str, data: dict, user=Depends(require_permission("documents.manage")), db=Depends(get_db)
+):
+    organization, metadata, rows = _purchase_orders(db, user)
+    row = next((item for item in rows if item.get("id") == po_id), None)
+    if not organization or not row:
+        raise HTTPException(404, "Purchase order not found")
+    name = str(data.get("file_name") or "").strip()
+    content = str(data.get("content_base64") or "").strip()
+    if not name or not content:
+        raise HTTPException(422, "file_name and content_base64 are required")
+    attachment = {
+        "id": str(uuid4()),
+        "file_name": name,
+        "content_base64": content,
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    row.setdefault("attachments", []).append(attachment)
+    organization.org_metadata = {**metadata, "purchase_orders": rows}
+    audit(db, user.id, "purchase_order.attachment_added", po_id, file_name=name)
+    db.commit()
+    return {k: v for k, v in attachment.items() if k != "content_base64"}
 
 
 @router.post("/payroll/salary-card/employees")
-def salary_card_employees(data: dict | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+def salary_card_employees(
+    data: dict | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
+):
     """Return the local employee list used by salary-card consumers."""
     organization_id = org_id(user)
     query = select(m.Employee).where(m.Employee.organization_id == organization_id).order_by(m.Employee.employee_number)
@@ -2693,7 +4011,18 @@ def salary_card_employees(data: dict | None = None, user=Depends(require_permiss
     if requested:
         query = query.where(m.Employee.id.in_(requested))
     rows = db.scalars(query).all()
-    return {"items": [{"id": row.id, "employee_id": row.id, "employee_number": row.employee_number, "status": row.status, "profile": row.profile or {}} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "profile": row.profile or {},
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/payroll/salary-card/details")
@@ -2709,9 +4038,20 @@ def salary_card_details(data: dict, user=Depends(require_permission("payroll.rea
     ).all()
     result = {}
     for employee, salary in rows:
-        result.setdefault(employee.id, {"employee_id": employee.id, "employee_number": employee.employee_number, "salary": []})
+        result.setdefault(
+            employee.id, {"employee_id": employee.id, "employee_number": employee.employee_number, "salary": []}
+        )
         if salary and salary.organization_id == org_id(user):
-            result[employee.id]["salary"].append({"id": salary.id, "currency": salary.currency, "components": salary.components, "effective_from": salary.effective_from.isoformat(), "effective_to": salary.effective_to.isoformat() if salary.effective_to else None, "status": salary.status})
+            result[employee.id]["salary"].append(
+                {
+                    "id": salary.id,
+                    "currency": salary.currency,
+                    "components": salary.components,
+                    "effective_from": salary.effective_from.isoformat(),
+                    "effective_to": salary.effective_to.isoformat() if salary.effective_to else None,
+                    "status": salary.status,
+                }
+            )
     return {"items": list(result.values())}
 
 
@@ -2757,9 +4097,29 @@ def payroll_run_progress(run_id: str, user=Depends(require_permission("payroll.r
     run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
     if not run:
         raise HTTPException(404, "Payroll run not found")
-    total_employees = db.scalar(select(func.count(m.Employee.id)).where(m.Employee.organization_id == org_id(user), m.Employee.status.in_( ["ACTIVE", "ONBOARDING"]))) or 0
-    calculated = db.scalar(select(func.count(m.PayrollEntry.id)).join(m.Employee, m.Employee.id == m.PayrollEntry.employee_id).where(m.PayrollEntry.payroll_run_id == run.id, m.Employee.organization_id == org_id(user))) or 0
-    return {"run_id": run.id, "status": run.status, "total_employees": total_employees, "calculated_entries": calculated, "percent": round((calculated / total_employees) * 100, 2) if total_employees else 0}
+    total_employees = (
+        db.scalar(
+            select(func.count(m.Employee.id)).where(
+                m.Employee.organization_id == org_id(user), m.Employee.status.in_(["ACTIVE", "ONBOARDING"])
+            )
+        )
+        or 0
+    )
+    calculated = (
+        db.scalar(
+            select(func.count(m.PayrollEntry.id))
+            .join(m.Employee, m.Employee.id == m.PayrollEntry.employee_id)
+            .where(m.PayrollEntry.payroll_run_id == run.id, m.Employee.organization_id == org_id(user))
+        )
+        or 0
+    )
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "total_employees": total_employees,
+        "calculated_entries": calculated,
+        "percent": round((calculated / total_employees) * 100, 2) if total_employees else 0,
+    }
 
 
 @router.get("/payroll/runs/{run_id}/export")
@@ -3083,45 +4443,114 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
 @router.get("/self-service/dashboard")
 def self_service_dashboard(user=Depends(current_user), db=Depends(get_db)):
     """Local equivalent of the legacy employee dashboard aggregate."""
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    reportees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == employee.id)).all()
-    attendance = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee.id).order_by(m.AttendanceRecord.work_date.desc()).limit(31)).all()
-    leaves = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee.id).order_by(m.LeaveRequest.created_at.desc()).limit(20)).all()
-    unread = db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.user_id == user.id, m.Notification.read.is_(False))) or 0
-    joined = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.joined_at.is_not(None)).order_by(m.Employee.joined_at.desc()).limit(20)).all()
+    reportees = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == employee.id)
+    ).all()
+    attendance = db.scalars(
+        select(m.AttendanceRecord)
+        .where(m.AttendanceRecord.employee_id == employee.id)
+        .order_by(m.AttendanceRecord.work_date.desc())
+        .limit(31)
+    ).all()
+    leaves = db.scalars(
+        select(m.LeaveRequest)
+        .where(m.LeaveRequest.employee_id == employee.id)
+        .order_by(m.LeaveRequest.created_at.desc())
+        .limit(20)
+    ).all()
+    unread = (
+        db.scalar(
+            select(func.count())
+            .select_from(m.Notification)
+            .where(m.Notification.user_id == user.id, m.Notification.read.is_(False))
+        )
+        or 0
+    )
+    joined = db.scalars(
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), m.Employee.joined_at.is_not(None))
+        .order_by(m.Employee.joined_at.desc())
+        .limit(20)
+    ).all()
     return {
-        "employee": {"id": employee.id, "employee_number": employee.employee_number, "status": employee.status, "profile": employee.profile or {}},
+        "employee": {
+            "id": employee.id,
+            "employee_number": employee.employee_number,
+            "status": employee.status,
+            "profile": employee.profile or {},
+        },
         "unread_notifications": unread,
-        "reportees": [{"id": row.id, "employee_number": row.employee_number, "status": row.status} for row in reportees],
-        "new_joinees": [{"id": row.id, "employee_number": row.employee_number, "joined_at": row.joined_at.isoformat(), "status": row.status} for row in joined],
-        "attendance": [{"work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours} for row in attendance],
-        "leave_requests": [{"id": row.id, "status": row.status, "days": row.days, "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat()} for row in leaves],
+        "reportees": [
+            {"id": row.id, "employee_number": row.employee_number, "status": row.status} for row in reportees
+        ],
+        "new_joinees": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "joined_at": row.joined_at.isoformat(),
+                "status": row.status,
+            }
+            for row in joined
+        ],
+        "attendance": [
+            {"work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours} for row in attendance
+        ],
+        "leave_requests": [
+            {
+                "id": row.id,
+                "status": row.status,
+                "days": row.days,
+                "start_date": row.start_date.isoformat(),
+                "end_date": row.end_date.isoformat(),
+            }
+            for row in leaves
+        ],
         "clocked_in": bool((employee.profile or {}).get("clocked_in")),
     }
 
 
 @router.get("/self-service/credentials")
 def self_service_credentials(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == organization_id_for(user)))
-    return {"user_id": user.id, "email": user.email, "name": user.name, "employee_id": employee.id if employee else None,
-            "employee_number": employee.employee_number if employee else None, "local_only": True}
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == organization_id_for(user))
+    )
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "employee_id": employee.id if employee else None,
+        "employee_number": employee.employee_number if employee else None,
+        "local_only": True,
+    }
 
 
 @router.get("/self-service/menu")
 def self_service_menu(user=Depends(current_user)):
-    return {"items": [{"key": "dashboard", "label": "Dashboard", "path": "/people/self-service/dashboard"},
-                      {"key": "profile", "label": "My profile", "path": "/people/self-service/profile"},
-                      {"key": "leave", "label": "Leave", "path": "/people/self-service/leave"},
-                      {"key": "attendance", "label": "Attendance", "path": "/people/self-service/attendance"},
-                      {"key": "documents", "label": "Documents", "path": "/people/self-service/documents/catalog"}], "user_id": user.id, "local_only": True}
+    return {
+        "items": [
+            {"key": "dashboard", "label": "Dashboard", "path": "/people/self-service/dashboard"},
+            {"key": "profile", "label": "My profile", "path": "/people/self-service/profile"},
+            {"key": "leave", "label": "Leave", "path": "/people/self-service/leave"},
+            {"key": "attendance", "label": "Attendance", "path": "/people/self-service/attendance"},
+            {"key": "documents", "label": "Documents", "path": "/people/self-service/documents/catalog"},
+        ],
+        "user_id": user.id,
+        "local_only": True,
+    }
 
 
 @router.get("/self-service/hr-policy")
 def self_service_hr_policy(user=Depends(current_user), db=Depends(get_db)):
     organization = db.get(m.Organization, organization_id_for(user))
-    return {"policy": (organization.org_metadata or {}).get("hr_policy", {}) if organization else {}, "local_only": True}
+    return {
+        "policy": (organization.org_metadata or {}).get("hr_policy", {}) if organization else {},
+        "local_only": True,
+    }
 
 
 @router.put("/self-service/hr-policy")
@@ -3137,23 +4566,45 @@ def save_self_service_hr_policy(data: dict, user=Depends(require_permission("set
 
 @router.get("/self-service/options")
 def self_service_options(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == organization_id_for(user)))
-    return {"employee_linked": bool(employee), "options": {"leave": True, "attendance": True, "documents": True,
-            "payslips": bool(employee), "performance": bool(employee), "exit": bool(employee)}, "local_only": True}
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == organization_id_for(user))
+    )
+    return {
+        "employee_linked": bool(employee),
+        "options": {
+            "leave": True,
+            "attendance": True,
+            "documents": True,
+            "payslips": bool(employee),
+            "performance": bool(employee),
+            "exit": bool(employee),
+        },
+        "local_only": True,
+    }
 
 
 @router.get("/self-service/photo")
 def self_service_photo(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
     profile = employee.profile or {}
-    return {"employee_id": employee.id, "employee_number": employee.employee_number, "photo": profile.get("photo") or profile.get("photo_url")}
+    return {
+        "employee_id": employee.id,
+        "employee_number": employee.employee_number,
+        "photo": profile.get("photo") or profile.get("photo_url"),
+    }
 
 
 @router.get("/self-service/photo/{employee_number}")
 def self_service_photo_by_employee_number(employee_number: str, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.employee_number == employee_number, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(
+            m.Employee.employee_number == employee_number, m.Employee.organization_id == org_id(user)
+        )
+    )
     if not employee:
         raise HTTPException(404, "Employee not found")
     is_operator = any(
@@ -3163,39 +4614,99 @@ def self_service_photo_by_employee_number(employee_number: str, user=Depends(cur
     if employee.user_id != user.id and not is_operator:
         raise HTTPException(403, "You can view only your own employee photo")
     profile = employee.profile or {}
-    return {"employee_id": employee.id, "employee_number": employee.employee_number, "photo": profile.get("photo") or profile.get("photo_url")}
+    return {
+        "employee_id": employee.id,
+        "employee_number": employee.employee_number,
+        "photo": profile.get("photo") or profile.get("photo_url"),
+    }
 
 
 @router.get("/self-service/my-requests")
 def self_service_my_requests(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    leaves = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id == employee.id).order_by(m.LeaveRequest.created_at.desc()).limit(50)).all()
-    approvals = db.scalars(select(m.ApprovalRequest).where(m.ApprovalRequest.requester_id == user.id, m.ApprovalRequest.organization_id == org_id(user)).order_by(m.ApprovalRequest.created_at.desc()).limit(50)).all()
+    leaves = db.scalars(
+        select(m.LeaveRequest)
+        .where(m.LeaveRequest.employee_id == employee.id)
+        .order_by(m.LeaveRequest.created_at.desc())
+        .limit(50)
+    ).all()
+    approvals = db.scalars(
+        select(m.ApprovalRequest)
+        .where(m.ApprovalRequest.requester_id == user.id, m.ApprovalRequest.organization_id == org_id(user))
+        .order_by(m.ApprovalRequest.created_at.desc())
+        .limit(50)
+    ).all()
     return {
-        "leave": [{"id": row.id, "status": row.status, "days": row.days, "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(), "reason": row.reason} for row in leaves],
-        "approvals": [{"id": row.id, "request_type": row.request_type, "target_type": row.target_type, "target_id": row.target_id, "status": row.status, "reason": row.reason, "decision_note": row.decision_note} for row in approvals],
+        "leave": [
+            {
+                "id": row.id,
+                "status": row.status,
+                "days": row.days,
+                "start_date": row.start_date.isoformat(),
+                "end_date": row.end_date.isoformat(),
+                "reason": row.reason,
+            }
+            for row in leaves
+        ],
+        "approvals": [
+            {
+                "id": row.id,
+                "request_type": row.request_type,
+                "target_type": row.target_type,
+                "target_id": row.target_id,
+                "status": row.status,
+                "reason": row.reason,
+                "decision_note": row.decision_note,
+            }
+            for row in approvals
+        ],
         "time_tracker": (employee.profile or {}).get("time_tracker_entries", []),
     }
 
 
 @router.get("/self-service/payslips/export")
 def export_self_service_payslips(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    if not employee: raise HTTPException(404, "No employee profile is linked to this account")
-    rows = db.execute(select(m.PayrollEntry, m.PayrollRun).join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id).where(m.PayrollEntry.employee_id == employee.id, m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc())).all()
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    rows = db.execute(
+        select(m.PayrollEntry, m.PayrollRun)
+        .join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id)
+        .where(m.PayrollEntry.employee_id == employee.id, m.PayrollRun.organization_id == org_id(user))
+        .order_by(m.PayrollRun.period_end.desc())
+    ).all()
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["EMPLOYEE_NUMBER", "PERIOD_START", "PERIOD_END", "GROSS", "NET", "STATUS"])
     for entry, run in rows:
-        writer.writerow([employee.employee_number, run.period_start.isoformat(), run.period_end.isoformat(), entry.gross, entry.net, entry.status])
-    return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="payslips-{employee.employee_number}.csv"'})
+        writer.writerow(
+            [
+                employee.employee_number,
+                run.period_start.isoformat(),
+                run.period_end.isoformat(),
+                entry.gross,
+                entry.net,
+                entry.status,
+            ]
+        )
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="payslips-{employee.employee_number}.csv"'},
+    )
 
 
 @router.get("/self-service/payslips/financial-years")
 def self_service_payslip_financial_years(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "No employee profile is linked to this account")
     years = db.scalars(
@@ -3210,20 +4721,48 @@ def self_service_payslip_financial_years(user=Depends(current_user), db=Depends(
 
 @router.get("/self-service/documents/catalog")
 def self_service_document_catalog(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    if not employee: raise HTTPException(404, "No employee profile is linked to this account")
-    documents = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == employee.id).order_by(m.EmployeeDocument.created_at.desc())).all()
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "No employee profile is linked to this account")
+    documents = db.scalars(
+        select(m.EmployeeDocument)
+        .where(m.EmployeeDocument.employee_id == employee.id)
+        .order_by(m.EmployeeDocument.created_at.desc())
+    ).all()
     items = []
     for document in documents:
         metadata = document.metadata_json or {}
-        items.append({"id": document.id, "category": metadata.get("category") or document.document_type, "year": metadata.get("year"), "file_name": metadata.get("original_file_name") or document.storage_key, "status": document.status, "expires_at": document.expires_at.isoformat() if document.expires_at else None})
-    return {"items": items, "categories": sorted({item["category"] for item in items}), "years": sorted({item["year"] for item in items if item["year"] is not None}, reverse=True)}
+        items.append(
+            {
+                "id": document.id,
+                "category": metadata.get("category") or document.document_type,
+                "year": metadata.get("year"),
+                "file_name": metadata.get("original_file_name") or document.storage_key,
+                "status": document.status,
+                "expires_at": document.expires_at.isoformat() if document.expires_at else None,
+            }
+        )
+    return {
+        "items": items,
+        "categories": sorted({item["category"] for item in items}),
+        "years": sorted({item["year"] for item in items if item["year"] is not None}, reverse=True),
+    }
 
 
 @router.get("/self-service/documents/{document_id}/download")
 def self_service_document_download(document_id: str, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    doc = db.scalar(select(m.EmployeeDocument).where(m.EmployeeDocument.id == document_id, m.EmployeeDocument.employee_id == (employee.id if employee else ""), m.EmployeeDocument.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    doc = db.scalar(
+        select(m.EmployeeDocument).where(
+            m.EmployeeDocument.id == document_id,
+            m.EmployeeDocument.employee_id == (employee.id if employee else ""),
+            m.EmployeeDocument.organization_id == org_id(user),
+        )
+    )
     if not doc:
         raise HTTPException(404, "Document not found")
     try:
@@ -3231,7 +4770,11 @@ def self_service_document_download(document_id: str, user=Depends(current_user),
     except (FileNotFoundError, ValueError):
         raise HTTPException(404, "Document content not found") from None
     file_name = (doc.metadata_json or {}).get("original_file_name", doc.storage_key)
-    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )
 
 
 @router.patch("/self-service/profile")
@@ -3258,17 +4801,22 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
     policy = db.get(m.LeavePolicy, data.policy_id)
     if not policy or policy.organization_id != org_id(user) or not policy.active:
         raise HTTPException(404, "Leave policy not found")
+    grant_days = granted_leave_days(db, org_id(user), employee.id, policy.id, data.start_date.year)
     allowance = policy.annual_days
-    allowance += granted_leave_days(db, org_id(user), employee.id, policy.id, data.start_date.year)
     if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == data.start_date.year:
         remaining_months = 12 - employee.joined_at.month + 1
         allowance = round(policy.annual_days * remaining_months / 12, 2)
+    allowance += grant_days
+    leave_year_start = datetime(data.start_date.year, 1, 1)
+    leave_year_end = datetime(data.start_date.year + 1, 1, 1)
     used_days = (
         db.scalar(
             select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
                 m.LeaveRequest.employee_id == employee.id,
                 m.LeaveRequest.policy_id == policy.id,
                 m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+                m.LeaveRequest.start_date >= leave_year_start,
+                m.LeaveRequest.start_date < leave_year_end,
             )
         )
         or 0
@@ -3292,16 +4840,20 @@ def self_service_leave(data: s.LeaveRequestInput, user=Depends(current_user), db
     leave = m.LeaveRequest(employee_id=employee.id, **data.model_dump())
     db.add(leave)
     db.flush()
-    queue_approval(
-        db,
-        user.id,
-        org_id(user),
-        "LEAVE",
-        "LEAVE_REQUEST",
-        leave.id,
-        data.reason or "Self-service leave request",
-        {"employee_id": employee.id, "days": data.days},
-    )
+    if policy.requires_approval:
+        queue_approval(
+            db,
+            user.id,
+            org_id(user),
+            "LEAVE",
+            "LEAVE_REQUEST",
+            leave.id,
+            data.reason or "Self-service leave request",
+            {"employee_id": employee.id, "days": data.days},
+        )
+    else:
+        leave.status = "APPROVED"
+        leave.decision_note = "Automatically approved by leave policy"
     audit(db, user.id, "leave.self_service.requested", leave.id, employee_id=employee.id)
     db.commit()
     db.refresh(leave)
@@ -3335,13 +4887,20 @@ def self_service_attendance(data: s.AttendanceInput, user=Depends(current_user),
 
 @router.post("/self-service/time-tracker", status_code=201)
 def submit_time_tracker(data: s.TimeTrackerInput, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
     if not (employee.profile or {}).get("time_tracker_enabled", True):
         raise HTTPException(403, "Time tracking is disabled for this employee")
     entries = list((employee.profile or {}).get("time_tracker_entries", []))
-    entry = {"id": str(uuid4()), **data.model_dump(mode="json"), "status": "SUBMITTED", "submitted_at": m.utcnow().isoformat()}
+    entry = {
+        "id": str(uuid4()),
+        **data.model_dump(mode="json"),
+        "status": "SUBMITTED",
+        "submitted_at": m.utcnow().isoformat(),
+    }
     entries.append(entry)
     employee.profile = {**(employee.profile or {}), "time_tracker_entries": entries}
     audit(db, user.id, "employee.time_tracker.submitted", employee.id, entry_id=entry["id"])
@@ -3351,20 +4910,33 @@ def submit_time_tracker(data: s.TimeTrackerInput, user=Depends(current_user), db
 
 @router.get("/self-service/time-tracker")
 def self_service_time_tracker(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    return {"enabled": (employee.profile or {}).get("time_tracker_enabled", True), "items": (employee.profile or {}).get("time_tracker_entries", [])}
+    return {
+        "enabled": (employee.profile or {}).get("time_tracker_enabled", True),
+        "items": (employee.profile or {}).get("time_tracker_entries", []),
+    }
 
 
 @router.get("/attendance/time-tracker")
 def time_tracker_queue(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user))).all()
-    return {"items": [{"employee_id": row.id, "employee_number": row.employee_number, **entry} for row in rows for entry in (row.profile or {}).get("time_tracker_entries", [])]}
+    return {
+        "items": [
+            {"employee_id": row.id, "employee_number": row.employee_number, **entry}
+            for row in rows
+            for entry in (row.profile or {}).get("time_tracker_entries", [])
+        ]
+    }
 
 
 @router.post("/attendance/time-tracker/{entry_id}/decision")
-def decide_time_tracker(entry_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def decide_time_tracker(
+    entry_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     if data.decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "Invalid time tracker decision")
     rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user))).all()
@@ -3374,17 +4946,34 @@ def decide_time_tracker(entry_id: str, data: s.StatusDecisionInput, user=Depends
             if entry.get("id") == entry_id:
                 if entry.get("status") != "SUBMITTED":
                     raise HTTPException(409, "Time tracker entry has already been reviewed")
-                entries[index] = {**entry, "status": data.decision, "review_note": data.note, "reviewed_by": user.id, "reviewed_at": m.utcnow().isoformat()}
+                entries[index] = {
+                    **entry,
+                    "status": data.decision,
+                    "review_note": data.note,
+                    "reviewed_by": user.id,
+                    "reviewed_at": m.utcnow().isoformat(),
+                }
                 employee.profile = {**(employee.profile or {}), "time_tracker_entries": entries}
-                audit(db, user.id, "employee.time_tracker.reviewed", employee.id, entry_id=entry_id, decision=data.decision)
+                audit(
+                    db,
+                    user.id,
+                    "employee.time_tracker.reviewed",
+                    employee.id,
+                    entry_id=entry_id,
+                    decision=data.decision,
+                )
                 db.commit()
                 return entries[index]
     raise HTTPException(404, "Time tracker entry not found")
 
 
 @router.patch("/attendance/time-tracker/{employee_id}/settings")
-def set_time_tracker_enabled(employee_id: str, enabled: bool, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user)))
+def set_time_tracker_enabled(
+    employee_id: str, enabled: bool, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee not found")
     employee.profile = {**(employee.profile or {}), "time_tracker_enabled": enabled}
@@ -3395,7 +4984,9 @@ def set_time_tracker_enabled(employee_id: str, enabled: bool, user=Depends(requi
 
 @router.post("/self-service/attendance/clock")
 def self_service_clock(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
     profile = dict(employee.profile or {})
@@ -3410,37 +5001,107 @@ def self_service_clock(user=Depends(current_user), db=Depends(get_db)):
 
 @router.get("/self-service/duty-overview")
 def self_service_duty_overview(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee.id).order_by(m.AttendanceRecord.work_date.desc()).limit(31)).all()
-    return {"employee_id": employee.id, "clocked_in": bool((employee.profile or {}).get("clocked_in")), "records": [{"work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours} for row in rows], "total_hours": round(sum(row.hours for row in rows), 2)}
+    rows = db.scalars(
+        select(m.AttendanceRecord)
+        .where(m.AttendanceRecord.employee_id == employee.id)
+        .order_by(m.AttendanceRecord.work_date.desc())
+        .limit(31)
+    ).all()
+    return {
+        "employee_id": employee.id,
+        "clocked_in": bool((employee.profile or {}).get("clocked_in")),
+        "records": [{"work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours} for row in rows],
+        "total_hours": round(sum(row.hours for row in rows), 2),
+    }
 
 
 @router.get("/self-service/finance-overview")
 def self_service_finance_overview(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.execute(select(m.PayrollEntry, m.PayrollRun).join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id).where(m.PayrollEntry.employee_id == employee.id, m.PayrollRun.organization_id == org_id(user)).order_by(m.PayrollRun.period_end.desc()).limit(12)).all()
-    return {"employee_id": employee.id, "items": [{"id": entry.id, "period_start": run.period_start.isoformat(), "period_end": run.period_end.isoformat(), "gross": entry.gross, "net": entry.net, "status": entry.status, "run_status": run.status} for entry, run in rows], "gross_total": round(sum(entry.gross for entry, _ in rows), 2), "net_total": round(sum(entry.net for entry, _ in rows), 2)}
+    rows = db.execute(
+        select(m.PayrollEntry, m.PayrollRun)
+        .join(m.PayrollRun, m.PayrollRun.id == m.PayrollEntry.payroll_run_id)
+        .where(m.PayrollEntry.employee_id == employee.id, m.PayrollRun.organization_id == org_id(user))
+        .order_by(m.PayrollRun.period_end.desc())
+        .limit(12)
+    ).all()
+    return {
+        "employee_id": employee.id,
+        "items": [
+            {
+                "id": entry.id,
+                "period_start": run.period_start.isoformat(),
+                "period_end": run.period_end.isoformat(),
+                "gross": entry.gross,
+                "net": entry.net,
+                "status": entry.status,
+                "run_status": run.status,
+            }
+            for entry, run in rows
+        ],
+        "gross_total": round(sum(entry.gross for entry, _ in rows), 2),
+        "net_total": round(sum(entry.net for entry, _ in rows), 2),
+    }
 
 
 @router.get("/self-service/team-overview")
 def self_service_team_overview(user=Depends(current_user), db=Depends(get_db)):
-    manager = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    manager = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not manager:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id).order_by(m.Employee.employee_number)).all()
-    return {"manager_id": manager.id, "items": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "employment_type": row.employment_type, "joined_at": row.joined_at.isoformat() if row.joined_at else None} for row in rows]}
+    rows = db.scalars(
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id)
+        .order_by(m.Employee.employee_number)
+    ).all()
+    return {
+        "manager_id": manager.id,
+        "items": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "employment_type": row.employment_type,
+                "joined_at": row.joined_at.isoformat() if row.joined_at else None,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.get("/release-workflow/employees")
 def release_workflow_employees(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     """List local employees available for manager release/reassignment."""
     organization_id = org_id(user)
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.status.in_(["ACTIVE", "ONBOARDING"])).order_by(m.Employee.employee_number)).all()
-    return {"items": [{"id": row.id, "employee_number": row.employee_number, "name": row.profile.get("full_name", "") if row.profile else "", "manager_id": row.manager_id, "status": row.status, "profile": row.profile or {}} for row in rows]}
+    rows = db.scalars(
+        select(m.Employee)
+        .where(m.Employee.organization_id == organization_id, m.Employee.status.in_(["ACTIVE", "ONBOARDING"]))
+        .order_by(m.Employee.employee_number)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "name": row.profile.get("full_name", "") if row.profile else "",
+                "manager_id": row.manager_id,
+                "status": row.status,
+                "profile": row.profile or {},
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/release-workflow/release")
@@ -3450,7 +5111,9 @@ def release_workflow_release(data: dict, user=Depends(require_permission("employ
     if not employee_ids:
         raise HTTPException(422, "employee_ids is required")
     organization_id = org_id(user)
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))).all()
+    rows = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))
+    ).all()
     if len(rows) != len(set(employee_ids)):
         raise HTTPException(404, "One or more employees were not found")
     for row in rows:
@@ -3469,10 +5132,14 @@ def release_workflow_assign(data: dict, user=Depends(require_permission("employe
     if not employee_ids or not manager_id:
         raise HTTPException(422, "employee_ids and manager_id are required")
     organization_id = org_id(user)
-    manager = db.scalar(select(m.Employee).where(m.Employee.id == manager_id, m.Employee.organization_id == organization_id))
+    manager = db.scalar(
+        select(m.Employee).where(m.Employee.id == manager_id, m.Employee.organization_id == organization_id)
+    )
     if not manager:
         raise HTTPException(404, "Manager was not found")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))).all()
+    rows = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))
+    ).all()
     if len(rows) != len(set(employee_ids)):
         raise HTTPException(404, "One or more employees were not found")
     if manager.id in {row.id for row in rows}:
@@ -3480,92 +5147,228 @@ def release_workflow_assign(data: dict, user=Depends(require_permission("employe
     for row in rows:
         previous_manager = row.manager_id
         row.manager_id = manager.id
-        audit(db, user.id, "employee.reporting_line.assigned", row.id, manager_id=manager.id, previous_manager_id=previous_manager)
+        audit(
+            db,
+            user.id,
+            "employee.reporting_line.assigned",
+            row.id,
+            manager_id=manager.id,
+            previous_manager_id=previous_manager,
+        )
     db.commit()
     return {"assigned": [row.id for row in rows], "manager_id": manager.id, "count": len(rows), "local_only": True}
 
 
 @router.get("/self-service/team-reportees")
 def self_service_team_reportees(user=Depends(current_user), db=Depends(get_db)):
-    manager = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    manager = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not manager:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id).order_by(m.Employee.employee_number)).all()
-    return {"manager_id": manager.id, "items": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "profile": row.profile or {}} for row in rows]}
+    rows = db.scalars(
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id)
+        .order_by(m.Employee.employee_number)
+    ).all()
+    return {
+        "manager_id": manager.id,
+        "items": [
+            {"id": row.id, "employee_number": row.employee_number, "status": row.status, "profile": row.profile or {}}
+            for row in rows
+        ],
+    }
 
 
 @router.get("/self-service/new-joinees")
 def self_service_new_joinees(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.joined_at.is_not(None)).order_by(m.Employee.joined_at.desc()).limit(20)).all()
+    rows = db.scalars(
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), m.Employee.joined_at.is_not(None))
+        .order_by(m.Employee.joined_at.desc())
+        .limit(20)
+    ).all()
     # New-joiner announcements are organization-wide, but employee profile
     # JSON can contain bank, family, identity, or emergency information.
-    return {"items": [{"id": row.id, "employee_number": row.employee_number, "status": row.status, "joined_at": row.joined_at.isoformat()} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_number": row.employee_number,
+                "status": row.status,
+                "joined_at": row.joined_at.isoformat(),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/self-service/team-attendance-review")
 def self_service_team_attendance_review(user=Depends(current_user), db=Depends(get_db)):
-    manager = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    manager = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not manager:
         raise HTTPException(404, "Employee profile not found")
-    reportees = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id)).all()
+    reportees = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.manager_id == manager.id)
+    ).all()
     ids = [row.id for row in reportees]
-    attendance = db.scalars(select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id.in_(ids)).order_by(m.AttendanceRecord.work_date.desc()).limit(100)).all() if ids else []
-    leave_rows = db.scalars(select(m.LeaveRequest).where(m.LeaveRequest.employee_id.in_(ids), m.LeaveRequest.status == "APPROVED").order_by(m.LeaveRequest.start_date.desc()).limit(100)).all() if ids else []
+    attendance = (
+        db.scalars(
+            select(m.AttendanceRecord)
+            .where(m.AttendanceRecord.employee_id.in_(ids))
+            .order_by(m.AttendanceRecord.work_date.desc())
+            .limit(100)
+        ).all()
+        if ids
+        else []
+    )
+    leave_rows = (
+        db.scalars(
+            select(m.LeaveRequest)
+            .where(m.LeaveRequest.employee_id.in_(ids), m.LeaveRequest.status == "APPROVED")
+            .order_by(m.LeaveRequest.start_date.desc())
+            .limit(100)
+        ).all()
+        if ids
+        else []
+    )
     numbers = {row.id: row.employee_number for row in reportees}
     return {
-        "attendance": [{"id": row.id, "employee_id": row.employee_id, "employee_number": numbers.get(row.employee_id), "work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours} for row in attendance],
-        "approved_leave": [{"id": row.id, "employee_id": row.employee_id, "employee_number": numbers.get(row.employee_id), "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(), "days": row.days} for row in leave_rows],
+        "attendance": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "employee_number": numbers.get(row.employee_id),
+                "work_date": row.work_date.isoformat(),
+                "status": row.status,
+                "hours": row.hours,
+            }
+            for row in attendance
+        ],
+        "approved_leave": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "employee_number": numbers.get(row.employee_id),
+                "start_date": row.start_date.isoformat(),
+                "end_date": row.end_date.isoformat(),
+                "days": row.days,
+            }
+            for row in leave_rows
+        ],
     }
 
 
 @router.get("/self-service/birthday-wishes")
 def self_service_birthday_wishes(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.id != employee.id)).all()
+    rows = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.id != employee.id)
+    ).all()
     items = []
     for row in rows:
         birthday = (row.profile or {}).get("birthday")
         if birthday:
-            items.append({"employee_id": row.id, "employee_number": row.employee_number, "birthday": birthday, "wishes": (row.profile or {}).get("birthday_wishes", [])})
+            items.append(
+                {
+                    "employee_id": row.id,
+                    "employee_number": row.employee_number,
+                    "birthday": birthday,
+                    "wishes": (row.profile or {}).get("birthday_wishes", []),
+                }
+            )
     return {"items": items}
 
 
 @router.get("/leave/encashments")
-def leave_encashments(employee_id: str | None = None, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    query = select(m.LeaveEncashment).where(m.LeaveEncashment.organization_id == org_id(user)).order_by(m.LeaveEncashment.created_at.desc())
+def leave_encashments(
+    employee_id: str | None = None, user=Depends(require_permission("leave.read")), db=Depends(get_db)
+):
+    query = (
+        select(m.LeaveEncashment)
+        .where(m.LeaveEncashment.organization_id == org_id(user))
+        .order_by(m.LeaveEncashment.created_at.desc())
+    )
     if employee_id:
         query = query.where(m.LeaveEncashment.employee_id == employee_id)
     rows = db.scalars(query).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "policy_id": row.policy_id, "leave_year": row.leave_year, "days": row.days, "daily_rate": row.daily_rate, "amount": row.amount, "status": row.status, "decision_note": row.decision_note} for row in rows]}
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "policy_id": row.policy_id,
+                "leave_year": row.leave_year,
+                "days": row.days,
+                "daily_rate": row.daily_rate,
+                "amount": row.amount,
+                "status": row.status,
+                "decision_note": row.decision_note,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/leave/encashments", status_code=201)
 def request_leave_encashment(data: dict, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
     employee = employee_for(db, user, str(data.get("employee_id") or ""))
-    policy = db.scalar(select(m.LeavePolicy).where(m.LeavePolicy.id == data.get("policy_id"), m.LeavePolicy.organization_id == org_id(user)))
+    policy = db.scalar(
+        select(m.LeavePolicy).where(
+            m.LeavePolicy.id == data.get("policy_id"), m.LeavePolicy.organization_id == org_id(user)
+        )
+    )
     if not policy:
         raise HTTPException(404, "Leave policy not found")
     try:
-        days, daily_rate, leave_year = float(data.get("days")), float(data.get("daily_rate", 0)), int(data.get("leave_year"))
+        days, daily_rate, leave_year = (
+            float(data.get("days")),
+            float(data.get("daily_rate", 0)),
+            int(data.get("leave_year")),
+        )
     except (TypeError, ValueError):
         raise HTTPException(422, "days, daily_rate, and leave_year are required") from None
     if days <= 0 or daily_rate < 0 or leave_year < 2000:
         raise HTTPException(422, "Invalid encashment values")
-    row = m.LeaveEncashment(organization_id=org_id(user), employee_id=employee.id, policy_id=policy.id, leave_year=leave_year, days=days, daily_rate=daily_rate, amount=round(days * daily_rate, 2))
+    row = m.LeaveEncashment(
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        policy_id=policy.id,
+        leave_year=leave_year,
+        days=days,
+        daily_rate=daily_rate,
+        amount=round(days * daily_rate, 2),
+    )
     db.add(row)
     audit(db, user.id, "leave.encashment.requested", row.id, employee_id=employee.id, amount=row.amount)
-    db.commit(); db.refresh(row)
+    db.commit()
+    db.refresh(row)
     return {"id": row.id, "employee_id": row.employee_id, "days": row.days, "amount": row.amount, "status": row.status}
 
 
 @router.post("/leave/encashments/{encashment_id}/decision")
-def decide_leave_encashment(encashment_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.LeaveEncashment).where(m.LeaveEncashment.id == encashment_id, m.LeaveEncashment.organization_id == org_id(user)))
+def decide_leave_encashment(
+    encashment_id: str,
+    data: s.StatusDecisionInput,
+    user=Depends(require_permission("leave.manage")),
+    db=Depends(get_db),
+):
+    row = db.scalar(
+        select(m.LeaveEncashment).where(
+            m.LeaveEncashment.id == encashment_id, m.LeaveEncashment.organization_id == org_id(user)
+        )
+    )
     if not row:
         raise HTTPException(404, "Leave encashment not found")
     if row.status != "PENDING":
@@ -3578,8 +5381,12 @@ def decide_leave_encashment(encashment_id: str, data: s.StatusDecisionInput, use
 
 @router.post("/self-service/birthday-wishes/{employee_id}", status_code=201)
 def send_birthday_wish(employee_id: str, data: s.BirthdayWishInput, user=Depends(current_user), db=Depends(get_db)):
-    sender = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    recipient = db.scalar(select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user)))
+    sender = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    recipient = db.scalar(
+        select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user))
+    )
     if not sender or not recipient:
         raise HTTPException(404, "Employee profile not found")
     wishes = list((recipient.profile or {}).get("birthday_wishes", []))
@@ -3593,25 +5400,51 @@ def send_birthday_wish(employee_id: str, data: s.BirthdayWishInput, user=Depends
 
 @router.get("/self-service/celebrations")
 def self_service_celebrations(user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
     items = []
-    for row in db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.id != employee.id)).all():
+    for row in db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), m.Employee.id != employee.id)
+    ).all():
         profile = row.profile or {}
         if profile.get("birthday"):
-            items.append({"employee_id": row.id, "employee_number": row.employee_number, "event_type": "BIRTHDAY", "event_date": profile["birthday"], "wishes": profile.get("birthday_wishes", [])})
+            items.append(
+                {
+                    "employee_id": row.id,
+                    "employee_number": row.employee_number,
+                    "event_type": "BIRTHDAY",
+                    "event_date": profile["birthday"],
+                    "wishes": profile.get("birthday_wishes", []),
+                }
+            )
         if row.joined_at:
-            items.append({"employee_id": row.id, "employee_number": row.employee_number, "event_type": "WORK_ANNIVERSARY", "event_date": row.joined_at.isoformat(), "wishes": profile.get("anniversary_wishes", [])})
+            items.append(
+                {
+                    "employee_id": row.id,
+                    "employee_number": row.employee_number,
+                    "event_type": "WORK_ANNIVERSARY",
+                    "event_date": row.joined_at.isoformat(),
+                    "wishes": profile.get("anniversary_wishes", []),
+                }
+            )
     return {"items": items}
 
 
 @router.post("/self-service/celebrations/{event_type}/{employee_id}/wish", status_code=201)
-def send_celebration_wish(event_type: str, employee_id: str, data: s.BirthdayWishInput, user=Depends(current_user), db=Depends(get_db)):
+def send_celebration_wish(
+    event_type: str, employee_id: str, data: s.BirthdayWishInput, user=Depends(current_user), db=Depends(get_db)
+):
     if event_type not in {"BIRTHDAY", "WORK_ANNIVERSARY"}:
         raise HTTPException(422, "Invalid celebration type")
-    sender = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    recipient = db.scalar(select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user)))
+    sender = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    recipient = db.scalar(
+        select(m.Employee).where(m.Employee.id == employee_id, m.Employee.organization_id == org_id(user))
+    )
     if not sender or not recipient:
         raise HTTPException(404, "Employee profile not found")
     key = "birthday_wishes" if event_type == "BIRTHDAY" else "anniversary_wishes"
@@ -3756,39 +5589,117 @@ def reviews(employee_id: str, user=Depends(require_permission("performance.manag
 
 
 @router.get("/employees/{employee_id}/performance/calendar")
-def employee_performance_calendar(employee_id: str, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
+def employee_performance_calendar(
+    employee_id: str, user=Depends(require_permission("performance.manage")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
-    rows = db.execute(select(m.PerformanceReview, m.PerformanceCycle).join(m.PerformanceCycle, m.PerformanceCycle.id == m.PerformanceReview.cycle_id).where(m.PerformanceReview.employee_id == employee_id).order_by(m.PerformanceCycle.starts_at)).all()
-    return {"items": [{"review_id": review.id, "cycle_id": cycle.id, "cycle_name": cycle.name, "starts_at": cycle.starts_at.isoformat(), "ends_at": cycle.ends_at.isoformat(), "status": review.status} for review, cycle in rows]}
+    rows = db.execute(
+        select(m.PerformanceReview, m.PerformanceCycle)
+        .join(m.PerformanceCycle, m.PerformanceCycle.id == m.PerformanceReview.cycle_id)
+        .where(m.PerformanceReview.employee_id == employee_id)
+        .order_by(m.PerformanceCycle.starts_at)
+    ).all()
+    return {
+        "items": [
+            {
+                "review_id": review.id,
+                "cycle_id": cycle.id,
+                "cycle_name": cycle.name,
+                "starts_at": cycle.starts_at.isoformat(),
+                "ends_at": cycle.ends_at.isoformat(),
+                "status": review.status,
+            }
+            for review, cycle in rows
+        ]
+    }
 
 
 @router.get("/employees/{employee_id}/performance/kpi-kra")
-def employee_performance_kpi_kra(employee_id: str, cycle_id: str | None = None, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
+def employee_performance_kpi_kra(
+    employee_id: str,
+    cycle_id: str | None = None,
+    user=Depends(require_permission("performance.manage")),
+    db=Depends(get_db),
+):
     employee_for(db, user, employee_id)
     query = select(m.PerformanceReview).where(m.PerformanceReview.employee_id == employee_id)
-    if cycle_id: query = query.where(m.PerformanceReview.cycle_id == cycle_id)
+    if cycle_id:
+        query = query.where(m.PerformanceReview.cycle_id == cycle_id)
     rows = db.scalars(query.order_by(m.PerformanceReview.created_at.desc())).all()
-    return {"items": [{"review_id": row.id, "cycle_id": row.cycle_id, "goals": row.goals or {}, "rating": row.rating, "status": row.status} for row in rows]}
+    return {
+        "items": [
+            {
+                "review_id": row.id,
+                "cycle_id": row.cycle_id,
+                "goals": row.goals or {},
+                "rating": row.rating,
+                "status": row.status,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/performance/reviewer-calendar")
 def reviewer_performance_calendar(user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
-    rows = db.execute(select(m.PerformanceReview, m.PerformanceCycle, m.Employee).join(m.PerformanceCycle, m.PerformanceCycle.id == m.PerformanceReview.cycle_id).join(m.Employee, m.Employee.id == m.PerformanceReview.employee_id).where(m.PerformanceReview.reviewer_id == user.id, m.Employee.organization_id == org_id(user)).order_by(m.PerformanceCycle.starts_at)).all()
-    return {"items": [{"review_id": review.id, "employee_id": employee.id, "employee_number": employee.employee_number, "cycle_id": cycle.id, "cycle_name": cycle.name, "starts_at": cycle.starts_at.isoformat(), "ends_at": cycle.ends_at.isoformat(), "status": review.status, "rating": review.rating} for review, cycle, employee in rows]}
+    rows = db.execute(
+        select(m.PerformanceReview, m.PerformanceCycle, m.Employee)
+        .join(m.PerformanceCycle, m.PerformanceCycle.id == m.PerformanceReview.cycle_id)
+        .join(m.Employee, m.Employee.id == m.PerformanceReview.employee_id)
+        .where(m.PerformanceReview.reviewer_id == user.id, m.Employee.organization_id == org_id(user))
+        .order_by(m.PerformanceCycle.starts_at)
+    ).all()
+    return {
+        "items": [
+            {
+                "review_id": review.id,
+                "employee_id": employee.id,
+                "employee_number": employee.employee_number,
+                "cycle_id": cycle.id,
+                "cycle_name": cycle.name,
+                "starts_at": cycle.starts_at.isoformat(),
+                "ends_at": cycle.ends_at.isoformat(),
+                "status": review.status,
+                "rating": review.rating,
+            }
+            for review, cycle, employee in rows
+        ]
+    }
 
 
 @router.get("/performance/rating-list")
 def performance_rating_list(user=Depends(require_permission("performance.manage"))):
     """Return the local, bounded rating scale used by PMS reviews."""
-    return {"items": [{"value": value, "label": label} for value, label in ((1, "Needs improvement"), (2, "Developing"), (3, "Meets expectations"), (4, "Exceeds expectations"), (5, "Outstanding"))]}
+    return {
+        "items": [
+            {"value": value, "label": label}
+            for value, label in (
+                (1, "Needs improvement"),
+                (2, "Developing"),
+                (3, "Meets expectations"),
+                (4, "Exceeds expectations"),
+                (5, "Outstanding"),
+            )
+        ]
+    }
 
 
 @router.post("/self-service/performance/{review_id}/submit")
-def submit_self_service_performance(review_id: str, data: s.PerformanceReviewInput, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
-    review = db.scalar(select(m.PerformanceReview).where(m.PerformanceReview.id == review_id, m.PerformanceReview.employee_id == employee.id if employee else ""))
-    if not employee or not review: raise HTTPException(404, "Performance review not found")
-    if review.status not in {"DRAFT", "SUBMITTED"}: raise HTTPException(409, "Performance review is no longer editable")
+def submit_self_service_performance(
+    review_id: str, data: s.PerformanceReviewInput, user=Depends(current_user), db=Depends(get_db)
+):
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    review = db.scalar(
+        select(m.PerformanceReview).where(
+            m.PerformanceReview.id == review_id, m.PerformanceReview.employee_id == employee.id if employee else ""
+        )
+    )
+    if not employee or not review:
+        raise HTTPException(404, "Performance review not found")
+    if review.status not in {"DRAFT", "SUBMITTED"}:
+        raise HTTPException(409, "Performance review is no longer editable")
     review.goals, review.rating, review.status = data.goals, data.rating, "SUBMITTED"
     audit(db, user.id, "employee.performance.self_submitted", review.id, employee_id=employee.id)
     db.commit()
@@ -3819,7 +5730,12 @@ def update_review(
 
 
 @router.post("/performance/reviews/{review_id}/reviewer-submit")
-def reviewer_submit_performance(review_id: str, data: s.PerformanceReviewInput, user=Depends(require_permission("performance.manage")), db=Depends(get_db)):
+def reviewer_submit_performance(
+    review_id: str,
+    data: s.PerformanceReviewInput,
+    user=Depends(require_permission("performance.manage")),
+    db=Depends(get_db),
+):
     review = db.get(m.PerformanceReview, review_id)
     if not review or review.reviewer_id != user.id:
         raise HTTPException(404, "Assigned performance review not found")
@@ -3887,40 +5803,99 @@ def exit_cases(user=Depends(require_permission("exit.manage")), db=Depends(get_d
 
 @router.get("/exit-cases/report")
 def exit_cases_report(user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    rows = db.execute(select(m.ExitCase, m.Employee.employee_number).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.Employee.organization_id == org_id(user)).order_by(m.ExitCase.created_at.desc())).all()
+    rows = db.execute(
+        select(m.ExitCase, m.Employee.employee_number)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.Employee.organization_id == org_id(user))
+        .order_by(m.ExitCase.created_at.desc())
+    ).all()
     items = []
     for case, employee_number in rows:
         checklist = case.checklist or {}
-        items.append({"id": case.id, "employee_id": case.employee_id, "employee_number": employee_number, "status": case.status, "requested_at": case.requested_at.isoformat(), "last_working_day": case.last_working_day.isoformat() if case.last_working_day else None, "checklist": checklist, "checklist_items": sum(len(value) for value in checklist.values() if isinstance(value, dict)), "settlement": case.settlement or {}, "relieving_letter_released": bool(checklist.get("relieving_letter"))})
-    return {"items": items, "summary": {"total": len(items), "by_status": {status: sum(item["status"] == status for item in items) for status in {item["status"] for item in items}}, "settled": sum(bool(item["settlement"]) for item in items), "relieving_letters": sum(item["relieving_letter_released"] for item in items)}}
+        items.append(
+            {
+                "id": case.id,
+                "employee_id": case.employee_id,
+                "employee_number": employee_number,
+                "status": case.status,
+                "requested_at": case.requested_at.isoformat(),
+                "last_working_day": case.last_working_day.isoformat() if case.last_working_day else None,
+                "checklist": checklist,
+                "checklist_items": sum(len(value) for value in checklist.values() if isinstance(value, dict)),
+                "settlement": case.settlement or {},
+                "relieving_letter_released": bool(checklist.get("relieving_letter")),
+            }
+        )
+    return {
+        "items": items,
+        "summary": {
+            "total": len(items),
+            "by_status": {
+                status: sum(item["status"] == status for item in items) for status in {item["status"] for item in items}
+            },
+            "settled": sum(bool(item["settlement"]) for item in items),
+            "relieving_letters": sum(item["relieving_letter_released"] for item in items),
+        },
+    }
 
 
 @router.get("/separation/checklists")
 def separation_checklists(user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
     org = db.get(m.Organization, org_id(user))
     config = (org.org_metadata or {}).get("separation_checklists", {}) if org else {}
-    return {"manager": config.get("manager", []), "department": config.get("department", []), "triggers": config.get("triggers", {})}
+    return {
+        "manager": config.get("manager", []),
+        "department": config.get("department", []),
+        "triggers": config.get("triggers", {}),
+    }
 
 
 @router.get("/separation/notice-period")
 def separation_notice_period(employee_id: str, user=Depends(require_permission("exit.read")), db=Depends(get_db)):
     employee = employee_for(db, user, employee_id)
     profile = employee.profile or {}
-    return {"employee_id": employee.id, "notice_period_days": int(profile.get("notice_period_days", 30)), "last_working_day": profile.get("last_working_day"), "local_only": True}
+    return {
+        "employee_id": employee.id,
+        "notice_period_days": int(profile.get("notice_period_days", 30)),
+        "last_working_day": profile.get("last_working_day"),
+        "local_only": True,
+    }
 
 
 @router.get("/separation/approvals")
 def separation_approvals(user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
-    rows = db.scalars(select(m.ExitCase).join(m.Employee, m.Employee.id == m.ExitCase.employee_id).where(m.Employee.organization_id == org_id(user), m.ExitCase.status.in_(["PENDING", "APPROVED"])).order_by(m.ExitCase.requested_at.desc())).all()
-    return {"items": [{"id": row.id, "employee_id": row.employee_id, "status": row.status, "requested_at": row.requested_at.isoformat(), "last_working_day": row.last_working_day.isoformat() if row.last_working_day else None, "checklist": row.checklist or {}} for row in rows], "local_only": True}
+    rows = db.scalars(
+        select(m.ExitCase)
+        .join(m.Employee, m.Employee.id == m.ExitCase.employee_id)
+        .where(m.Employee.organization_id == org_id(user), m.ExitCase.status.in_(["PENDING", "APPROVED"]))
+        .order_by(m.ExitCase.requested_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "status": row.status,
+                "requested_at": row.requested_at.isoformat(),
+                "last_working_day": row.last_working_day.isoformat() if row.last_working_day else None,
+                "checklist": row.checklist or {},
+            }
+            for row in rows
+        ],
+        "local_only": True,
+    }
 
 
 @router.put("/separation/checklists/{checklist_type}")
-def save_separation_checklist(checklist_type: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
+def save_separation_checklist(
+    checklist_type: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
+):
     if checklist_type not in {"manager", "department"}:
         raise HTTPException(422, "Checklist type must be manager or department")
     items = data.get("items")
-    if not isinstance(items, list) or not all(isinstance(item, dict) and item.get("code") and item.get("label") for item in items):
+    if not isinstance(items, list) or not all(
+        isinstance(item, dict) and item.get("code") and item.get("label") for item in items
+    ):
         raise HTTPException(422, "items must contain checklist objects with code and label")
     org = db.get(m.Organization, org_id(user))
     config = dict((org.org_metadata or {}).get("separation_checklists", {}))
@@ -4053,7 +6028,14 @@ def upload_employee_documents_bulk(
         content = zip_file.read(entry)
         key = f"employee-{employee_id}-bulk-{uuid4().hex}-{file_name}"
         storage.put(key, content)
-        doc = m.EmployeeDocument(employee_id=employee_id, organization_id=org_id(user), document_type=data.document_type, storage_key=key, expires_at=data.expires_at, metadata_json={"original_file_name": file_name, "source": "BULK_UPLOAD"})
+        doc = m.EmployeeDocument(
+            employee_id=employee_id,
+            organization_id=org_id(user),
+            document_type=data.document_type,
+            storage_key=key,
+            expires_at=data.expires_at,
+            metadata_json={"original_file_name": file_name, "source": "BULK_UPLOAD"},
+        )
         db.add(doc)
         db.flush()
         created.append({"id": doc.id, "file_name": file_name, "status": doc.status})
@@ -4063,14 +6045,29 @@ def upload_employee_documents_bulk(
 
 
 @router.get("/employees/{employee_id}/documents/{document_id}/download")
-def download_employee_document(employee_id: str, document_id: str, user=Depends(require_permission("documents.read")), db=Depends(get_db)):
+def download_employee_document(
+    employee_id: str, document_id: str, user=Depends(require_permission("documents.read")), db=Depends(get_db)
+):
     employee_for(db, user, employee_id)
-    doc = db.scalar(select(m.EmployeeDocument).where(m.EmployeeDocument.id == document_id, m.EmployeeDocument.employee_id == employee_id, m.EmployeeDocument.organization_id == org_id(user)))
-    if not doc: raise HTTPException(404, "Employee document not found")
-    try: content = storage.get(doc.storage_key)
-    except (FileNotFoundError, ValueError): raise HTTPException(404, "Document content not found") from None
+    doc = db.scalar(
+        select(m.EmployeeDocument).where(
+            m.EmployeeDocument.id == document_id,
+            m.EmployeeDocument.employee_id == employee_id,
+            m.EmployeeDocument.organization_id == org_id(user),
+        )
+    )
+    if not doc:
+        raise HTTPException(404, "Employee document not found")
+    try:
+        content = storage.get(doc.storage_key)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Document content not found") from None
     file_name = (doc.metadata_json or {}).get("original_file_name", doc.storage_key)
-    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )
 
 
 @router.patch("/documents/{document_id}")
@@ -4171,16 +6168,31 @@ def compliance_todo(user=Depends(require_permission("documents.read")), db=Depen
     org = org_id(user)
     now = m.utcnow()
     documents = db.scalars(select(m.EmployeeDocument).where(m.EmployeeDocument.organization_id == org)).all()
-    proofs = db.scalars(select(m.ItProofDocument).where(m.ItProofDocument.organization_id == org, m.ItProofDocument.status == "SUBMITTED")).all()
-    approvals = db.scalars(select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == org, m.ApprovalRequest.status == "PENDING")).all()
+    proofs = db.scalars(
+        select(m.ItProofDocument).where(
+            m.ItProofDocument.organization_id == org, m.ItProofDocument.status == "SUBMITTED"
+        )
+    ).all()
+    approvals = db.scalars(
+        select(m.ApprovalRequest).where(m.ApprovalRequest.organization_id == org, m.ApprovalRequest.status == "PENDING")
+    ).all()
     items = []
     for row in documents:
         if row.status not in {"VERIFIED", "REJECTED"}:
-            items.append({"type": "DOCUMENT_REVIEW", "id": row.id, "employee_id": row.employee_id, "label": row.document_type})
+            items.append(
+                {"type": "DOCUMENT_REVIEW", "id": row.id, "employee_id": row.employee_id, "label": row.document_type}
+            )
         elif row.expires_at and row.expires_at < now and row.status != "REJECTED":
-            items.append({"type": "DOCUMENT_EXPIRED", "id": row.id, "employee_id": row.employee_id, "label": row.document_type})
-    items.extend({"type": "IT_PROOF_REVIEW", "id": row.id, "employee_id": row.employee_id, "label": row.component} for row in proofs)
-    items.extend({"type": "APPROVAL", "id": row.id, "employee_id": None, "label": row.request_type} for row in approvals)
+            items.append(
+                {"type": "DOCUMENT_EXPIRED", "id": row.id, "employee_id": row.employee_id, "label": row.document_type}
+            )
+    items.extend(
+        {"type": "IT_PROOF_REVIEW", "id": row.id, "employee_id": row.employee_id, "label": row.component}
+        for row in proofs
+    )
+    items.extend(
+        {"type": "APPROVAL", "id": row.id, "employee_id": None, "label": row.request_type} for row in approvals
+    )
     return {"items": items, "generated_at": now.isoformat()}
 
 
@@ -4197,7 +6209,9 @@ def start_compliance_todo_job(user=Depends(require_permission("documents.manage"
 
 @router.get("/compliance/todo/jobs/{job_id}")
 def compliance_todo_job(job_id: str, user=Depends(require_permission("documents.read")), db=Depends(get_db)):
-    task = db.scalar(select(m.Task).where(m.Task.id == job_id, m.Task.user_id == user.id, m.Task.kind == "compliance_todo"))
+    task = db.scalar(
+        select(m.Task).where(m.Task.id == job_id, m.Task.user_id == user.id, m.Task.kind == "compliance_todo")
+    )
     if not task:
         raise HTTPException(404, "Compliance job not found")
     return {"job_id": task.id, "status": task.status, "error": task.error, "attempts": task.attempts}
@@ -4252,14 +6266,18 @@ def add_attendance(
 
 
 @router.post("/attendance/import")
-def import_attendance(data: s.AttendanceBulkImportInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def import_attendance(
+    data: s.AttendanceBulkImportInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     organization_id = org_id(user)
     errors = []
     seen = set()
     normalized = []
     for index, raw in enumerate(data.rows, start=1):
         row = s.AttendanceInput.model_validate({key: value for key, value in raw.items() if key != "employee_id"})
-        employee = db.scalar(select(m.Employee).where(m.Employee.id == raw["employee_id"], m.Employee.organization_id == organization_id))
+        employee = db.scalar(
+            select(m.Employee).where(m.Employee.id == raw["employee_id"], m.Employee.organization_id == organization_id)
+        )
         day = row.work_date.replace(hour=0, minute=0, second=0, microsecond=0)
         key = (raw["employee_id"], day.date().isoformat())
         row_errors = []
@@ -4267,29 +6285,64 @@ def import_attendance(data: s.AttendanceBulkImportInput, user=Depends(require_pe
             row_errors.append("Employee does not belong to this organization")
         if key in seen:
             row_errors.append("Duplicate employee and work date in import")
-        if db.scalar(select(m.AttendanceRecord.id).where(m.AttendanceRecord.employee_id == raw["employee_id"], m.AttendanceRecord.work_date >= day, m.AttendanceRecord.work_date < day + timedelta(days=1))):
+        if db.scalar(
+            select(m.AttendanceRecord.id).where(
+                m.AttendanceRecord.employee_id == raw["employee_id"],
+                m.AttendanceRecord.work_date >= day,
+                m.AttendanceRecord.work_date < day + timedelta(days=1),
+            )
+        ):
             row_errors.append("Attendance already exists for this employee and work date")
         seen.add(key)
         if row_errors:
             errors.append({"row": index, "employee_id": raw["employee_id"], "errors": row_errors})
         normalized.append((raw["employee_id"], row))
     if errors or data.dry_run:
-        return {"dry_run": data.dry_run, "total": len(data.rows), "valid": len(data.rows) - len(errors), "invalid": len(errors), "errors": errors}
+        return {
+            "dry_run": data.dry_run,
+            "total": len(data.rows),
+            "valid": len(data.rows) - len(errors),
+            "invalid": len(errors),
+            "errors": errors,
+        }
     items = []
     for employee_id, row in normalized:
         record = m.AttendanceRecord(employee_id=employee_id, **row.model_dump())
         db.add(record)
         db.flush()
         audit(db, user.id, "attendance.imported", record.id, employee_id=employee_id, status=record.status)
-        items.append({"id": record.id, "employee_id": employee_id, "work_date": record.work_date.isoformat(), "status": record.status})
+        items.append(
+            {
+                "id": record.id,
+                "employee_id": employee_id,
+                "work_date": record.work_date.isoformat(),
+                "status": record.status,
+            }
+        )
     db.commit()
     return {"dry_run": False, "total": len(items), "valid": len(items), "invalid": 0, "items": items}
 
 
 @router.get("/attendance/shifts")
 def attendance_shifts(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.WorkShift).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)).order_by(m.WorkShift.name)).all()
-    return {"items": [{"id": row.id, "code": row.code, "name": row.name, "start_time": row.start_time, "end_time": row.end_time, "active": row.active} for row in rows]}
+    rows = db.scalars(
+        select(m.WorkShift)
+        .where(m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True))
+        .order_by(m.WorkShift.name)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "start_time": row.start_time,
+                "end_time": row.end_time,
+                "active": row.active,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/attendance/integrations/prohance")
@@ -4303,13 +6356,21 @@ def import_prohance_attendance(data: dict, user=Depends(require_permission("leav
 
 @router.get("/attendance/integrations/prohance/last-update")
 def prohance_last_update(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    latest = db.scalar(select(func.max(m.AttendanceRecord.updated_at)).join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id).where(m.Employee.organization_id == org_id(user)))
+    latest = db.scalar(
+        select(func.max(m.AttendanceRecord.updated_at))
+        .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
+        .where(m.Employee.organization_id == org_id(user))
+    )
     return {"last_update": latest.isoformat() if latest else None}
 
 
 @router.post("/attendance/shifts", status_code=201)
-def create_attendance_shift(data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
-    if db.scalar(select(m.WorkShift.id).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.code == data.code)):
+def create_attendance_shift(
+    data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
+    if db.scalar(
+        select(m.WorkShift.id).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.code == data.code)
+    ):
         raise HTTPException(409, "Shift code already exists")
     row = m.WorkShift(organization_id=org_id(user), **data.model_dump())
     db.add(row)
@@ -4331,12 +6392,24 @@ def archive_attendance_shift(shift_id: str, user=Depends(require_permission("lea
 
 
 @router.post("/attendance/shifts/assign", status_code=201)
-def assign_attendance_shift(data: s.EmployeeShiftAssignmentInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def assign_attendance_shift(
+    data: s.EmployeeShiftAssignmentInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, data.employee_id)
-    shift = db.scalar(select(m.WorkShift).where(m.WorkShift.id == data.shift_id, m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)))
+    shift = db.scalar(
+        select(m.WorkShift).where(
+            m.WorkShift.id == data.shift_id, m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)
+        )
+    )
     if not shift:
         raise HTTPException(404, "Shift not found")
-    row = m.EmployeeShiftAssignment(organization_id=org_id(user), employee_id=employee.id, shift_id=shift.id, effective_from=data.effective_from.astimezone().replace(tzinfo=None), effective_to=data.effective_to.astimezone().replace(tzinfo=None) if data.effective_to else None)
+    row = m.EmployeeShiftAssignment(
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        shift_id=shift.id,
+        effective_from=data.effective_from.astimezone().replace(tzinfo=None),
+        effective_to=data.effective_to.astimezone().replace(tzinfo=None) if data.effective_to else None,
+    )
     db.add(row)
     audit(db, user.id, "attendance.shift.assigned", row.id, employee_id=employee.id, shift_id=shift.id)
     db.commit()
@@ -4347,57 +6420,139 @@ def assign_attendance_shift(data: s.EmployeeShiftAssignmentInput, user=Depends(r
 @router.get("/attendance/employees/{employee_id}/shifts")
 def employee_shift_assignments(employee_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employee_for(db, user, employee_id)
-    rows = db.scalars(select(m.EmployeeShiftAssignment).where(m.EmployeeShiftAssignment.employee_id == employee_id, m.EmployeeShiftAssignment.organization_id == org_id(user), m.EmployeeShiftAssignment.active.is_(True)).order_by(m.EmployeeShiftAssignment.effective_from.desc())).all()
-    return {"employee_id": employee_id, "items": [{"id": row.id, "shift_id": row.shift_id, "effective_from": row.effective_from.isoformat(), "effective_to": row.effective_to.isoformat() if row.effective_to else None} for row in rows]}
+    rows = db.scalars(
+        select(m.EmployeeShiftAssignment)
+        .where(
+            m.EmployeeShiftAssignment.employee_id == employee_id,
+            m.EmployeeShiftAssignment.organization_id == org_id(user),
+            m.EmployeeShiftAssignment.active.is_(True),
+        )
+        .order_by(m.EmployeeShiftAssignment.effective_from.desc())
+    ).all()
+    return {
+        "employee_id": employee_id,
+        "items": [
+            {
+                "id": row.id,
+                "shift_id": row.shift_id,
+                "effective_from": row.effective_from.isoformat(),
+                "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.post("/attendance/shifts/copy", status_code=201)
-def copy_employee_shifts(data: s.EmployeeShiftCopyInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def copy_employee_shifts(
+    data: s.EmployeeShiftCopyInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     employee_for(db, user, data.source_employee_id)
     employee_for(db, user, data.target_employee_id)
     if data.source_employee_id == data.target_employee_id:
         raise HTTPException(422, "Source and target employees must differ")
-    source = db.scalars(select(m.EmployeeShiftAssignment).where(m.EmployeeShiftAssignment.employee_id == data.source_employee_id, m.EmployeeShiftAssignment.organization_id == org_id(user), m.EmployeeShiftAssignment.active.is_(True))).all()
+    source = db.scalars(
+        select(m.EmployeeShiftAssignment).where(
+            m.EmployeeShiftAssignment.employee_id == data.source_employee_id,
+            m.EmployeeShiftAssignment.organization_id == org_id(user),
+            m.EmployeeShiftAssignment.active.is_(True),
+        )
+    ).all()
     if not source:
         raise HTTPException(404, "No active source shift assignments found")
     created = []
     for assignment in source:
-        row = m.EmployeeShiftAssignment(organization_id=org_id(user), employee_id=data.target_employee_id, shift_id=assignment.shift_id, effective_from=data.effective_from.astimezone().replace(tzinfo=None), effective_to=assignment.effective_to)
+        row = m.EmployeeShiftAssignment(
+            organization_id=org_id(user),
+            employee_id=data.target_employee_id,
+            shift_id=assignment.shift_id,
+            effective_from=data.effective_from.astimezone().replace(tzinfo=None),
+            effective_to=assignment.effective_to,
+        )
         db.add(row)
         db.flush()
         created.append(row.id)
-    audit(db, user.id, "attendance.employee_shifts.copied", data.target_employee_id, source_employee_id=data.source_employee_id, count=len(created))
+    audit(
+        db,
+        user.id,
+        "attendance.employee_shifts.copied",
+        data.target_employee_id,
+        source_employee_id=data.source_employee_id,
+        count=len(created),
+    )
     db.commit()
     return {"target_employee_id": data.target_employee_id, "created_ids": created}
 
 
 @router.get("/attendance/shifts/{shift_id}/assignments")
 def shift_assignments(shift_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    shift = db.scalar(select(m.WorkShift).where(m.WorkShift.id == shift_id, m.WorkShift.organization_id == org_id(user)))
+    shift = db.scalar(
+        select(m.WorkShift).where(m.WorkShift.id == shift_id, m.WorkShift.organization_id == org_id(user))
+    )
     if not shift:
         raise HTTPException(404, "Shift not found")
-    rows = db.scalars(select(m.EmployeeShiftAssignment).where(m.EmployeeShiftAssignment.shift_id == shift_id, m.EmployeeShiftAssignment.organization_id == org_id(user), m.EmployeeShiftAssignment.active.is_(True))).all()
-    return {"shift_id": shift_id, "items": [{"id": row.id, "employee_id": row.employee_id, "effective_from": row.effective_from.isoformat(), "effective_to": row.effective_to.isoformat() if row.effective_to else None} for row in rows]}
+    rows = db.scalars(
+        select(m.EmployeeShiftAssignment).where(
+            m.EmployeeShiftAssignment.shift_id == shift_id,
+            m.EmployeeShiftAssignment.organization_id == org_id(user),
+            m.EmployeeShiftAssignment.active.is_(True),
+        )
+    ).all()
+    return {
+        "shift_id": shift_id,
+        "items": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "effective_from": row.effective_from.isoformat(),
+                "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.get("/attendance/production-plans")
 def attendance_production_plans(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     """Expose local work shifts as production plans for ESS shift assignment compatibility."""
-    rows = db.scalars(select(m.WorkShift).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)).order_by(m.WorkShift.name)).all()
-    return {"items": [{"production_plan_id": row.id, "description": row.name, "code": row.code, "start_time": row.start_time, "end_time": row.end_time} for row in rows]}
+    rows = db.scalars(
+        select(m.WorkShift)
+        .where(m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True))
+        .order_by(m.WorkShift.name)
+    ).all()
+    return {
+        "items": [
+            {
+                "production_plan_id": row.id,
+                "description": row.name,
+                "code": row.code,
+                "start_time": row.start_time,
+                "end_time": row.end_time,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/attendance/production-plans", status_code=201)
-def create_attendance_production_plan(data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def create_attendance_production_plan(
+    data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     return create_attendance_shift(data, user, db)
 
 
 @router.put("/attendance/production-plans/{plan_id}")
-def update_attendance_production_plan(plan_id: str, data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def update_attendance_production_plan(
+    plan_id: str, data: s.WorkShiftInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     row = db.scalar(select(m.WorkShift).where(m.WorkShift.id == plan_id, m.WorkShift.organization_id == org_id(user)))
     if not row:
         raise HTTPException(404, "Production plan not found")
-    duplicate = db.scalar(select(m.WorkShift.id).where(m.WorkShift.organization_id == org_id(user), m.WorkShift.code == data.code, m.WorkShift.id != row.id))
+    duplicate = db.scalar(
+        select(m.WorkShift.id).where(
+            m.WorkShift.organization_id == org_id(user), m.WorkShift.code == data.code, m.WorkShift.id != row.id
+        )
+    )
     if duplicate:
         raise HTTPException(409, "Shift code already exists")
     row.code, row.name, row.start_time, row.end_time = data.code, data.name, data.start_time, data.end_time
@@ -4407,16 +6562,25 @@ def update_attendance_production_plan(plan_id: str, data: s.WorkShiftInput, user
 
 
 @router.delete("/attendance/production-plans/{plan_id}")
-def delete_attendance_production_plan(plan_id: str, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
+def delete_attendance_production_plan(
+    plan_id: str, user=Depends(require_permission("leave.manage")), db=Depends(get_db)
+):
     return archive_attendance_shift(plan_id, user, db)
 
 
 @router.get("/attendance/production-plans/{plan_id}/shifts")
 def attendance_production_plan_shifts(plan_id: str, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    row = db.scalar(select(m.WorkShift).where(m.WorkShift.id == plan_id, m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)))
+    row = db.scalar(
+        select(m.WorkShift).where(
+            m.WorkShift.id == plan_id, m.WorkShift.organization_id == org_id(user), m.WorkShift.active.is_(True)
+        )
+    )
     if not row:
         raise HTTPException(404, "Production plan not found")
-    return {"production_plan_id": row.id, "items": [{"shift_id": row.id, "shift_type": row.name, "start_time": row.start_time, "end_time": row.end_time}]}
+    return {
+        "production_plan_id": row.id,
+        "items": [{"shift_id": row.id, "shift_type": row.name, "start_time": row.start_time, "end_time": row.end_time}],
+    }
 
 
 @router.get("/employees/{employee_id}/attendance")
@@ -4437,13 +6601,35 @@ def attendance(employee_id: str, user=Depends(require_permission("leave.read")),
 
 
 @router.get("/employees/{employee_id}/attendance/calendar")
-def employee_attendance_calendar(employee_id: str, from_date: datetime | None = None, to_date: datetime | None = None, user=Depends(require_permission("leave.read")), db=Depends(get_db)):
+def employee_attendance_calendar(
+    employee_id: str,
+    from_date: datetime | None = None,
+    to_date: datetime | None = None,
+    user=Depends(require_permission("leave.read")),
+    db=Depends(get_db),
+):
     employee_for(db, user, employee_id)
     query = select(m.AttendanceRecord).where(m.AttendanceRecord.employee_id == employee_id)
-    if from_date: query = query.where(m.AttendanceRecord.work_date >= from_date)
-    if to_date: query = query.where(m.AttendanceRecord.work_date <= to_date)
+    if from_date:
+        query = query.where(m.AttendanceRecord.work_date >= from_date)
+    if to_date:
+        query = query.where(m.AttendanceRecord.work_date <= to_date)
     rows = db.scalars(query.order_by(m.AttendanceRecord.work_date)).all()
-    return {"employee_id": employee_id, "from_date": from_date.isoformat() if from_date else None, "to_date": to_date.isoformat() if to_date else None, "items": [{"id": row.id, "work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours, "note": row.note} for row in rows]}
+    return {
+        "employee_id": employee_id,
+        "from_date": from_date.isoformat() if from_date else None,
+        "to_date": to_date.isoformat() if to_date else None,
+        "items": [
+            {
+                "id": row.id,
+                "work_date": row.work_date.isoformat(),
+                "status": row.status,
+                "hours": row.hours,
+                "note": row.note,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.get("/attendance")
@@ -4471,14 +6657,33 @@ def organization_attendance(user=Depends(require_permission("leave.read")), db=D
 
 
 @router.patch("/attendance/{attendance_id}")
-def update_attendance(attendance_id: str, data: s.AttendanceUpdateInput, user=Depends(require_permission("leave.manage")), db=Depends(get_db)):
-    row = db.scalar(select(m.AttendanceRecord).join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id).where(m.AttendanceRecord.id == attendance_id, m.Employee.organization_id == org_id(user)))
-    if not row: raise HTTPException(404, "Attendance record not found")
+def update_attendance(
+    attendance_id: str,
+    data: s.AttendanceUpdateInput,
+    user=Depends(require_permission("leave.manage")),
+    db=Depends(get_db),
+):
+    row = db.scalar(
+        select(m.AttendanceRecord)
+        .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
+        .where(m.AttendanceRecord.id == attendance_id, m.Employee.organization_id == org_id(user))
+    )
+    if not row:
+        raise HTTPException(404, "Attendance record not found")
     before = {"status": row.status, "hours": row.hours, "note": row.note}
     row.status, row.hours, row.note = data.status, data.hours, data.note
-    audit(db, user.id, "attendance.updated", row.id, employee_id=row.employee_id, before=before, after=data.model_dump())
+    audit(
+        db, user.id, "attendance.updated", row.id, employee_id=row.employee_id, before=before, after=data.model_dump()
+    )
     db.commit()
-    return {"id": row.id, "employee_id": row.employee_id, "work_date": row.work_date.isoformat(), "status": row.status, "hours": row.hours, "note": row.note}
+    return {
+        "id": row.id,
+        "employee_id": row.employee_id,
+        "work_date": row.work_date.isoformat(),
+        "status": row.status,
+        "hours": row.hours,
+        "note": row.note,
+    }
 
 
 @router.post("/attendance/{attendance_id}/regularize", status_code=201)
@@ -4550,10 +6755,18 @@ def attendance_regularizations(user=Depends(require_permission("leave.read")), d
 
 @router.post("/attendance/geofence-errors", status_code=201)
 def record_geofence_error(data: dict, user=Depends(current_user), db=Depends(get_db)):
-    employee = db.scalar(select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user)))
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
     if not employee:
         raise HTTPException(404, "Employee profile not found")
-    detail = {"employee_id": employee.id, "latitude": data.get("latitude"), "longitude": data.get("longitude"), "message": data.get("message", "Outside permitted attendance area"), "at": data.get("at")}
+    detail = {
+        "employee_id": employee.id,
+        "latitude": data.get("latitude"),
+        "longitude": data.get("longitude"),
+        "message": data.get("message", "Outside permitted attendance area"),
+        "at": data.get("at"),
+    }
     row = m.Audit(user_id=user.id, action="attendance.geofence_error", target_id=employee.id, detail=detail)
     db.add(row)
     db.commit()
@@ -4562,8 +6775,23 @@ def record_geofence_error(data: dict, user=Depends(current_user), db=Depends(get
 
 @router.get("/attendance/geofence-errors")
 def geofence_errors(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.Audit).where(m.Audit.user_id == user.id, m.Audit.action == "attendance.geofence_error").order_by(m.Audit.created_at.desc()).limit(100)).all()
-    return {"items": [{"id": row.id, "created_at": row.created_at.isoformat(), "employee_id": row.target_id, "detail": row.detail or {}} for row in rows]}
+    rows = db.scalars(
+        select(m.Audit)
+        .where(m.Audit.user_id == user.id, m.Audit.action == "attendance.geofence_error")
+        .order_by(m.Audit.created_at.desc())
+        .limit(100)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "created_at": row.created_at.isoformat(),
+                "employee_id": row.target_id,
+                "detail": row.detail or {},
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/leave/{leave_id}/decision")
@@ -4629,20 +6857,36 @@ def decide_payroll(
 
 
 @router.post("/payroll/runs/{run_id}/property-action")
-def payroll_property_action(run_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def payroll_property_action(
+    run_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+):
     """Apply a local payroll property lock/release marker."""
     run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
     if not run:
         raise HTTPException(404, "Payroll run not found")
     action = str(data.get("action_type") or "").strip().upper()
-    allowed = {"LOCK_PAYROLL", "RELEASE_INCOME_TAX", "RELEASE_PAYROLL", "LOCK_HR_INPUTS", "LOCK_CLAIM", "LOCK_REIMBURSEMENT_PAYROLL"}
+    allowed = {
+        "LOCK_PAYROLL",
+        "RELEASE_INCOME_TAX",
+        "RELEASE_PAYROLL",
+        "LOCK_HR_INPUTS",
+        "LOCK_CLAIM",
+        "LOCK_REIMBURSEMENT_PAYROLL",
+    }
     if action not in allowed:
         raise HTTPException(422, "Unsupported payroll property action")
     totals = dict(run.totals or {})
     properties = dict(totals.get("properties") or {})
-    properties[action] = {"active": action.startswith("LOCK_"), "updated_by": user.id, "remarks": str(data.get("remarks") or ""), "updated_at": m.utcnow().isoformat()}
+    properties[action] = {
+        "active": action.startswith("LOCK_"),
+        "updated_by": user.id,
+        "remarks": str(data.get("remarks") or ""),
+        "updated_at": m.utcnow().isoformat(),
+    }
     run.totals = {**totals, "properties": properties}
-    audit(db, user.id, "payroll.run.property_action", run.id, action_type=action, remarks=str(data.get("remarks") or ""))
+    audit(
+        db, user.id, "payroll.run.property_action", run.id, action_type=action, remarks=str(data.get("remarks") or "")
+    )
     db.commit()
     return {"id": run.id, "action_type": action, "property": properties[action], "local_only": True}
 
@@ -4713,12 +6957,20 @@ def get_final_settlement(case_id: str, user=Depends(require_permission("exit.man
         raise HTTPException(404, "Exit case not found")
     employee = employee_for(db, user, case.employee_id)
     settlement = dict(case.settlement or {})
-    return {"id": case.id, "employee_id": employee.id, "employee_number": employee.employee_number,
-            "status": case.status, "settlement": settlement, "locked": bool(settlement.get("locked"))}
+    return {
+        "id": case.id,
+        "employee_id": employee.id,
+        "employee_number": employee.employee_number,
+        "status": case.status,
+        "settlement": settlement,
+        "locked": bool(settlement.get("locked")),
+    }
 
 
 @router.put("/exit-cases/{case_id}/final-settlement")
-def save_final_settlement(case_id: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
+def save_final_settlement(
+    case_id: str, data: dict, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
+):
     """Persist detailed F&F components and recompute the auditable net amount locally."""
     case = db.get(m.ExitCase, case_id)
     if not case:
@@ -4727,14 +6979,24 @@ def save_final_settlement(case_id: str, data: dict, user=Depends(require_permiss
     settlement = dict(case.settlement or {})
     if settlement.get("locked"):
         raise HTTPException(409, "Final settlement is locked")
-    numeric = {key: float(data.get(key) or 0) for key in ("final_salary", "leave_encashment", "reimbursements", "gratuity", "bonus", "notice_pay")}
+    numeric = {
+        key: float(data.get(key) or 0)
+        for key in ("final_salary", "leave_encashment", "reimbursements", "gratuity", "bonus", "notice_pay")
+    }
     deductions = float(data.get("deductions") or 0)
     gross = sum(numeric.values())
     if deductions > gross:
         raise HTTPException(422, "Deductions cannot exceed the gross final settlement")
-    settlement.update(numeric, deductions=deductions, gross=gross, net=gross - deductions,
-                      components=data.get("components") or {}, notes=str(data.get("notes") or ""),
-                      updated_by=user.id, updated_at=m.utcnow().isoformat())
+    settlement.update(
+        numeric,
+        deductions=deductions,
+        gross=gross,
+        net=gross - deductions,
+        components=data.get("components") or {},
+        notes=str(data.get("notes") or ""),
+        updated_by=user.id,
+        updated_at=m.utcnow().isoformat(),
+    )
     case.settlement = settlement
     case.status = "SETTLEMENT_READY"
     audit(db, user.id, "employee.exit.final_settlement.saved", case.id, gross=gross, net=gross - deductions)
@@ -4743,7 +7005,9 @@ def save_final_settlement(case_id: str, data: dict, user=Depends(require_permiss
 
 
 @router.post("/exit-cases/{case_id}/final-settlement/lock")
-def lock_final_settlement(case_id: str, data: dict | None = None, user=Depends(require_permission("exit.manage")), db=Depends(get_db)):
+def lock_final_settlement(
+    case_id: str, data: dict | None = None, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
+):
     """Lock or unlock detailed F&F data with an explicit local audit event."""
     case = db.get(m.ExitCase, case_id)
     if not case:
@@ -4753,8 +7017,12 @@ def lock_final_settlement(case_id: str, data: dict | None = None, user=Depends(r
     locked = bool((data or {}).get("locked", True))
     if locked and not settlement.get("net") and settlement.get("net") != 0:
         raise HTTPException(409, "Calculate final settlement before locking it")
-    settlement.update(locked=locked, lock_note=str((data or {}).get("note") or ""),
-                      locked_by=user.id if locked else None, locked_at=m.utcnow().isoformat() if locked else None)
+    settlement.update(
+        locked=locked,
+        lock_note=str((data or {}).get("note") or ""),
+        locked_by=user.id if locked else None,
+        locked_at=m.utcnow().isoformat() if locked else None,
+    )
     case.settlement = settlement
     audit(db, user.id, "employee.exit.final_settlement." + ("locked" if locked else "unlocked"), case.id)
     db.commit()
@@ -4773,62 +7041,151 @@ def final_settlement_report(case_id: str, user=Depends(require_permission("exit.
 
 
 @router.get("/employees/{employee_id}/career-transactions")
-def employee_career_transactions(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employee_career_transactions(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
     return {"employee_id": row.id, "items": (row.profile or {}).get("career_transactions", []), "local_only": True}
 
 
 @router.post("/employees/{employee_id}/career-transactions", status_code=201)
-def create_employee_career_transaction(employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); profile = dict(row.profile or {})
-    transaction = {"id": str(uuid4()), "type": str(data.get("type") or "CAREER"), "effective_at": data.get("effective_at"), "details": data.get("details") or {}, "created_by": user.id, "created_at": datetime.utcnow().isoformat()}
-    profile["career_transactions"] = [*profile.get("career_transactions", []), transaction]; row.profile = profile
-    audit(db, user.id, "employee.career_transaction.created", transaction["id"], employee_id=employee_id); db.commit(); return transaction
+def create_employee_career_transaction(
+    employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    row = employee_for(db, user, employee_id)
+    profile = dict(row.profile or {})
+    transaction = {
+        "id": str(uuid4()),
+        "type": str(data.get("type") or "CAREER"),
+        "effective_at": data.get("effective_at"),
+        "details": data.get("details") or {},
+        "created_by": user.id,
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    profile["career_transactions"] = [*profile.get("career_transactions", []), transaction]
+    row.profile = profile
+    audit(db, user.id, "employee.career_transaction.created", transaction["id"], employee_id=employee_id)
+    db.commit()
+    return transaction
 
 
 @router.put("/employees/{employee_id}/career-transactions/{transaction_id}")
-def update_employee_career_transaction(employee_id: str, transaction_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); profile = dict(row.profile or {}); transactions = copy.deepcopy(profile.get("career_transactions", []))
+def update_employee_career_transaction(
+    employee_id: str,
+    transaction_id: str,
+    data: dict,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    row = employee_for(db, user, employee_id)
+    profile = dict(row.profile or {})
+    transactions = copy.deepcopy(profile.get("career_transactions", []))
     transaction = next((item for item in transactions if item.get("id") == transaction_id), None)
-    if not transaction: raise HTTPException(404, "Career transaction not found")
-    transaction.update({"type": data.get("type", transaction.get("type")), "effective_at": data.get("effective_at", transaction.get("effective_at")), "details": data.get("details", transaction.get("details") or {})})
-    profile["career_transactions"] = transactions; row.profile = profile; audit(db, user.id, "employee.career_transaction.updated", transaction_id, employee_id=employee_id); db.commit(); return transaction
+    if not transaction:
+        raise HTTPException(404, "Career transaction not found")
+    transaction.update(
+        {
+            "type": data.get("type", transaction.get("type")),
+            "effective_at": data.get("effective_at", transaction.get("effective_at")),
+            "details": data.get("details", transaction.get("details") or {}),
+        }
+    )
+    profile["career_transactions"] = transactions
+    row.profile = profile
+    audit(db, user.id, "employee.career_transaction.updated", transaction_id, employee_id=employee_id)
+    db.commit()
+    return transaction
 
 
 @router.delete("/employees/{employee_id}/career-transactions/{transaction_id}")
-def delete_employee_career_transaction(employee_id: str, transaction_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); profile = dict(row.profile or {}); original = profile.get("career_transactions", []); transactions = [item for item in original if item.get("id") != transaction_id]
-    if len(transactions) == len(original): raise HTTPException(404, "Career transaction not found")
-    profile["career_transactions"] = transactions; row.profile = profile; audit(db, user.id, "employee.career_transaction.deleted", transaction_id, employee_id=employee_id); db.commit(); return {"id": transaction_id, "deleted": True, "local_only": True}
+def delete_employee_career_transaction(
+    employee_id: str, transaction_id: str, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    row = employee_for(db, user, employee_id)
+    profile = dict(row.profile or {})
+    original = profile.get("career_transactions", [])
+    transactions = [item for item in original if item.get("id") != transaction_id]
+    if len(transactions) == len(original):
+        raise HTTPException(404, "Career transaction not found")
+    profile["career_transactions"] = transactions
+    row.profile = profile
+    audit(db, user.id, "employee.career_transaction.deleted", transaction_id, employee_id=employee_id)
+    db.commit()
+    return {"id": transaction_id, "deleted": True, "local_only": True}
 
 
 @router.get("/employees/{employee_id}/checklists/{checklist_type}")
-def employee_checklist(employee_id: str, checklist_type: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employee_checklist(
+    employee_id: str, checklist_type: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = employee_for(db, user, employee_id)
-    return {"employee_id": employee_id, "checklist_type": checklist_type, "items": ((row.profile or {}).get("employee_checklists") or {}).get(checklist_type, []), "local_only": True}
+    return {
+        "employee_id": employee_id,
+        "checklist_type": checklist_type,
+        "items": ((row.profile or {}).get("employee_checklists") or {}).get(checklist_type, []),
+        "local_only": True,
+    }
 
 
 @router.put("/employees/{employee_id}/checklists/{checklist_type}")
-def save_employee_checklist(employee_id: str, checklist_type: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); profile = dict(row.profile or {}); checklists = dict(profile.get("employee_checklists") or {})
-    checklists[checklist_type] = data.get("items") if isinstance(data.get("items"), list) else data; profile["employee_checklists"] = checklists; row.profile = profile
-    audit(db, user.id, "employee.checklist.saved", employee_id, checklist_type=checklist_type); db.commit(); return {"employee_id": employee_id, "checklist_type": checklist_type, "items": checklists[checklist_type], "local_only": True}
+def save_employee_checklist(
+    employee_id: str,
+    checklist_type: str,
+    data: dict,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    row = employee_for(db, user, employee_id)
+    profile = dict(row.profile or {})
+    checklists = dict(profile.get("employee_checklists") or {})
+    checklists[checklist_type] = data.get("items") if isinstance(data.get("items"), list) else data
+    profile["employee_checklists"] = checklists
+    row.profile = profile
+    audit(db, user.id, "employee.checklist.saved", employee_id, checklist_type=checklist_type)
+    db.commit()
+    return {
+        "employee_id": employee_id,
+        "checklist_type": checklist_type,
+        "items": checklists[checklist_type],
+        "local_only": True,
+    }
 
 
 @router.put("/employees/{employee_id}/employee-number")
-def change_employee_number(employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); number = str(data.get("employee_number") or "").strip()
-    if not number: raise HTTPException(422, "employee_number is required")
-    duplicate = db.scalar(select(m.Employee).where(m.Employee.organization_id == organization_id_for(user), m.Employee.employee_number == number, m.Employee.id != employee_id))
-    if duplicate: raise HTTPException(409, "Employee number already exists")
-    previous = row.employee_number; row.employee_number = number; audit(db, user.id, "employee.number.changed", employee_id, previous=previous, current=number); db.commit(); return {"id": employee_id, "previous_employee_number": previous, "employee_number": number, "local_only": True}
+def change_employee_number(
+    employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    row = employee_for(db, user, employee_id)
+    number = str(data.get("employee_number") or "").strip()
+    if not number:
+        raise HTTPException(422, "employee_number is required")
+    duplicate = db.scalar(
+        select(m.Employee).where(
+            m.Employee.organization_id == organization_id_for(user),
+            m.Employee.employee_number == number,
+            m.Employee.id != employee_id,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "Employee number already exists")
+    previous = row.employee_number
+    row.employee_number = number
+    audit(db, user.id, "employee.number.changed", employee_id, previous=previous, current=number)
+    db.commit()
+    return {"id": employee_id, "previous_employee_number": previous, "employee_number": number, "local_only": True}
 
 
 @router.post("/employees/{employee_id}/final-update")
-def final_employee_update(employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def final_employee_update(
+    employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     """Commit the final local employee-detail update and optional lifecycle status."""
     row = employee_for(db, user, employee_id)
-    profile_updates = data.get("profile") if isinstance(data.get("profile"), dict) else {key: value for key, value in data.items() if key not in {"status", "profile"}}
+    profile_updates = (
+        data.get("profile")
+        if isinstance(data.get("profile"), dict)
+        else {key: value for key, value in data.items() if key not in {"status", "profile"}}
+    )
     if profile_updates:
         row.profile = {**(row.profile or {}), **profile_updates}
     status = data.get("status")
@@ -4839,54 +7196,120 @@ def final_employee_update(employee_id: str, data: dict, user=Depends(require_per
         row.status = status
     audit(db, user.id, "employee.final_update.saved", row.id, status=row.status, fields=sorted(profile_updates.keys()))
     db.commit()
-    return {"id": row.id, "employee_number": row.employee_number, "status": row.status, "profile": row.profile or {}, "local_only": True}
+    return {
+        "id": row.id,
+        "employee_number": row.employee_number,
+        "status": row.status,
+        "profile": row.profile or {},
+        "local_only": True,
+    }
 
 
 @router.get("/employees/{employee_id}/transition-options")
-def employee_transition_options(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); return {"employee_id": row.id, "current_status": row.status, "statuses": ["ONBOARDING", "ACTIVE", "EXIT_PENDING", "EXITED"], "local_only": True}
+def employee_transition_options(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
+    row = employee_for(db, user, employee_id)
+    return {
+        "employee_id": row.id,
+        "current_status": row.status,
+        "statuses": ["ONBOARDING", "ACTIVE", "EXIT_PENDING", "EXITED"],
+        "local_only": True,
+    }
 
 
 @router.get("/employees/{employee_id}/joining-kit")
 def employee_joining_kit(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); return {"employee_id": row.id, "joining_kit": (row.profile or {}).get("joining_kit"), "local_only": True}
+    row = employee_for(db, user, employee_id)
+    return {"employee_id": row.id, "joining_kit": (row.profile or {}).get("joining_kit"), "local_only": True}
 
 
 @router.post("/employees/{employee_id}/joining-kit")
-def generate_employee_joining_kit(employee_id: str, data: dict | None = None, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
-    row = employee_for(db, user, employee_id); profile = dict(row.profile or {}); kit = {"status": "RELEASED", "released_at": datetime.utcnow().isoformat(), "released_by": user.id, "documents": (data or {}).get("documents") or []}
-    profile["joining_kit"] = kit; row.profile = profile; audit(db, user.id, "employee.joining_kit.released", employee_id); db.commit(); return {"employee_id": employee_id, "joining_kit": kit, "local_only": True}
+def generate_employee_joining_kit(
+    employee_id: str, data: dict | None = None, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
+    row = employee_for(db, user, employee_id)
+    profile = dict(row.profile or {})
+    kit = {
+        "status": "RELEASED",
+        "released_at": datetime.utcnow().isoformat(),
+        "released_by": user.id,
+        "documents": (data or {}).get("documents") or [],
+    }
+    profile["joining_kit"] = kit
+    row.profile = profile
+    audit(db, user.id, "employee.joining_kit.released", employee_id)
+    db.commit()
+    return {"employee_id": employee_id, "joining_kit": kit, "local_only": True}
 
 
 @router.get("/employee-columns")
 def employee_columns(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
-    org = db.get(m.Organization, organization_id_for(user)); return {"columns": (org.org_metadata or {}).get("employee_columns", {}) if org else {}, "local_only": True}
+    org = db.get(m.Organization, organization_id_for(user))
+    return {"columns": (org.org_metadata or {}).get("employee_columns", {}) if org else {}, "local_only": True}
 
 
 @router.put("/employee-columns")
 def save_employee_columns(data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_id_for(user))
-    if not org: raise HTTPException(404, "Organization not found")
-    org.org_metadata = {**(org.org_metadata or {}), "employee_columns": data}; audit(db, user.id, "employee.columns.saved", org.id); db.commit(); return {"columns": data, "local_only": True}
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    org.org_metadata = {**(org.org_metadata or {}), "employee_columns": data}
+    audit(db, user.id, "employee.columns.saved", org.id)
+    db.commit()
+    return {"columns": data, "local_only": True}
 
 
 @router.get("/employees/{employee_id}/mandatory-activity-status")
-def employee_mandatory_activity_status(employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def employee_mandatory_activity_status(
+    employee_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     """Expose the local mandatory-activity checklist used by employee-detail workflows."""
     employee = employee_for(db, user, employee_id)
     profile = employee.profile or {}
     configured = profile.get("mandatory_activities") or []
     if isinstance(configured, dict):
-        configured = [{"code": key, **(value if isinstance(value, dict) else {"status": value})} for key, value in configured.items()]
-    items = [{"code": str(item.get("code") or item.get("name") or "ACTIVITY"), "name": str(item.get("name") or item.get("code") or "Activity"), "status": str(item.get("status") or "PENDING"), "completed_at": item.get("completed_at"), "note": str(item.get("note") or "")} for item in configured if isinstance(item, dict)]
-    return {"employee_id": employee.id, "items": items, "complete": bool(items) and all(item["status"] in {"COMPLETED", "WAIVED"} for item in items), "local_only": True}
+        configured = [
+            {"code": key, **(value if isinstance(value, dict) else {"status": value})}
+            for key, value in configured.items()
+        ]
+    items = [
+        {
+            "code": str(item.get("code") or item.get("name") or "ACTIVITY"),
+            "name": str(item.get("name") or item.get("code") or "Activity"),
+            "status": str(item.get("status") or "PENDING"),
+            "completed_at": item.get("completed_at"),
+            "note": str(item.get("note") or ""),
+        }
+        for item in configured
+        if isinstance(item, dict)
+    ]
+    return {
+        "employee_id": employee.id,
+        "items": items,
+        "complete": bool(items) and all(item["status"] in {"COMPLETED", "WAIVED"} for item in items),
+        "local_only": True,
+    }
 
 
 @router.put("/employees/{employee_id}/mandatory-activity-status")
-def save_employee_mandatory_activity_status(employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def save_employee_mandatory_activity_status(
+    employee_id: str, data: dict, user=Depends(require_permission("employees.manage")), db=Depends(get_db)
+):
     employee = employee_for(db, user, employee_id)
     items = data.get("items") if isinstance(data.get("items"), list) else []
-    normalized = [{"code": str(item.get("code") or "ACTIVITY"), "name": str(item.get("name") or item.get("code") or "Activity"), "status": str(item.get("status") or "PENDING").upper(), "completed_at": item.get("completed_at"), "note": str(item.get("note") or "")} for item in items if isinstance(item, dict)]
+    normalized = [
+        {
+            "code": str(item.get("code") or "ACTIVITY"),
+            "name": str(item.get("name") or item.get("code") or "Activity"),
+            "status": str(item.get("status") or "PENDING").upper(),
+            "completed_at": item.get("completed_at"),
+            "note": str(item.get("note") or ""),
+        }
+        for item in items
+        if isinstance(item, dict)
+    ]
     employee.profile = {**(employee.profile or {}), "mandatory_activities": normalized}
-    audit(db, user.id, "employee.mandatory_activity_status.saved", employee.id, count=len(normalized)); db.commit()
+    audit(db, user.id, "employee.mandatory_activity_status.saved", employee.id, count=len(normalized))
+    db.commit()
     return employee_mandatory_activity_status(employee_id, user, db)

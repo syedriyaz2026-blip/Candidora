@@ -1,15 +1,55 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from backend import models as m
 from backend import schemas as s
 from backend.db import SessionLocal, get_db
-from backend.security import current_user, public, require_role
-from backend.subscription_service import SubscriptionService
+from backend.rbac import can_access_agency, can_access_organization, get_admin_scopes, user_has_role
+from backend.security import admin_user, current_user, public, super_admin_user
+from backend.subscription_service import PaymentProviderUnavailable, SubscriptionService
 
 router = APIRouter(prefix="/api/billing", tags=["Billing & Subscriptions"])
+
+
+def _raise_subscription_error(error: ValueError):
+    status = 503 if isinstance(error, PaymentProviderUnavailable) else 422
+    raise HTTPException(status, str(error)) from error
+
+
+def _can_access_subscriber(user, db, subscriber_type: str, subscriber_id: str) -> bool:
+    if user_has_role(db, user.id, "super_admin"):
+        return True
+    if subscriber_type == "organization":
+        return can_access_organization(db, user.id, subscriber_id)
+    if subscriber_type == "agency":
+        return can_access_agency(db, user.id, subscriber_id)
+    return subscriber_type == "user" and subscriber_id == user.id
+
+
+def _require_subscription_management(user, db, subscriber_type: str, subscriber_id: str):
+    if not _can_access_subscriber(user, db, subscriber_type, subscriber_id):
+        raise HTTPException(404, "Subscription not found")
+    if subscriber_type == "organization" and not (
+        user_has_role(db, user.id, "company_admin")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
+        raise HTTPException(403, "Company administrator access is required to manage billing")
+    if subscriber_type == "agency" and not (
+        user_has_role(db, user.id, "agency_admin")
+        or user_has_role(db, user.id, "admin")
+        or user_has_role(db, user.id, "super_admin")
+    ):
+        raise HTTPException(403, "Agency administrator access is required to manage billing")
+
+
+def _require_admin_subscription_access(user, db, subscription):
+    if not subscription or not _can_access_subscriber(
+        user, db, subscription.subscriber_type, subscription.subscriber_id
+    ):
+        raise HTTPException(404, "Subscription not found")
 
 
 @router.on_event("startup")
@@ -36,7 +76,7 @@ def list_plans(
 @router.post("/plans", status_code=201)
 def create_plan(
     data: s.SubscriptionPlanCreate,
-    user=Depends(require_role("super_admin")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     plan = m.SubscriptionPlan(**data.model_dump())
@@ -49,7 +89,7 @@ def create_plan(
 def update_plan(
     plan_id: str,
     data: s.SubscriptionPlanUpdate,
-    user=Depends(require_role("super_admin")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     plan = db.get(m.SubscriptionPlan, plan_id)
@@ -64,7 +104,7 @@ def update_plan(
 @router.delete("/plans/{plan_id}")
 def delete_plan(
     plan_id: str,
-    user=Depends(require_role("super_admin")),
+    user=Depends(super_admin_user),
     db=Depends(get_db),
 ):
     plan = db.get(m.SubscriptionPlan, plan_id)
@@ -81,7 +121,11 @@ def _get_subscriber_info(user, db):
     from backend.rbac import user_has_role
 
     if (
-        (user_has_role(db, user.id, "agency_user") or user_has_role(db, user.id, "agency_admin") or user_has_role(db, user.id, "agency_recruiter"))
+        (
+            user_has_role(db, user.id, "agency_user")
+            or user_has_role(db, user.id, "agency_admin")
+            or user_has_role(db, user.id, "agency_recruiter")
+        )
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):
@@ -91,7 +135,7 @@ def _get_subscriber_info(user, db):
                 m.AgencyMember.user_id == user.id,
                 m.AgencyMember.active.is_(True),
             )
-            .order_by(m.AgencyMember.created_at)
+            .order_by(m.AgencyMember.created_at, m.AgencyMember.id)
         )
         if agency_member:
             return "agency", agency_member.agency_id
@@ -99,7 +143,7 @@ def _get_subscriber_info(user, db):
     # Check if user belongs to organization
     if user.organization_id:
         org = db.get(m.Organization, user.organization_id)
-        if org and org.status == "ACTIVE":
+        if org and org.status in {"ACTIVE", "APPROVED", "VERIFIED"}:
             return "organization", org.id
 
     # Default to user-level subscription
@@ -111,14 +155,8 @@ def get_subscription(
     user=Depends(current_user),
     db=Depends(get_db),
 ):
-    import logging
-
-    logger = logging.getLogger(__name__)
-    logger.info(f"Getting subscription for user: {user.id}, email: {user.email}")
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
-    logger.info(f"Subscriber: {subscriber_type}, {subscriber_id}")
     status = SubscriptionService.get_subscription_status(db, subscriber_type, subscriber_id)
-    logger.info(f"Status: {status}")
     return status
 
 
@@ -129,11 +167,17 @@ def create_subscription(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
 
     if not SubscriptionService.validate_subscriber(db, subscriber_type, subscriber_id):
         raise HTTPException(403, f"Cannot create subscription for this {subscriber_type}")
 
-    subscription = SubscriptionService.get_or_create_subscription(db, subscriber_type, subscriber_id, data.plan_id)
+    try:
+        subscription = SubscriptionService.get_or_create_subscription(
+            db, subscriber_type, subscriber_id, data.plan_id, actor_user_id=user.id
+        )
+    except ValueError as error:
+        _raise_subscription_error(error)
     db.commit()
     return public(subscription)
 
@@ -145,6 +189,7 @@ def cancel_subscription(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
 
     subscription = db.scalar(
         select(m.Subscription).where(
@@ -155,7 +200,12 @@ def cancel_subscription(
     if not subscription:
         raise HTTPException(404, "No subscription found")
 
-    subscription = SubscriptionService.cancel_subscription(db, subscription.id, data.immediate)
+    try:
+        subscription = SubscriptionService.cancel_subscription(
+            db, subscription.id, data.immediate, actor_user_id=user.id
+        )
+    except ValueError as error:
+        _raise_subscription_error(error)
     db.commit()
     return public(subscription)
 
@@ -167,6 +217,7 @@ def change_plan(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
 
     subscription = db.scalar(
         select(m.Subscription).where(
@@ -177,7 +228,12 @@ def change_plan(
     if not subscription:
         raise HTTPException(404, "No subscription found")
 
-    subscription = SubscriptionService.change_plan(db, subscription.id, data.new_plan_id, data.prorate)
+    try:
+        subscription = SubscriptionService.change_plan(
+            db, subscription.id, data.new_plan_id, data.prorate, actor_user_id=user.id
+        )
+    except ValueError as error:
+        _raise_subscription_error(error)
     db.commit()
     return public(subscription)
 
@@ -237,31 +293,11 @@ def pay_invoice(
 
     if invoice.status != "SENT":
         raise HTTPException(409, "Invoice is not payable")
-
-    payment = m.Payment(
-        invoice_id=invoice.id,
-        subscription_id=invoice.subscription_id,
-        subscriber_type=subscriber_type,
-        subscriber_id=subscriber_id,
-        amount=data.amount,
-        currency=data.currency,
-        payment_method=data.payment_method,
-        transaction_id=data.transaction_id,
-        status="SUCCEEDED",
-        paid_at=m.utcnow(),
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
+    raise HTTPException(
+        503,
+        "Online payment processing is not configured. The invoice remains unpaid until a verified provider webhook is available.",
     )
-    db.add(payment)
-
-    invoice.status = "PAID"
-    invoice.paid_date = m.utcnow()
-
-    # Update subscription status
-    subscription = db.get(m.Subscription, invoice.subscription_id)
-    if subscription and subscription.status == "PAST_DUE":
-        subscription.status = "ACTIVE"
-
-    db.commit()
-    return public(payment)
 
 
 @router.get("/usage")
@@ -300,10 +336,30 @@ def admin_list_subscriptions(
     status: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user=Depends(require_role("admin")),
+    user=Depends(admin_user),
     db=Depends(get_db),
 ):
     query = select(m.Subscription)
+    if not user_has_role(db, user.id, "super_admin"):
+        scopes = get_admin_scopes(db, user.id)
+        organization_ids = {scope.scope_id for scope in scopes if scope.scope_type == "organization"}
+        if user.organization_id:
+            organization_ids.add(user.organization_id)
+        agency_ids = set(
+            db.scalars(
+                select(m.AgencyMember.agency_id).where(
+                    m.AgencyMember.user_id == user.id, m.AgencyMember.active.is_(True)
+                )
+            ).all()
+        )
+        agency_ids.update(scope.scope_id for scope in scopes if scope.scope_type == "agency")
+        query = query.where(
+            or_(
+                (m.Subscription.subscriber_type == "organization") & m.Subscription.subscriber_id.in_(organization_ids),
+                (m.Subscription.subscriber_type == "agency") & m.Subscription.subscriber_id.in_(agency_ids),
+                (m.Subscription.subscriber_type == "user") & (m.Subscription.subscriber_id == user.id),
+            )
+        )
     if subscriber_type:
         query = query.where(m.Subscription.subscriber_type == subscriber_type)
     if status:
@@ -326,10 +382,17 @@ def admin_list_subscriptions(
 def admin_change_plan(
     subscription_id: str,
     data: s.SubscriptionPlanChange,
-    user=Depends(require_role("admin")),
+    user=Depends(admin_user),
     db=Depends(get_db),
 ):
-    subscription = SubscriptionService.change_plan(db, subscription_id, data.new_plan_id, data.prorate)
+    existing = db.get(m.Subscription, subscription_id)
+    _require_admin_subscription_access(user, db, existing)
+    try:
+        subscription = SubscriptionService.change_plan(
+            db, subscription_id, data.new_plan_id, data.prorate, actor_user_id=user.id
+        )
+    except ValueError as error:
+        _raise_subscription_error(error)
     db.commit()
     return public(subscription)
 
@@ -338,10 +401,17 @@ def admin_change_plan(
 def admin_cancel_subscription(
     subscription_id: str,
     data: s.SubscriptionCancel,
-    user=Depends(require_role("admin")),
+    user=Depends(admin_user),
     db=Depends(get_db),
 ):
-    subscription = SubscriptionService.cancel_subscription(db, subscription_id, data.immediate)
+    existing = db.get(m.Subscription, subscription_id)
+    _require_admin_subscription_access(user, db, existing)
+    try:
+        subscription = SubscriptionService.cancel_subscription(
+            db, subscription_id, data.immediate, actor_user_id=user.id
+        )
+    except ValueError as error:
+        _raise_subscription_error(error)
     db.commit()
     return public(subscription)
 
@@ -349,9 +419,11 @@ def admin_cancel_subscription(
 @router.post("/admin/usage/consume")
 def admin_consume_allotment(
     data: s.AdminUsageConsume,
-    user=Depends(require_role("admin")),
+    user=Depends(admin_user),
     db=Depends(get_db),
 ):
+    if not _can_access_subscriber(user, db, data.subscriber_type, data.subscriber_id):
+        raise HTTPException(404, "Subscriber not found")
     success = SubscriptionService.consume_allotment(
         db, data.subscriber_type, data.subscriber_id, data.metric, data.amount
     )

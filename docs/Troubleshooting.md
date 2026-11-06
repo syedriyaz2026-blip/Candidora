@@ -2,10 +2,10 @@
 
 | Symptom | Check |
 | --- | --- |
-| UI cannot sign in | Use localhost:5177 consistently; verify API /api/health, .env origin, session secret and cookie settings. |
+| UI cannot sign in | Use localhost:28778 consistently; verify API /api/health, .env origin, session secret and cookie settings. |
 | Run stays QUEUED | Confirm a worker and scheduler process are running. Local mode uses workers.runner; Docker mode needs Redis and Celery. |
 | Redis is unavailable | Expected in direct local mode. For production start Redis and the Celery/scheduler processes. |
-| MySQL is unavailable | Start only the workspace MySQL instance on port 13367, or Docker after stopping local port conflicts. Inspect .runtime/mysql-local/server.log. |
+| MySQL is unavailable | Start only the workspace MySQL instance on port 28779, or Docker after stopping local port conflicts. Inspect .runtime/mysql-local/server.log. |
 | Connection test fails | Set SMTP_HOST, SMTP_PORT, SMTP_FROM and TLS, restart API, then save supported credentials and test again. No test mail is sent. |
 | Application is MANUAL_REVIEW | Current adapters prepare applications but do not submit them. Open the original job, submit yourself, then record evidence. |
 | Email is ACTION_REQUIRED | Sending may have been accepted before interruption. Inspect provider Sent mail; do not blindly retry. |

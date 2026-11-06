@@ -1,4 +1,5 @@
 """Add configurable leave-scheme rules."""
+
 import sqlalchemy as sa
 from alembic import op
 

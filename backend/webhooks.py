@@ -2,21 +2,153 @@
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+import socket
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
+import httpcore
 import httpx
+from httpcore._backends.auto import AutoBackend
 from sqlalchemy import select
 
 from backend import models as m
 from backend.db import SessionLocal
 from backend.events import DomainEvent, event_bus
+from backend.security import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
+
+PROTECTED_WEBHOOK_HEADERS = {
+    "content-type",
+    "content-length",
+    "host",
+    "x-webhook-signature",
+    "x-webhook-event",
+    "x-webhook-delivery",
+}
+
+
+def resolve_public_webhook_url(url: str) -> tuple[str, str, str, int]:
+    """Resolve a webhook once and return a public address that can be pinned."""
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Webhook URL must be an HTTPS URL without embedded credentials")
+    hostname = parsed.hostname.rstrip(".").casefold()
+    if hostname == "localhost" or hostname.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("Webhook URL must use a public destination")
+    try:
+        addresses = {item[4][0].split("%", 1)[0] for item in socket.getaddrinfo(hostname, parsed.port or 443)}
+    except socket.gaierror:
+        raise ValueError("Webhook destination could not be resolved") from None
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise ValueError("Webhook URL must resolve only to public IP addresses")
+    return url, hostname, sorted(addresses)[0], parsed.port or 443
+
+
+def validate_webhook_url(url: str) -> str:
+    """Reject webhook destinations that can reach local or reserved network resources."""
+    return resolve_public_webhook_url(url)[0]
+
+
+class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Connect only to the address approved by webhook URL validation."""
+
+    def __init__(self, expected_host: str, pinned_ip: str):
+        self.expected_host = expected_host.casefold()
+        self.pinned_ip = pinned_ip
+        self._backend = AutoBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):
+        normalized_host = host.decode() if isinstance(host, bytes) else host
+        if normalized_host.rstrip(".").casefold() != self.expected_host:
+            raise OSError("Webhook transport attempted an unvalidated host")
+        return await self._backend.connect_tcp(
+            self.pinned_ip,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise OSError("Webhook transport does not support Unix sockets")
+
+    async def sleep(self, seconds: float):
+        await self._backend.sleep(seconds)
+
+
+class PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
+    """HTTPX transport preserving the URL hostname for Host, SNI and TLS validation."""
+
+    def __init__(self, expected_host: str, pinned_ip: str):
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=httpx.create_ssl_context(verify=True, trust_env=False),
+            max_connections=1,
+            max_keepalive_connections=0,
+            http1=True,
+            http2=False,
+            retries=0,
+            network_backend=PinnedNetworkBackend(expected_host, pinned_ip),
+        )
+
+
+def _sanitize_webhook_headers(headers: Dict[str, str]) -> Dict[str, str]:
+    if len(headers) > 20:
+        raise ValueError("At most 20 custom webhook headers are allowed")
+    sanitized = {}
+    for name, value in headers.items():
+        normalized_name = str(name).strip()
+        normalized_value = str(value).strip()
+        if (
+            not normalized_name
+            or normalized_name.casefold() in PROTECTED_WEBHOOK_HEADERS
+            or any(character in normalized_name + normalized_value for character in "\r\n")
+            or len(normalized_name) > 100
+            or len(normalized_value) > 1000
+        ):
+            raise ValueError("Webhook headers contain a protected or invalid value")
+        sanitized[normalized_name] = normalized_value
+    return sanitized
+
+
+def encode_webhook_headers(headers: Dict[str, str]) -> dict:
+    sanitized = _sanitize_webhook_headers(headers)
+    return {"encrypted": encrypt(sanitized)} if sanitized else {}
+
+
+def decode_webhook_headers(headers: dict | None) -> Dict[str, str]:
+    if not headers:
+        return {}
+    if set(headers) == {"encrypted"}:
+        try:
+            return _sanitize_webhook_headers(json.loads(decrypt(headers["encrypted"])))
+        except Exception:
+            raise ValueError("Stored webhook headers could not be decrypted") from None
+    # Read legacy plaintext records safely; the next update rewrites them encrypted.
+    return _sanitize_webhook_headers(headers)
+
+
+def encode_webhook_secret(secret: str) -> str:
+    return "encrypted:v1:" + encrypt(secret.encode())
+
+
+def decode_webhook_secret(secret: str) -> str:
+    if secret.startswith("encrypted:v1:"):
+        return decrypt(secret.removeprefix("encrypted:v1:")).decode()
+    return secret
 
 
 class WebhookEventType(str, Enum):
@@ -94,7 +226,7 @@ class WebhookManager:
     """Manages webhook subscriptions and deliveries."""
 
     def __init__(self):
-        self._http_client = httpx.AsyncClient(timeout=30.0)
+        pass
 
     async def register_webhook(
         self,
@@ -107,15 +239,18 @@ class WebhookManager:
     ) -> WebhookConfig:
         """Register a new webhook."""
         with SessionLocal() as db:
+            validated_url = validate_webhook_url(url)
             secret = secret or self._generate_secret()
+            if len(secret) < 32 or len(secret) > 200:
+                raise ValueError("Webhook secret must contain between 32 and 200 characters")
             config = m.WebhookConfig(
-                url=url,
+                url=validated_url,
                 events=[e.value for e in events],
-                secret=secret,
+                secret=encode_webhook_secret(secret),
                 is_active=True,
                 timeout_seconds=timeout_seconds,
                 max_retries=max_retries,
-                headers=headers or {},
+                headers=encode_webhook_headers(headers or {}),
             )
             db.add(config)
             db.commit()
@@ -132,12 +267,12 @@ class WebhookManager:
             id=model.id,
             url=model.url,
             events=[WebhookEventType(e) for e in model.events],
-            secret=model.secret,
+            secret="",
             is_active=model.is_active,
             timeout_seconds=model.timeout_seconds,
             max_retries=model.max_retries,
             retry_delay_seconds=model.retry_delay_seconds,
-            headers=model.headers,
+            headers={},
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -198,9 +333,8 @@ class WebhookManager:
 
     async def _deliver_webhooks(self, delivery_ids: List[str]):
         """Deliver webhooks asynchronously."""
-        async with self._http_client:
-            for delivery_id in delivery_ids:
-                await self._deliver_single(delivery_id)
+        for delivery_id in delivery_ids:
+            await self._deliver_single(delivery_id)
 
     async def _deliver_single(self, delivery_id: str):
         """Deliver a single webhook."""
@@ -218,18 +352,24 @@ class WebhookManager:
             db.commit()
 
             try:
-                signature = self._generate_signature(webhook.secret, delivery.payload)
+                validated_url, validated_host, validated_ip, _validated_port = resolve_public_webhook_url(webhook.url)
+                signature = self._generate_signature(decode_webhook_secret(webhook.secret), delivery.payload)
                 headers = {
+                    **decode_webhook_headers(webhook.headers),
                     "Content-Type": "application/json",
                     "X-Webhook-Signature": signature,
                     "X-Webhook-Event": delivery.event_type,
                     "X-Webhook-Delivery": delivery.id,
-                    **webhook.headers,
                 }
 
-                async with httpx.AsyncClient(timeout=webhook.timeout_seconds) as client:
+                async with httpx.AsyncClient(
+                    timeout=webhook.timeout_seconds,
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=PinnedAsyncHTTPTransport(validated_host, validated_ip),
+                ) as client:
                     response = await client.post(
-                        webhook.url,
+                        validated_url,
                         json=delivery.payload,
                         headers=headers,
                     )

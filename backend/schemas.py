@@ -361,7 +361,18 @@ class EmployeeDocumentUpdateInput(Input):
 
 
 class StatutoryConfigurationInput(Input):
-    config_type: Literal["ESTABLISHMENT", "LAW", "ACT", "FORM", "LOCATION", "HOLIDAY", "HIERARCHY", "UPLOAD_TEMPLATE", "REGISTER", "REPORT"]
+    config_type: Literal[
+        "ESTABLISHMENT",
+        "LAW",
+        "ACT",
+        "FORM",
+        "LOCATION",
+        "HOLIDAY",
+        "HIERARCHY",
+        "UPLOAD_TEMPLATE",
+        "REGISTER",
+        "REPORT",
+    ]
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=2, max_length=200)
     state: str = Field(default="ALL", max_length=80)
@@ -590,11 +601,26 @@ class TimeTrackerInput(Input):
 
 
 class WorkforceMonitoringPolicyInput(Input):
-    collection_mode: str = Field(default="ATTENDANCE_ONLY", max_length=30)
+    collection_mode: Literal["ATTENDANCE_ONLY", "WORK_SESSIONS"] = "ATTENDANCE_ONLY"
     consent_required: bool = True
     idle_threshold_minutes: int = Field(default=15, ge=1, le=240)
     retention_days: int = Field(default=90, ge=1, le=3650)
-    allowed_signals: list[str] = Field(default_factory=lambda: ["attendance", "work_sessions"])
+    allowed_signals: list[Literal["attendance", "work_sessions"]] = Field(
+        default_factory=lambda: ["attendance"], max_length=2
+    )
+
+    @field_validator("allowed_signals")
+    @classmethod
+    def validate_allowed_signals(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError("Monitoring signals must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def validate_collection_mode(self):
+        if self.collection_mode == "ATTENDANCE_ONLY" and "work_sessions" in self.allowed_signals:
+            raise ValueError("ATTENDANCE_ONLY policies cannot allow work-session collection")
+        return self
 
 
 class WorkforceDeviceInput(Input):
@@ -610,6 +636,14 @@ class WorkforceSessionInput(Input):
     started_at: datetime
     ended_at: datetime | None = None
     active_minutes: int = Field(default=0, ge=0, le=1440)
+
+    @model_validator(mode="after")
+    def validate_session_window(self):
+        if self.started_at.tzinfo is None or (self.ended_at is not None and self.ended_at.tzinfo is None):
+            raise ValueError("Work-session timestamps must include a timezone")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("Work-session end must be on or after its start")
+        return self
 
 
 class StatusDecisionInput(Input):
@@ -943,8 +977,6 @@ class OfferInput(Input):
             raise ValueError("Start date must include a timezone")
         if self.expires_at and self.expires_at.tzinfo is None:
             raise ValueError("Offer expiry must include a timezone")
-        if self.start_date and self.expires_at and self.expires_at <= self.start_date:
-            raise ValueError("Offer expiry must be after the start date")
         return self
 
 
@@ -1332,7 +1364,9 @@ class AdminUserCreate(Input):
     email: EmailStr
     name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=10, max_length=128)
-    role: str = Field(pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
+    role: str = Field(
+        pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
+    )
     organization_id: str | None = None
     agency_id: str | None = None
     active: bool = True
@@ -1343,7 +1377,10 @@ class AdminUserUpdate(Input):
     email: EmailStr | None = None
     active: bool | None = None
     organization_id: str | None = None
-    role: str | None = Field(default=None, pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
+    role: str | None = Field(
+        default=None,
+        pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
+    )
 
 
 class AdminPasswordReset(Input):
@@ -1351,7 +1388,9 @@ class AdminPasswordReset(Input):
 
 
 class AdminUserRoleAssign(Input):
-    role: str = Field(pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$")
+    role: str = Field(
+        pattern=r"^(super_admin|admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
+    )
     scope_type: str | None = Field(default=None, pattern=r"^(organization|agency)$")
     scope_id: str | None = None
     is_primary: bool = False

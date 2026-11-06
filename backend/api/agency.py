@@ -13,6 +13,7 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.interviews import add_event, advance_after_review, build_report
 from backend.matching import analyze_job_description
+from backend.rbac import user_has_role
 from backend.recruiting_views import agency_job_view, clean_url, job_values
 from backend.recruitment_policy import PUBLIC_JOB_STATES, enforce_posting_limit
 from backend.security import (
@@ -24,7 +25,6 @@ from backend.security import (
     super_admin_user,
     verified_agency_user,
 )
-from backend.rbac import user_has_role
 from backend.services import notify, record_application_decision, rematch_candidate, rescore_job_applications
 from backend.workflow_engine import validate_definition
 
@@ -126,7 +126,8 @@ def public_jobs(
             | m.Job.description.ilike(text, escape="\\")
         )
     if location:
-        statement = statement.where(m.Job.location.ilike("%" + location + "%"))
+        location_text = "%" + location.replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(m.Job.location.ilike(location_text, escape="\\"))
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
     rows = db.scalars(
         statement.order_by(m.Job.published_at.desc(), m.Job.created_at.desc(), m.Job.id.desc())
@@ -144,7 +145,9 @@ def public_job(job_id: str, db=Depends(get_db)):
             m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
             m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
             m.Job.approval_status == "APPROVED",
+            m.Job.ignored.is_(False),
             (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow())),
+            (m.Job.application_deadline.is_(None) | (m.Job.application_deadline > m.utcnow())),
         )
     )
     if not job:
@@ -364,9 +367,16 @@ def update_agency_job(job_id: str, data: s.AgencyJobInput, user=Depends(agency_u
     if job.lifecycle_status in {"CLOSED", "ARCHIVED"}:
         raise HTTPException(409, "Closed or archived jobs cannot be edited")
     values = job_values(data)
+    url = clean_url(data.url)
+    fingerprint = hashlib.sha256((agency.id + "|" + url).encode()).hexdigest()
+    if db.scalar(
+        select(m.Job).where(m.Job.agency_id == agency.id, m.Job.fingerprint == fingerprint, m.Job.id != job.id)
+    ):
+        raise HTTPException(409, "Your agency already has a job with this URL")
     for key, value in values.items():
         setattr(job, key, value)
-    job.url = clean_url(data.url)
+    job.url = url
+    job.fingerprint = fingerprint
     job.requirements = analyze_job_description(job)
     job.requirements_version += 1
     rescore_job_applications(db, job)

@@ -1,7 +1,7 @@
-from datetime import datetime
 import base64
 import io
 import zipfile
+from datetime import datetime
 
 from sqlalchemy import select
 
@@ -83,7 +83,15 @@ def test_launch_control_rejects_unknown_gate(client, db):
 
 def test_dynamic_form_submission_validation_and_transition(client, db):
     register_company(client, db)
-    created = client.put("/api/forms", json={"code": "EXPENSE", "name": "Expense claim", "fields": [{"name": "amount", "type": "number", "required": True}], "transitions": [{"name": "APPROVED"}]})
+    created = client.put(
+        "/api/forms",
+        json={
+            "code": "EXPENSE",
+            "name": "Expense claim",
+            "fields": [{"name": "amount", "type": "number", "required": True}],
+            "transitions": [{"name": "APPROVED"}],
+        },
+    )
     assert created.status_code == 200, created.text
     form_id = created.json()["id"]
     fields = client.get(f"/api/forms/{form_id}/fields")
@@ -99,25 +107,50 @@ def test_dynamic_form_submission_validation_and_transition(client, db):
     submitted = client.post(f"/api/forms/{form_id}/submissions", json={"values": {"amount": 1250}})
     assert submitted.status_code == 201, submitted.text
     submission_id = submitted.json()["id"]
-    transitioned = client.post(f"/api/forms/submissions/{submission_id}/transition", json={"transition": "APPROVED", "note": "Checked"})
+    transitioned = client.post(
+        f"/api/forms/submissions/{submission_id}/transition", json={"transition": "APPROVED", "note": "Checked"}
+    )
     assert transitioned.status_code == 200, transitioned.text
     assert transitioned.json()["status"] == "APPROVED"
 
 
 def test_employee_assets_projects_and_document_upload_lifecycle(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="HRMS-DETAILS", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="HRMS-DETAILS", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    asset = client.post(f"/api/people/employees/{employee.id}/assets", json={"employee_id": employee.id, "asset_code": "LAP-001", "asset_type": "Laptop", "description": "Development laptop", "issued_at": "2026-11-01T00:00:00+05:30"})
+    asset = client.post(
+        f"/api/people/employees/{employee.id}/assets",
+        json={
+            "employee_id": employee.id,
+            "asset_code": "LAP-001",
+            "asset_type": "Laptop",
+            "description": "Development laptop",
+            "issued_at": "2026-11-01T00:00:00+05:30",
+        },
+    )
     assert asset.status_code == 201, asset.text
     returned = client.post(f"/api/people/employees/assets/{asset.json()['id']}/return")
     assert returned.status_code == 200 and returned.json()["status"] == "RETURNED"
-    project = client.post(f"/api/people/employees/{employee.id}/projects", json={"employee_id": employee.id, "project_code": "P-1", "project_name": "Migration", "role": "Engineer", "starts_at": "2026-11-01T00:00:00+05:30"})
+    project = client.post(
+        f"/api/people/employees/{employee.id}/projects",
+        json={
+            "employee_id": employee.id,
+            "project_code": "P-1",
+            "project_name": "Migration",
+            "role": "Engineer",
+            "starts_at": "2026-11-01T00:00:00+05:30",
+        },
+    )
     assert project.status_code == 201, project.text
     removed = client.delete(f"/api/people/employees/projects/{project.json()['id']}")
     assert removed.status_code == 200 and removed.json()["status"] == "REMOVED"
-    uploaded = client.post(f"/api/people/employees/{employee.id}/documents/upload", json={"document_type": "ID", "file_name": "id.txt", "base64_data": "aGVsbG8="})
+    uploaded = client.post(
+        f"/api/people/employees/{employee.id}/documents/upload",
+        json={"document_type": "ID", "file_name": "id.txt", "base64_data": "aGVsbG8="},
+    )
     assert uploaded.status_code == 201, uploaded.text
     downloaded = client.get(f"/api/people/employees/{employee.id}/documents/{uploaded.json()['id']}/download")
     assert downloaded.status_code == 200 and downloaded.content == b"hello"
@@ -125,7 +158,14 @@ def test_employee_assets_projects_and_document_upload_lifecycle(client, db):
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("passport.txt", "passport")
         bundle.writestr("address.txt", "address")
-    bulk = client.post(f"/api/people/employees/{employee.id}/documents/bulk-upload", json={"document_type": "SUPPORTING", "file_name": "documents.zip", "base64_data": base64.b64encode(archive.getvalue()).decode()})
+    bulk = client.post(
+        f"/api/people/employees/{employee.id}/documents/bulk-upload",
+        json={
+            "document_type": "SUPPORTING",
+            "file_name": "documents.zip",
+            "base64_data": base64.b64encode(archive.getvalue()).decode(),
+        },
+    )
     assert bulk.status_code == 201, bulk.text
     assert bulk.json()["count"] == 2
     listed = client.get("/api/people/document-center")
@@ -136,21 +176,32 @@ def test_employee_assets_projects_and_document_upload_lifecycle(client, db):
 
 def test_employee_profile_card_sections_are_scoped_and_lifecycle_managed(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PROFILE-CARDS", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PROFILE-CARDS", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    saved = client.put(f"/api/people/employees/{employee.id}/profile-sections/bank", json={"account_number": "LOCAL-001", "ifsc": "TEST0001"})
+    saved = client.put(
+        f"/api/people/employees/{employee.id}/profile-sections/bank",
+        json={"account_number": "LOCAL-001", "ifsc": "TEST0001"},
+    )
     assert saved.status_code == 200, saved.text
     loaded = client.get(f"/api/people/employees/{employee.id}/profile-sections/bank")
     assert loaded.status_code == 200 and loaded.json()["data"]["account_number"] == "LOCAL-001"
     deleted = client.delete(f"/api/people/employees/{employee.id}/profile-sections/bank")
     assert deleted.status_code == 200 and deleted.json()["data"] == {}
-    transfer = client.post(f"/api/people/employees/{employee.id}/transfers", json={"effective_at": "2026-11-15T00:00:00+05:30", "reason": "Career move"})
+    transfer = client.post(
+        f"/api/people/employees/{employee.id}/transfers",
+        json={"effective_at": "2026-11-15T00:00:00+05:30", "reason": "Career move"},
+    )
     assert transfer.status_code == 201, transfer.text
     history = client.get(f"/api/people/employees/{employee.id}/transfers")
     assert history.status_code == 200 and history.json()["items"][0]["reason"] == "Career move"
     transaction_id = history.json()["items"][0]["transaction_id"]
-    changed = client.put(f"/api/people/employees/{employee.id}/transfers/{transaction_id}", json={"effective_at": "2026-11-20T00:00:00+05:30", "reason": "Updated move"})
+    changed = client.put(
+        f"/api/people/employees/{employee.id}/transfers/{transaction_id}",
+        json={"effective_at": "2026-11-20T00:00:00+05:30", "reason": "Updated move"},
+    )
     assert changed.status_code == 200 and changed.json()["transaction"]["reason"] == "Updated move"
     removed_transaction = client.delete(f"/api/people/employees/{employee.id}/transfers/{transaction_id}")
     assert removed_transaction.status_code == 200 and removed_transaction.json()["status"] == "DELETED"
@@ -234,12 +285,31 @@ def test_self_service_leave_is_queued_for_hr_approval(client, db):
     assert history.status_code == 200 and history.json()["items"][0]["days"] == 2
     summary = client.get(f"/api/people/leave/employees/{employee.id}/summary")
     assert summary.status_code == 200 and summary.json()["pending_days"] == 2
-    encashment = client.post("/api/people/leave/encashments", json={"employee_id": employee.id, "policy_id": policy.id, "leave_year": 2026, "days": 3, "daily_rate": 2500})
+    encashment = client.post(
+        "/api/people/leave/encashments",
+        json={"employee_id": employee.id, "policy_id": policy.id, "leave_year": 2026, "days": 3, "daily_rate": 2500},
+    )
     assert encashment.status_code == 201, encashment.text
     assert encashment.json()["amount"] == 7500
-    decided_encashment = client.post(f"/api/people/leave/encashments/{encashment.json()['id']}/decision", json={"decision": "APPROVED", "note": "Approved for payroll"})
+    decided_encashment = client.post(
+        f"/api/people/leave/encashments/{encashment.json()['id']}/decision",
+        json={"decision": "APPROVED", "note": "Approved for payroll"},
+    )
     assert decided_encashment.status_code == 200 and decided_encashment.json()["status"] == "APPROVED"
-    batch = client.post("/api/people/leave/grants/batch", json={"items": [{"employee_id": employee.id, "policy_id": policy.id, "grant_year": 2026, "days": 2, "reason": "Correction"}]})
+    batch = client.post(
+        "/api/people/leave/grants/batch",
+        json={
+            "items": [
+                {
+                    "employee_id": employee.id,
+                    "policy_id": policy.id,
+                    "grant_year": 2026,
+                    "days": 2,
+                    "reason": "Correction",
+                }
+            ]
+        },
+    )
     assert batch.status_code == 201 and batch.json()["count"] == 1
     rollback = client.post("/api/people/leave/grants/rollback", json={"grant_year": 2026, "policy_id": policy.id})
     assert rollback.status_code == 200 and rollback.json()["rolled_back"] == 1
@@ -319,12 +389,28 @@ def test_leave_request_rejects_invalid_range(client, db):
 
 def test_leave_calendar_returns_approved_leave_and_holidays(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CAL-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="CAL-1", status="ACTIVE"
+    )
     policy = m.LeavePolicy(organization_id=user.organization_id, name="Annual", leave_type="Annual", annual_days=20)
     db.add_all([employee, policy])
     db.flush()
-    db.add(m.LeaveRequest(employee_id=employee.id, policy_id=policy.id, start_date=datetime(2026, 5, 4), end_date=datetime(2026, 5, 5), days=2, status="APPROVED", reason="Vacation"))
-    db.add(m.StatutoryHoliday(organization_id=user.organization_id, holiday_date=datetime(2026, 5, 1), name="Labour Day", state="ALL"))
+    db.add(
+        m.LeaveRequest(
+            employee_id=employee.id,
+            policy_id=policy.id,
+            start_date=datetime(2026, 5, 4),
+            end_date=datetime(2026, 5, 5),
+            days=2,
+            status="APPROVED",
+            reason="Vacation",
+        )
+    )
+    db.add(
+        m.StatutoryHoliday(
+            organization_id=user.organization_id, holiday_date=datetime(2026, 5, 1), name="Labour Day", state="ALL"
+        )
+    )
     db.commit()
     response = client.get("/api/people/leave/calendar?year=2026")
     assert response.status_code == 200, response.text
@@ -334,10 +420,20 @@ def test_leave_calendar_returns_approved_leave_and_holidays(client, db):
 
 def test_compliance_todo_returns_pending_local_work(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="TODO-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="TODO-1", status="ACTIVE"
+    )
     db.add(employee)
     db.flush()
-    db.add(m.EmployeeDocument(employee_id=employee.id, organization_id=user.organization_id, document_type="PAN", storage_key="local/pan", status="PENDING"))
+    db.add(
+        m.EmployeeDocument(
+            employee_id=employee.id,
+            organization_id=user.organization_id,
+            document_type="PAN",
+            storage_key="local/pan",
+            status="PENDING",
+        )
+    )
     db.commit()
     response = client.get("/api/people/compliance/todo")
     assert response.status_code == 200, response.text
@@ -350,6 +446,7 @@ def test_compliance_todo_job_uses_local_worker_queue(client, db):
     assert started.status_code == 202, started.text
     job_id = started.json()["job_id"]
     from workers.runner import execute_task
+
     execute_task(job_id)
     status = client.get(f"/api/people/compliance/todo/jobs/{job_id}")
     assert status.status_code == 200, status.text
@@ -522,12 +619,23 @@ def test_employee_confirmation_is_queued_for_independent_approval(client, db):
 
 def test_confirmed_employee_letter_can_be_released_once(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-LETTER", status="ACTIVE", profile={"confirmation_decision": "CONFIRM"})
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="EMP-LETTER",
+        status="ACTIVE",
+        profile={"confirmation_decision": "CONFIRM"},
+    )
     db.add(employee)
     db.commit()
-    released = client.post(f"/api/people/employees/{employee.id}/confirmation/letters/release", json={"letter_type": "CONFIRMATION", "note": "Approved"})
+    released = client.post(
+        f"/api/people/employees/{employee.id}/confirmation/letters/release",
+        json={"letter_type": "CONFIRMATION", "note": "Approved"},
+    )
     assert released.status_code == 200, released.text
-    duplicate = client.post(f"/api/people/employees/{employee.id}/confirmation/letters/release", json={"letter_type": "CONFIRMATION"})
+    duplicate = client.post(
+        f"/api/people/employees/{employee.id}/confirmation/letters/release", json={"letter_type": "CONFIRMATION"}
+    )
     assert duplicate.status_code == 409
     report = client.get("/api/people/confirmation/report")
     assert report.status_code == 200
@@ -574,7 +682,9 @@ def test_attendance_regularization_is_queued(client, db):
     from datetime import datetime, timezone
 
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-REG", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EMP-REG", status="ACTIVE"
+    )
     db.add(employee)
     db.flush()
     attendance = m.AttendanceRecord(
@@ -610,9 +720,19 @@ def test_statutory_configuration_is_organization_scoped(client, db):
     listed = client.get("/api/statutory/configurations")
     assert listed.status_code == 200
     assert listed.json()["items"][0]["code"] == "PF"
-    hierarchy = client.put("/api/statutory/configurations", json={"config_type": "HIERARCHY", "code": "REGION", "name": "Regional hierarchy", "settings": {"parents": ["STATE"]}})
+    hierarchy = client.put(
+        "/api/statutory/configurations",
+        json={
+            "config_type": "HIERARCHY",
+            "code": "REGION",
+            "name": "Regional hierarchy",
+            "settings": {"parents": ["STATE"]},
+        },
+    )
     assert hierarchy.status_code == 200, hierarchy.text
-    assert any(item["config_type"] == "HIERARCHY" for item in client.get("/api/statutory/configurations").json()["items"])
+    assert any(
+        item["config_type"] == "HIERARCHY" for item in client.get("/api/statutory/configurations").json()["items"]
+    )
     dashboard = client.get("/api/statutory/dashboard")
     assert dashboard.status_code == 200
     assert dashboard.json()["configured"] == 2
@@ -620,10 +740,16 @@ def test_statutory_configuration_is_organization_scoped(client, db):
 
 def test_statutory_configuration_mapping_and_archive_are_local(client, db):
     register_company(client, db)
-    saved = client.put("/api/statutory/configurations", json={"config_type": "HIERARCHY", "code": "STATE", "name": "State mapping", "settings": {}})
+    saved = client.put(
+        "/api/statutory/configurations",
+        json={"config_type": "HIERARCHY", "code": "STATE", "name": "State mapping", "settings": {}},
+    )
     assert saved.status_code == 200, saved.text
     configuration_id = saved.json()["id"]
-    mapped = client.put("/api/statutory/configuration-mappings", json={"configuration_id": configuration_id, "mappings": [{"location_code": "BLR", "state": "KA"}]})
+    mapped = client.put(
+        "/api/statutory/configuration-mappings",
+        json={"configuration_id": configuration_id, "mappings": [{"location_code": "BLR", "state": "KA"}]},
+    )
     assert mapped.status_code == 200, mapped.text
     assert client.get("/api/statutory/configuration-mappings").json()["items"][0]["mappings"][0]["state"] == "KA"
     archived = client.delete(f"/api/statutory/configurations/{configuration_id}")
@@ -633,9 +759,17 @@ def test_statutory_configuration_mapping_and_archive_are_local(client, db):
 
 def test_statutory_configuration_bulk_archive_is_organization_scoped(client, db):
     register_company(client, db)
-    first = client.put("/api/statutory/configurations", json={"config_type": "LAW", "code": "ESI", "name": "Employee State Insurance", "settings": {}})
-    second = client.put("/api/statutory/configurations", json={"config_type": "ACT", "code": "ACT-1", "name": "Local Act", "settings": {}})
-    result = client.post("/api/statutory/configurations/bulk-archive", json={"ids": [first.json()["id"], second.json()["id"], "missing"]})
+    first = client.put(
+        "/api/statutory/configurations",
+        json={"config_type": "LAW", "code": "ESI", "name": "Employee State Insurance", "settings": {}},
+    )
+    second = client.put(
+        "/api/statutory/configurations",
+        json={"config_type": "ACT", "code": "ACT-1", "name": "Local Act", "settings": {}},
+    )
+    result = client.post(
+        "/api/statutory/configurations/bulk-archive", json={"ids": [first.json()["id"], second.json()["id"], "missing"]}
+    )
     assert result.status_code == 200
     assert result.json()["count"] == 2
     listed = client.get("/api/statutory/configurations")
@@ -644,7 +778,16 @@ def test_statutory_configuration_bulk_archive_is_organization_scoped(client, db)
 
 def test_statutory_upload_template_lifecycle_is_local(client, db):
     register_company(client, db)
-    saved = client.put("/api/statutory/upload-templates", json={"code": "PF_IMPORT", "name": "PF import template", "file_name": "pf.csv", "content_type": "text/csv", "content_base64": "ZW1wbG95ZWVfbnVtYmVyLGJhc2ljCg=="})
+    saved = client.put(
+        "/api/statutory/upload-templates",
+        json={
+            "code": "PF_IMPORT",
+            "name": "PF import template",
+            "file_name": "pf.csv",
+            "content_type": "text/csv",
+            "content_base64": "ZW1wbG95ZWVfbnVtYmVyLGJhc2ljCg==",
+        },
+    )
     assert saved.status_code == 200, saved.text
     template_id = saved.json()["id"]
     listed = client.get("/api/statutory/upload-templates")
@@ -658,31 +801,66 @@ def test_statutory_upload_template_lifecycle_is_local(client, db):
 
 def test_statutory_register_report_configuration_copy_and_preview_are_local(client, db):
     register_company(client, db)
-    source = client.put("/api/statutory/register-configurations", json={"config_type": "REGISTER", "code": "PF_REG", "name": "PF register", "settings": {"columns": ["employee_number"], "preview_rows": [{"employee_number": "E1"}]}})
-    target = client.put("/api/statutory/register-configurations", json={"config_type": "REGISTER", "code": "PF_REG_COPY", "name": "PF register copy", "settings": {}})
+    source = client.put(
+        "/api/statutory/register-configurations",
+        json={
+            "config_type": "REGISTER",
+            "code": "PF_REG",
+            "name": "PF register",
+            "settings": {"columns": ["employee_number"], "preview_rows": [{"employee_number": "E1"}]},
+        },
+    )
+    target = client.put(
+        "/api/statutory/register-configurations",
+        json={"config_type": "REGISTER", "code": "PF_REG_COPY", "name": "PF register copy", "settings": {}},
+    )
     assert source.status_code == 200 and target.status_code == 200
-    copied = client.post("/api/statutory/register-configurations/copy", json={"source_id": source.json()["id"], "target_id": target.json()["id"]})
+    copied = client.post(
+        "/api/statutory/register-configurations/copy",
+        json={"source_id": source.json()["id"], "target_id": target.json()["id"]},
+    )
     assert copied.status_code == 200
-    preview = client.post(f"/api/statutory/register-configurations/{target.json()['id']}/preview", json={"filters": {"year": 2026}})
+    preview = client.post(
+        f"/api/statutory/register-configurations/{target.json()['id']}/preview", json={"filters": {"year": 2026}}
+    )
     assert preview.status_code == 200
     assert preview.json()["columns"] == ["employee_number"]
 
 
 def test_statutory_report_subheader_lifecycle_is_local(client, db):
     register_company(client, db)
-    report = client.put("/api/statutory/register-configurations", json={"config_type": "REPORT", "code": "PF_REPORT", "name": "PF report", "settings": {}})
+    report = client.put(
+        "/api/statutory/register-configurations",
+        json={"config_type": "REPORT", "code": "PF_REPORT", "name": "PF report", "settings": {}},
+    )
     assert report.status_code == 200
     configuration_id = report.json()["id"]
-    saved = client.put(f"/api/statutory/register-configurations/{configuration_id}/subheaders", json={"items": [{"id": "h1", "label": "Employee summary"}]})
+    saved = client.put(
+        f"/api/statutory/register-configurations/{configuration_id}/subheaders",
+        json={"items": [{"id": "h1", "label": "Employee summary"}]},
+    )
     assert saved.status_code == 200
-    assert client.get(f"/api/statutory/register-configurations/{configuration_id}/subheaders").json()["items"][0]["label"] == "Employee summary"
+    assert (
+        client.get(f"/api/statutory/register-configurations/{configuration_id}/subheaders").json()["items"][0]["label"]
+        == "Employee summary"
+    )
     deleted = client.delete(f"/api/statutory/register-configurations/{configuration_id}/subheaders/h1")
     assert deleted.status_code == 200
 
 
 def test_statutory_company_law_details_and_central_view_are_local(client, db):
     register_company(client, db)
-    saved = client.put("/api/statutory/company-law-details", json={"location_id": "loc-1", "location_code": "BLR", "location_name": "Bengaluru", "state": "KA", "financial_year": 2026, "laws": [{"code": "PF", "enabled": True}]})
+    saved = client.put(
+        "/api/statutory/company-law-details",
+        json={
+            "location_id": "loc-1",
+            "location_code": "BLR",
+            "location_name": "Bengaluru",
+            "state": "KA",
+            "financial_year": 2026,
+            "laws": [{"code": "PF", "enabled": True}],
+        },
+    )
     assert saved.status_code == 200, saved.text
     listed = client.get("/api/statutory/company-law-details?location_id=loc-1")
     assert listed.status_code == 200, listed.text
@@ -694,10 +872,20 @@ def test_statutory_company_law_details_and_central_view_are_local(client, db):
 
 def test_admin_calendar_uses_local_holidays_and_approved_leave(client, db):
     user = register_company(client, db)
-    db.get(m.User, user.id).is_admin = True
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-CAL", status="ACTIVE")
+    assign_role_to_user(db, user.id, "super_admin", is_primary=True)
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EMP-CAL", status="ACTIVE"
+    )
     db.add(employee)
-    db.add(m.StatutoryHoliday(organization_id=user.organization_id, holiday_date=datetime(2026, 12, 25), name="Local holiday", state="ALL", active=True))
+    db.add(
+        m.StatutoryHoliday(
+            organization_id=user.organization_id,
+            holiday_date=datetime(2026, 12, 25),
+            name="Local holiday",
+            state="ALL",
+            active=True,
+        )
+    )
     db.commit()
     calendar = client.get("/api/admin/calendar?year=2026&month=12")
     assert calendar.status_code == 200, calendar.text
@@ -727,10 +915,20 @@ def test_statutory_location_import_preview_and_commit_are_local(client, db):
 
 def test_statutory_attendance_import_preview_and_commit_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-ATT-IMP", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EMP-ATT-IMP", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    rows = [{"employee_number": "EMP-ATT-IMP", "work_date": "2026-11-01T00:00:00+00:00", "status": "PRESENT", "hours": 8, "note": "Local statutory import"}]
+    rows = [
+        {
+            "employee_number": "EMP-ATT-IMP",
+            "work_date": "2026-11-01T00:00:00+00:00",
+            "status": "PRESENT",
+            "hours": 8,
+            "note": "Local statutory import",
+        }
+    ]
     preview = client.post("/api/statutory/attendance/import", json={"rows": rows, "dry_run": True})
     assert preview.status_code == 200
     assert preview.json()["committed"] is False
@@ -743,10 +941,20 @@ def test_statutory_attendance_import_preview_and_commit_are_local(client, db):
 
 def test_statutory_document_zip_and_payroll_migration_details_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-DOC-ZIP", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EMP-DOC-ZIP", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    uploaded = client.post("/api/statutory/documents", json={"employee_id": employee.id, "document_type": "PF_NOTICE", "file_name": "notice.txt", "content_base64": base64.b64encode(b"local notice").decode()})
+    uploaded = client.post(
+        "/api/statutory/documents",
+        json={
+            "employee_id": employee.id,
+            "document_type": "PF_NOTICE",
+            "file_name": "notice.txt",
+            "content_base64": base64.b64encode(b"local notice").decode(),
+        },
+    )
     assert uploaded.status_code == 201, uploaded.text
     archive = client.post("/api/statutory/documents/download-zip", json={"document_ids": [uploaded.json()["id"]]})
     assert archive.status_code == 200
@@ -826,14 +1034,19 @@ def test_geofence_error_is_recorded_in_local_audit(client, db):
     user = register_company(client, db)
     db.add(m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="GEO-1", status="ACTIVE"))
     db.commit()
-    recorded = client.post("/api/people/attendance/geofence-errors", json={"latitude": 12.97, "longitude": 77.59, "message": "Outside office perimeter"})
+    recorded = client.post(
+        "/api/people/attendance/geofence-errors",
+        json={"latitude": 12.97, "longitude": 77.59, "message": "Outside office perimeter"},
+    )
     assert recorded.status_code == 201
     errors = client.get("/api/people/attendance/geofence-errors")
     assert errors.status_code == 200 and errors.json()["items"][0]["detail"]["message"] == "Outside office perimeter"
 
 
 def test_pf_working_and_challan_calculations_are_deterministic():
-    totals = calculate_pf_working_totals([{"employee_pf": 1800, "employer_pf": 1800}, {"employee_pf": 1200, "employer_pf": 1200}])
+    totals = calculate_pf_working_totals(
+        [{"employee_pf": 1800, "employer_pf": 1800}, {"employee_pf": 1200, "employer_pf": 1200}]
+    )
     challan = calculate_pf_challan(totals, 2026, 10)
 
     assert totals == {"employees": 2, "employee_pf": 3000, "employer_pf": 3000}
@@ -880,17 +1093,24 @@ def test_pf_monthly_batch_upload_and_working_generation(client, db):
 
 def test_pf_portal_credentials_are_stored_without_returning_secret(client, db):
     register_company(client, db)
-    saved = client.put("/api/statutory/pf/portal-credentials", json={"portal": "EPFO", "username": "employer-1", "password": "very-secret"})
+    saved = client.put(
+        "/api/statutory/pf/portal-credentials",
+        json={"portal": "EPFO", "username": "employer-1", "password": "very-secret"},
+    )
     assert saved.status_code == 200, saved.text
     assert "password" not in saved.json()
     listed = client.get("/api/statutory/pf/portal-credentials")
     assert listed.status_code == 200
-    assert listed.json()["items"] == [{"id": saved.json()["id"], "portal": "EPFO", "username": "employer-1", "configured": True, "active": True}]
+    assert listed.json()["items"] == [
+        {"id": saved.json()["id"], "portal": "EPFO", "username": "employer-1", "configured": True, "active": True}
+    ]
 
 
 def test_salary_revision_history_and_release_lifecycle(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SAL-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="SAL-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     first = client.post(
@@ -933,13 +1153,19 @@ def test_statutory_holiday_save_filter_and_archive(client, db):
 
 def test_statutory_financial_year_and_location_exclusion_lifecycle_is_local(client, db):
     register_company(client, db)
-    location = client.put("/api/statutory/locations", json={"code": "BLR", "name": "Bengaluru", "state": "KA", "address": "Local office", "active": True})
+    location = client.put(
+        "/api/statutory/locations",
+        json={"code": "BLR", "name": "Bengaluru", "state": "KA", "address": "Local office", "active": True},
+    )
     assert location.status_code == 200
     location_id = location.json()["id"]
     saved_year = client.put("/api/statutory/financial-years", json={"start_year": 2026, "active": True})
     assert saved_year.status_code == 200
     assert any(row["start_year"] == 2026 for row in client.get("/api/statutory/financial-years").json()["items"])
-    excluded = client.put("/api/statutory/location-exclusions", json={"location_id": location_id, "excluded": True, "reason": "No establishment registration"})
+    excluded = client.put(
+        "/api/statutory/location-exclusions",
+        json={"location_id": location_id, "excluded": True, "reason": "No establishment registration"},
+    )
     assert excluded.status_code == 200
     exclusions = client.get("/api/statutory/location-exclusions")
     assert exclusions.status_code == 200, exclusions.text
@@ -950,10 +1176,21 @@ def test_statutory_financial_year_and_location_exclusion_lifecycle_is_local(clie
 
 def test_employee_mandatory_activity_status_is_local_and_organization_scoped(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-MANDATORY", status="ACTIVE", profile={})
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="EMP-MANDATORY",
+        status="ACTIVE",
+        profile={},
+    )
     db.add(employee)
     db.commit()
-    saved = client.put(f"/api/people/employees/{employee.id}/mandatory-activity-status", json={"items": [{"code": "KYC", "name": "KYC verification", "status": "COMPLETED", "note": "Verified locally"}]})
+    saved = client.put(
+        f"/api/people/employees/{employee.id}/mandatory-activity-status",
+        json={
+            "items": [{"code": "KYC", "name": "KYC verification", "status": "COMPLETED", "note": "Verified locally"}]
+        },
+    )
     assert saved.status_code == 200, saved.text
     assert saved.json()["complete"] is True
     listed = client.get(f"/api/people/employees/{employee.id}/mandatory-activity-status")
@@ -963,12 +1200,24 @@ def test_employee_mandatory_activity_status_is_local_and_organization_scoped(cli
 
 def test_employee_dynamic_parameters_and_internal_external_classification_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-DYNAMIC", status="ACTIVE", employment_type="CONTRACT", profile={})
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="EMP-DYNAMIC",
+        status="ACTIVE",
+        employment_type="CONTRACT",
+        profile={},
+    )
     db.add(employee)
     db.commit()
-    saved = client.post(f"/api/people/employees/{employee.id}/custom-parameters", json={"badge_color": "blue", "legacy_code": "L-1"})
+    saved = client.post(
+        f"/api/people/employees/{employee.id}/custom-parameters", json={"badge_color": "blue", "legacy_code": "L-1"}
+    )
     assert saved.status_code == 200
-    assert client.get(f"/api/people/employees/{employee.id}/custom-parameters").json()["parameters"]["legacy_code"] == "L-1"
+    assert (
+        client.get(f"/api/people/employees/{employee.id}/custom-parameters").json()["parameters"]["legacy_code"]
+        == "L-1"
+    )
     classification = client.get(f"/api/people/employees/{employee.id}/internal-external")
     assert classification.status_code == 200
     assert classification.json()["classification"] == "EXTERNAL"
@@ -976,10 +1225,19 @@ def test_employee_dynamic_parameters_and_internal_external_classification_are_lo
 
 def test_employee_salary_data_current_and_effective_date_views_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-SAL-DATA", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EMP-SAL-DATA", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    saved = client.post(f"/api/people/employees/{employee.id}/salary", json={"currency": "INR", "components": {"basic": 50000, "deduction_tax": 5000}, "effective_from": "2026-01-01T00:00:00+00:00"})
+    saved = client.post(
+        f"/api/people/employees/{employee.id}/salary",
+        json={
+            "currency": "INR",
+            "components": {"basic": 50000, "deduction_tax": 5000},
+            "effective_from": "2026-01-01T00:00:00+00:00",
+        },
+    )
     assert saved.status_code == 201, saved.text
     listed = client.get(f"/api/people/employees/{employee.id}/salary-data")
     assert listed.status_code == 200
@@ -990,10 +1248,19 @@ def test_employee_salary_data_current_and_effective_date_views_are_local(client,
 
 def test_employee_final_update_commits_profile_and_status_locally(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP-FINAL", status="ONBOARDING", profile={})
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="EMP-FINAL",
+        status="ONBOARDING",
+        profile={},
+    )
     db.add(employee)
     db.commit()
-    result = client.post(f"/api/people/employees/{employee.id}/final-update", json={"profile": {"bank_account_last4": "1234"}, "status": "ACTIVE"})
+    result = client.post(
+        f"/api/people/employees/{employee.id}/final-update",
+        json={"profile": {"bank_account_last4": "1234"}, "status": "ACTIVE"},
+    )
     assert result.status_code == 200, result.text
     assert result.json()["status"] == "ACTIVE"
     assert result.json()["profile"]["bank_account_last4"] == "1234"
@@ -1001,7 +1268,9 @@ def test_employee_final_update_commits_profile_and_status_locally(client, db):
 
 def test_employee_master_dropdowns_and_series_are_local(client, db):
     user = register_company(client, db)
-    db.add(m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP0007", status="ACTIVE"))
+    db.add(
+        m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EMP0007", status="ACTIVE")
+    )
     db.commit()
     dropdowns = client.get("/api/people/employees/master-dropdowns")
     assert dropdowns.status_code == 200
@@ -1013,8 +1282,22 @@ def test_employee_master_dropdowns_and_series_are_local(client, db):
 
 def test_statutory_dashboard_includes_migrated_workflow_counts(client, db):
     user = register_company(client, db)
-    db.add(m.StatutoryHoliday(organization_id=user.organization_id, holiday_date=datetime(2026, 12, 25), name="Christmas", state="ALL"))
-    db.add(m.PfMonthlyBatch(organization_id=user.organization_id, period_year=2026, period_month=12, status="CHALLAN_READY", rows=[], errors=[], totals={"challan": {}}))
+    db.add(
+        m.StatutoryHoliday(
+            organization_id=user.organization_id, holiday_date=datetime(2026, 12, 25), name="Christmas", state="ALL"
+        )
+    )
+    db.add(
+        m.PfMonthlyBatch(
+            organization_id=user.organization_id,
+            period_year=2026,
+            period_month=12,
+            status="CHALLAN_READY",
+            rows=[],
+            errors=[],
+            totals={"challan": {}},
+        )
+    )
     db.commit()
     response = client.get("/api/statutory/dashboard")
     assert response.status_code == 200
@@ -1024,7 +1307,15 @@ def test_statutory_dashboard_includes_migrated_workflow_counts(client, db):
 
 def test_published_statutory_items_are_organization_scoped(client, db):
     user = register_company(client, db)
-    db.add(m.StatutoryHoliday(organization_id=user.organization_id, holiday_date=datetime(2026, 12, 25), name="Local holiday", state="ALL", active=True))
+    db.add(
+        m.StatutoryHoliday(
+            organization_id=user.organization_id,
+            holiday_date=datetime(2026, 12, 25),
+            name="Local holiday",
+            state="ALL",
+            active=True,
+        )
+    )
     db.commit()
     response = client.get("/api/statutory/published-items?from_date=2026-12-01T00:00:00Z&to_date=2026-12-31T23:59:59Z")
     assert response.status_code == 200, response.text
@@ -1033,7 +1324,9 @@ def test_published_statutory_items_are_organization_scoped(client, db):
 
 def test_legacy_statutory_dashboard_compatibility_reports_are_local(client, db):
     register_company(client, db)
-    dashboard = client.post("/api/statutory/compliance-dashboard", json=[{"CompanyID": "legacy-company", "finid": "2026"}])
+    dashboard = client.post(
+        "/api/statutory/compliance-dashboard", json=[{"CompanyID": "legacy-company", "finid": "2026"}]
+    )
     assert dashboard.status_code == 200, dashboard.text
     assert dashboard.json()[0]["status"] == 1
     garn = client.post("/api/statutory/garn-report", json=[{"companyID": "legacy-company", "finyear": "2026"}])
@@ -1052,10 +1345,25 @@ def test_legacy_statutory_dashboard_compatibility_reports_are_local(client, db):
 
 def test_statutory_document_catalog_upload_and_download_are_organization_scoped(client, db):
     user = register_company(client, db)
-    employee = m.Employee(user_id=user.id, organization_id=user.organization_id, employee_number="STAT-001", status="ACTIVE", employment_type="FULL_TIME")
+    employee = m.Employee(
+        user_id=user.id,
+        organization_id=user.organization_id,
+        employee_number="STAT-001",
+        status="ACTIVE",
+        employment_type="FULL_TIME",
+    )
     db.add(employee)
     db.commit()
-    uploaded = client.post("/api/statutory/documents", json={"employee_id": employee.id, "document_type": "PF_NOTICE", "file_name": "notice.txt", "sub_directory": "statutory/2026", "content_base64": base64.b64encode(b"local statutory notice").decode()})
+    uploaded = client.post(
+        "/api/statutory/documents",
+        json={
+            "employee_id": employee.id,
+            "document_type": "PF_NOTICE",
+            "file_name": "notice.txt",
+            "sub_directory": "statutory/2026",
+            "content_base64": base64.b64encode(b"local statutory notice").decode(),
+        },
+    )
     assert uploaded.status_code == 201, uploaded.text
     document_id = uploaded.json()["id"]
     listed = client.get("/api/statutory/documents")
@@ -1074,8 +1382,10 @@ def test_statutory_document_catalog_upload_and_download_are_organization_scoped(
 
 
 def test_payroll_component_catalog_is_local_and_organization_scoped(client, db):
-    user = register_company(client, db)
-    saved = client.put("/api/people/payroll/components", json={"code": "HRA", "name": "House Rent Allowance", "formula": "basic * 0.4"})
+    register_company(client, db)
+    saved = client.put(
+        "/api/people/payroll/components", json={"code": "HRA", "name": "House Rent Allowance", "formula": "basic * 0.4"}
+    )
     assert saved.status_code == 200, saved.text
     listed = client.get("/api/people/payroll/components")
     assert listed.status_code == 200 and listed.json()["items"][0]["code"] == "HRA"
@@ -1083,23 +1393,34 @@ def test_payroll_component_catalog_is_local_and_organization_scoped(client, db):
 
 
 def test_payroll_month_data_and_logs_are_local(client, db):
-    user = register_company(client, db)
-    created = client.post("/api/people/payroll/runs", json={"period_start": "2026-11-01T00:00:00+05:30", "period_end": "2026-11-30T23:59:59+05:30"})
+    register_company(client, db)
+    created = client.post(
+        "/api/people/payroll/runs",
+        json={"period_start": "2026-11-01T00:00:00+05:30", "period_end": "2026-11-30T23:59:59+05:30"},
+    )
     assert created.status_code == 201, created.text
     run_id = created.json()["id"]
     months = client.get("/api/people/payroll/month-data?period_year=2026&period_month=11")
     assert months.status_code == 200 and months.json()["items"][0]["id"] == run_id
     logs = client.get(f"/api/people/payroll/month-logs?run_id={run_id}")
     assert logs.status_code == 200 and logs.json()["local_only"] is True
-    locked = client.post(f"/api/people/payroll/runs/{run_id}/property-action", json={"action_type": "LOCK_PAYROLL", "remarks": "Payroll input closed"})
+    locked = client.post(
+        f"/api/people/payroll/runs/{run_id}/property-action",
+        json={"action_type": "LOCK_PAYROLL", "remarks": "Payroll input closed"},
+    )
     assert locked.status_code == 200 and locked.json()["property"]["active"] is True
-    released = client.post(f"/api/people/payroll/runs/{run_id}/property-action", json={"action_type": "RELEASE_PAYROLL"})
+    released = client.post(
+        f"/api/people/payroll/runs/{run_id}/property-action", json={"action_type": "RELEASE_PAYROLL"}
+    )
     assert released.status_code == 200 and released.json()["property"]["active"] is False
 
 
 def test_employee_bulk_import_supports_dry_run_and_commit(client, db):
     user = register_company(client, db)
-    payload = {"rows": [{"user_id": user.id, "employee_number": "IMPORT-1", "employment_type": "FULL_TIME"}], "dry_run": True}
+    payload = {
+        "rows": [{"user_id": user.id, "employee_number": "IMPORT-1", "employment_type": "FULL_TIME"}],
+        "dry_run": True,
+    }
     preview = client.post("/api/people/employees/import", json=payload)
     assert preview.status_code == 200, preview.text
     assert preview.json()["valid"] == 1
@@ -1113,7 +1434,10 @@ def test_employee_bulk_import_supports_dry_run_and_commit(client, db):
 def test_employee_spreadsheet_import_supports_csv_preview(client, db):
     user = register_company(client, db)
     csv_data = f"user_id,employee_number,employment_type\n{user.id},CSV-IMPORT-1,FULL_TIME\n".encode()
-    response = client.post("/api/people/employees/import-spreadsheet", json={"file_name": "employees.csv", "base64_data": base64.b64encode(csv_data).decode(), "dry_run": True})
+    response = client.post(
+        "/api/people/employees/import-spreadsheet",
+        json={"file_name": "employees.csv", "base64_data": base64.b64encode(csv_data).decode(), "dry_run": True},
+    )
     assert response.status_code == 200, response.text
     assert response.json()["valid"] == 1 and response.json()["dry_run"] is True
 
@@ -1122,18 +1446,38 @@ def test_employee_spreadsheet_import_supports_xlsx_preview(client, db):
     user = register_company(client, db)
     workbook = io.BytesIO()
     with zipfile.ZipFile(workbook, "w") as archive:
-        archive.writestr("xl/worksheets/sheet1.xml", f'''<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c><v>user_id</v></c><c><v>employee_number</v></c><c><v>employment_type</v></c></row><row><c><v>{user.id}</v></c><c><v>XLSX-IMPORT-1</v></c><c><v>FULL_TIME</v></c></row></sheetData></worksheet>''')
-    response = client.post("/api/people/employees/import-spreadsheet", json={"file_name": "employees.xlsx", "base64_data": base64.b64encode(workbook.getvalue()).decode(), "dry_run": True})
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f"""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c><v>user_id</v></c><c><v>employee_number</v></c><c><v>employment_type</v></c></row><row><c><v>{user.id}</v></c><c><v>XLSX-IMPORT-1</v></c><c><v>FULL_TIME</v></c></row></sheetData></worksheet>""",
+        )
+    response = client.post(
+        "/api/people/employees/import-spreadsheet",
+        json={
+            "file_name": "employees.xlsx",
+            "base64_data": base64.b64encode(workbook.getvalue()).decode(),
+            "dry_run": True,
+        },
+    )
     assert response.status_code == 200, response.text
     assert response.json()["valid"] == 1
 
 
 def test_employee_benefits_profile_supports_family_and_insurance(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="BEN-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="BEN-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    saved = client.put(f"/api/people/employees/{employee.id}/benefits", json={"insurance_provider": "HealthCo", "insurance_policy_number": "POL-1", "insurance_sum_insured": 500000, "family_members": [{"name": "Asha", "relationship": "SPOUSE"}]})
+    saved = client.put(
+        f"/api/people/employees/{employee.id}/benefits",
+        json={
+            "insurance_provider": "HealthCo",
+            "insurance_policy_number": "POL-1",
+            "insurance_sum_insured": 500000,
+            "family_members": [{"name": "Asha", "relationship": "SPOUSE"}],
+        },
+    )
     assert saved.status_code == 200, saved.text
     details = client.get(f"/api/people/employees/{employee.id}/benefits")
     assert details.status_code == 200
@@ -1148,7 +1492,17 @@ def test_company_details_are_local_and_organization_scoped(client, db):
     user = register_company(client, db)
     details = client.get("/api/hr/company/details")
     assert details.status_code == 200 and details.json()["name"]
-    updated = client.put("/api/hr/company/details", json={"name": "Updated Local Company", "industry": "Technology", "location": "Bengaluru", "contact_email": "ops@example.com", "contact_phone": "12345", "metadata": {"source": "local"}})
+    updated = client.put(
+        "/api/hr/company/details",
+        json={
+            "name": "Updated Local Company",
+            "industry": "Technology",
+            "location": "Bengaluru",
+            "contact_email": "ops@example.com",
+            "contact_phone": "12345",
+            "metadata": {"source": "local"},
+        },
+    )
     assert updated.status_code == 200 and updated.json()["name"] == "Updated Local Company"
     assert db.get(m.Organization, user.organization_id).name == "Updated Local Company"
     listed = client.get("/api/hr/company/list")
@@ -1170,16 +1524,25 @@ def test_company_details_are_local_and_organization_scoped(client, db):
     assert history.status_code == 200 and history.json()["items"]
     head_office = client.get("/api/hr/company/head-office")
     assert head_office.status_code == 200 and head_office.json()["head_office"] == {}
-    saved_head_office = client.put("/api/hr/company/head-office", json={"head_office": {"name": "Bengaluru HQ", "address": "MG Road"}})
+    saved_head_office = client.put(
+        "/api/hr/company/head-office", json={"head_office": {"name": "Bengaluru HQ", "address": "MG Road"}}
+    )
     assert saved_head_office.status_code == 200 and saved_head_office.json()["head_office"]["name"] == "Bengaluru HQ"
 
 
 def test_attendance_bulk_import_supports_preview_and_commit(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ATT-IMP", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ATT-IMP", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    payload = {"rows": [{"employee_id": employee.id, "work_date": "2026-10-05T00:00:00+05:30", "status": "PRESENT", "hours": 8}], "dry_run": True}
+    payload = {
+        "rows": [
+            {"employee_id": employee.id, "work_date": "2026-10-05T00:00:00+05:30", "status": "PRESENT", "hours": 8}
+        ],
+        "dry_run": True,
+    }
     preview = client.post("/api/people/attendance/import", json=payload)
     assert preview.status_code == 200, preview.text
     assert preview.json()["valid"] == 1
@@ -1197,10 +1560,19 @@ def test_attendance_bulk_import_supports_preview_and_commit(client, db):
 
 def test_prohance_attendance_integration_uses_local_import(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PROHANCE-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PROHANCE-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    response = client.post("/api/people/attendance/integrations/prohance", json={"rows": [{"employee_id": employee.id, "work_date": "2026-11-05T00:00:00+05:30", "status": "PRESENT", "hours": 8}]})
+    response = client.post(
+        "/api/people/attendance/integrations/prohance",
+        json={
+            "rows": [
+                {"employee_id": employee.id, "work_date": "2026-11-05T00:00:00+05:30", "status": "PRESENT", "hours": 8}
+            ]
+        },
+    )
     assert response.status_code == 200, response.text
     assert response.json()["items"][0]["employee_id"] == employee.id
     latest = client.get("/api/people/attendance/integrations/prohance/last-update")
@@ -1216,7 +1588,10 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     assert modules.status_code == 200
     columns = client.post("/api/people/reports/columns", json={"report_id": "ATTENDANCE"})
     assert columns.status_code == 200 and "work_date" in columns.json()["columns"]
-    saved = client.put("/api/people/reports/formats", json={"report_id": "ATTENDANCE", "name": "Attendance export", "columns": ["employee_number", "work_date"]})
+    saved = client.put(
+        "/api/people/reports/formats",
+        json={"report_id": "ATTENDANCE", "name": "Attendance export", "columns": ["employee_number", "work_date"]},
+    )
     assert saved.status_code == 200
     formats = client.get("/api/people/reports/formats")
     assert formats.status_code == 200 and formats.json()["items"][0]["name"] == "Attendance export"
@@ -1224,7 +1599,9 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
 
 def test_employee_clock_in_out_is_local_and_audited(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     clock_in = client.post("/api/people/self-service/attendance/clock", json={})
@@ -1243,8 +1620,16 @@ def test_employee_clock_in_out_is_local_and_audited(client, db):
     assert requests.status_code == 200 and requests.json()["leave"] == []
     finance = client.get("/api/people/self-service/finance-overview")
     assert finance.status_code == 200 and finance.json()["gross_total"] == 0
-    direct = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-2", status="ACTIVE", manager_id=employee.id)
-    unrelated = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-3", status="ACTIVE")
+    direct = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="CLOCK-2",
+        status="ACTIVE",
+        manager_id=employee.id,
+    )
+    unrelated = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-3", status="ACTIVE"
+    )
     db.add_all([direct, unrelated])
     db.commit()
     team = client.get("/api/people/self-service/team-overview")
@@ -1254,40 +1639,85 @@ def test_employee_clock_in_out_is_local_and_audited(client, db):
     assert review.status_code == 200 and review.json()["attendance"] == []
     reportees = client.get("/api/people/self-service/team-reportees")
     assert reportees.status_code == 200 and reportees.json()["items"][0]["employee_number"] == "CLOCK-2"
-    joinee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-JOIN", status="ACTIVE", joined_at=m.utcnow())
+    joinee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="CLOCK-JOIN",
+        status="ACTIVE",
+        joined_at=m.utcnow(),
+    )
     db.add(joinee)
     db.commit()
     new_joinees = client.get("/api/people/self-service/new-joinees")
-    assert new_joinees.status_code == 200 and any(item["employee_number"] == "CLOCK-JOIN" for item in new_joinees.json()["items"])
+    assert new_joinees.status_code == 200 and any(
+        item["employee_number"] == "CLOCK-JOIN" for item in new_joinees.json()["items"]
+    )
     assert all("profile" not in item for item in new_joinees.json()["items"])
-    birthday = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-BDAY", status="ACTIVE", profile={"birthday": "1990-11-01"})
+    birthday = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="CLOCK-BDAY",
+        status="ACTIVE",
+        profile={"birthday": "1990-11-01"},
+    )
     db.add(birthday)
     db.commit()
     birthdays = client.get("/api/people/self-service/birthday-wishes")
     assert birthdays.status_code == 200 and birthdays.json()["items"][0]["employee_number"] == "CLOCK-BDAY"
     wished = client.post(f"/api/people/self-service/birthday-wishes/{birthday.id}", json={"message": "Happy birthday!"})
     assert wished.status_code == 201
-    anniversary = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CLOCK-ANN", status="ACTIVE", joined_at=m.utcnow())
+    anniversary = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="CLOCK-ANN",
+        status="ACTIVE",
+        joined_at=m.utcnow(),
+    )
     db.add(anniversary)
     db.commit()
     celebrations = client.get("/api/people/self-service/celebrations")
     assert celebrations.status_code == 200
     assert any(item["event_type"] == "WORK_ANNIVERSARY" for item in celebrations.json()["items"])
-    anniversary_wish = client.post(f"/api/people/self-service/celebrations/WORK_ANNIVERSARY/{anniversary.id}/wish", json={"message": "Happy work anniversary!"})
+    anniversary_wish = client.post(
+        f"/api/people/self-service/celebrations/WORK_ANNIVERSARY/{anniversary.id}/wish",
+        json={"message": "Happy work anniversary!"},
+    )
     assert anniversary_wish.status_code == 201
-    submitted = client.post("/api/people/self-service/time-tracker", json={"work_date": "2026-11-01T00:00:00+05:30", "start_at": "2026-11-01T09:00:00+05:30", "end_at": "2026-11-01T17:00:00+05:30", "hours": 8, "description": "Client work"})
+    submitted = client.post(
+        "/api/people/self-service/time-tracker",
+        json={
+            "work_date": "2026-11-01T00:00:00+05:30",
+            "start_at": "2026-11-01T09:00:00+05:30",
+            "end_at": "2026-11-01T17:00:00+05:30",
+            "hours": 8,
+            "description": "Client work",
+        },
+    )
     assert submitted.status_code == 201
     queue = client.get("/api/people/attendance/time-tracker")
     assert queue.status_code == 200 and len(queue.json()["items"]) == 1
-    decision = client.post(f"/api/people/attendance/time-tracker/{submitted.json()['id']}/decision", json={"decision": "APPROVED", "note": "Reviewed"})
+    decision = client.post(
+        f"/api/people/attendance/time-tracker/{submitted.json()['id']}/decision",
+        json={"decision": "APPROVED", "note": "Reviewed"},
+    )
     assert decision.status_code == 200 and decision.json()["status"] == "APPROVED"
 
 
 def test_manager_release_workflow_reassigns_employees_locally(client, db):
     user = register_company(client, db)
-    manager = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="MGR-1", status="ACTIVE")
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="REL-1", status="ACTIVE", manager_id=manager.id)
-    replacement = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="MGR-2", status="ACTIVE")
+    manager = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="MGR-1", status="ACTIVE"
+    )
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="REL-1",
+        status="ACTIVE",
+        manager_id=manager.id,
+    )
+    replacement = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="MGR-2", status="ACTIVE"
+    )
     db.add_all([manager, employee, replacement])
     db.commit()
     listed = client.get("/api/people/release-workflow/employees")
@@ -1296,7 +1726,9 @@ def test_manager_release_workflow_reassigns_employees_locally(client, db):
     assert released.status_code == 200 and released.json()["count"] == 1
     db.refresh(employee)
     assert employee.manager_id is None
-    assigned = client.post("/api/people/release-workflow/assign", json={"employee_ids": [employee.id], "manager_id": replacement.id})
+    assigned = client.post(
+        "/api/people/release-workflow/assign", json={"employee_ids": [employee.id], "manager_id": replacement.id}
+    )
     assert assigned.status_code == 200 and assigned.json()["manager_id"] == replacement.id
     db.refresh(employee)
     assert employee.manager_id == replacement.id
@@ -1304,14 +1736,28 @@ def test_manager_release_workflow_reassigns_employees_locally(client, db):
 
 def test_onboarding_reference_data_and_submission_validation_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PRE-1", status="ONBOARDING", profile={"onboarding_review": {"full_name": "Pre Onboard"}})
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="PRE-1",
+        status="ONBOARDING",
+        profile={"onboarding_review": {"full_name": "Pre Onboard"}},
+    )
     db.add(employee)
     db.commit()
     references = client.get("/api/people/onboarding/reference-data")
     assert references.status_code == 200 and "INDIAN" in references.json()["nationalities"]
     invalid = client.get(f"/api/people/employees/{employee.id}/onboarding/validation")
     assert invalid.status_code == 200 and invalid.json()["valid"] is False
-    employee.profile = {"onboarding_review": {"full_name": "Pre Onboard", "date_of_birth": "1990-01-01", "gender": "F", "present_address": "A", "permanent_address": "A"}}
+    employee.profile = {
+        "onboarding_review": {
+            "full_name": "Pre Onboard",
+            "date_of_birth": "1990-01-01",
+            "gender": "F",
+            "present_address": "A",
+            "permanent_address": "A",
+        }
+    }
     db.commit()
     valid = client.get(f"/api/people/employees/{employee.id}/onboarding/validation")
     assert valid.status_code == 200 and valid.json()["valid"] is True
@@ -1319,7 +1765,9 @@ def test_onboarding_reference_data_and_submission_validation_are_local(client, d
 
 def test_exit_case_can_be_withdrawn_before_decision(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-WD", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-WD", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     opened = client.post(f"/api/people/employees/{employee.id}/exit", json={"reason": "Personal", "checklist": {}})
@@ -1332,13 +1780,25 @@ def test_exit_case_can_be_withdrawn_before_decision(client, db):
 
 def test_final_settlement_details_and_lock_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-FNF", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-FNF", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     opened = client.post(f"/api/people/employees/{employee.id}/exit", json={"reason": "Personal", "checklist": {}})
     assert opened.status_code == 201, opened.text
     case_id = opened.json()["id"]
-    saved = client.put(f"/api/people/exit-cases/{case_id}/final-settlement", json={"final_salary": 50000, "gratuity": 10000, "bonus": 5000, "notice_pay": 0, "deductions": 5000, "notes": "Reviewed"})
+    saved = client.put(
+        f"/api/people/exit-cases/{case_id}/final-settlement",
+        json={
+            "final_salary": 50000,
+            "gratuity": 10000,
+            "bonus": 5000,
+            "notice_pay": 0,
+            "deductions": 5000,
+            "notes": "Reviewed",
+        },
+    )
     assert saved.status_code == 200 and saved.json()["settlement"]["net"] == 60000
     locked = client.post(f"/api/people/exit-cases/{case_id}/final-settlement/lock", json={"locked": True})
     assert locked.status_code == 200 and locked.json()["locked"] is True
@@ -1349,11 +1809,14 @@ def test_final_settlement_details_and_lock_are_local(client, db):
 
 
 def test_vendor_audit_register_review_documents_and_compliance_are_local(client, db):
-    user = register_company(client, db)
+    register_company(client, db)
     created = client.post("/api/vendor-audits/vendors", json={"name": "Local Facilities Vendor", "code": "V-001"})
     assert created.status_code == 201
     vendor_id = created.json()["id"]
-    document = client.post(f"/api/vendor-audits/vendors/{vendor_id}/documents", json={"file_name": "license.pdf", "document_type": "LICENSE", "content_base64": "ZW1wdHk="})
+    document = client.post(
+        f"/api/vendor-audits/vendors/{vendor_id}/documents",
+        json={"file_name": "license.pdf", "document_type": "LICENSE", "content_base64": "ZW1wdHk="},
+    )
     assert document.status_code == 201 and "content_base64" not in document.json()
     comment = client.post(f"/api/vendor-audits/vendors/{vendor_id}/comments", json={"text": "Reviewed locally"})
     assert comment.status_code == 201
@@ -1371,31 +1834,61 @@ def test_vendor_audit_register_review_documents_and_compliance_are_local(client,
 
 def test_it_declaration_submission_and_hr_review(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="IT-DECL", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="IT-DECL", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    tabs = client.put(f"/api/people/it-declarations/{employee.id}/tax-tabs", json={"financial_year": "2026-27", "tax_regime": "OLD", "components": {"section_80c": 100000}})
+    tabs = client.put(
+        f"/api/people/it-declarations/{employee.id}/tax-tabs",
+        json={"financial_year": "2026-27", "tax_regime": "OLD", "components": {"section_80c": 100000}},
+    )
     assert tabs.status_code == 200, tabs.text
-    rent = client.put(f"/api/people/it-declarations/{employee.id}/rent-override", json={"financial_year": "2026-27", "rent_paid_monthly": 15000})
+    rent = client.put(
+        f"/api/people/it-declarations/{employee.id}/rent-override",
+        json={"financial_year": "2026-27", "rent_paid_monthly": 15000},
+    )
     assert rent.status_code == 200 and rent.json()["rent_paid_monthly"] == 15000
     loaded_tabs = client.get(f"/api/people/it-declarations/{employee.id}/tax-tabs?financial_year=2026-27")
     assert loaded_tabs.status_code == 200 and loaded_tabs.json()["components"]["rent_paid_monthly"] == 15000
-    submitted = client.post("/api/people/self-service/it-declarations", json={"financial_year": "2026-27", "tax_regime": "OLD", "components": {"hra": 100000, "section_80c": 150000, "section_24": 80000}})
+    submitted = client.post(
+        "/api/people/self-service/it-declarations",
+        json={
+            "financial_year": "2026-27",
+            "tax_regime": "OLD",
+            "components": {"hra": 100000, "section_80c": 150000, "section_24": 80000},
+        },
+    )
     assert submitted.status_code == 201, submitted.text
     assert submitted.json()["total_declared"] == 330000
     listed = client.get("/api/people/it-declarations")
     assert listed.status_code == 200
-    reviewed = client.post(f"/api/people/it-declarations/{submitted.json()['id']}/decision", json={"decision": "APPROVED", "note": "Proofs reviewed"})
+    reviewed = client.post(
+        f"/api/people/it-declarations/{submitted.json()['id']}/decision",
+        json={"decision": "APPROVED", "note": "Proofs reviewed"},
+    )
     assert reviewed.status_code == 200, reviewed.text
     assert reviewed.json()["status"] == "APPROVED"
     history = client.get("/api/people/self-service/it-declarations")
     assert history.status_code == 200
     assert history.json()["items"][0]["status"] == "APPROVED"
-    proof = client.post("/api/people/self-service/it-declarations/proofs", json={"declaration_id": submitted.json()["id"], "component": "section_80c", "file_name": "receipt.txt", "content_base64": base64.b64encode(b"proof receipt").decode(), "vouched_amount": 150000})
+    proof = client.post(
+        "/api/people/self-service/it-declarations/proofs",
+        json={
+            "declaration_id": submitted.json()["id"],
+            "component": "section_80c",
+            "file_name": "receipt.txt",
+            "content_base64": base64.b64encode(b"proof receipt").decode(),
+            "vouched_amount": 150000,
+        },
+    )
     assert proof.status_code == 201, proof.text
     proof_zip = client.get(f"/api/people/it-declarations/{submitted.json()['id']}/proofs/download")
     assert proof_zip.status_code == 200 and proof_zip.headers["content-type"] == "application/zip"
-    released = client.post("/api/people/payroll/income-tax/it-release", json={"declaration_id": submitted.json()["id"], "note": "Released for payroll"})
+    released = client.post(
+        "/api/people/payroll/income-tax/it-release",
+        json={"declaration_id": submitted.json()["id"], "note": "Released for payroll"},
+    )
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "RELEASED"
     exported = client.get(f"/api/people/self-service/it-declarations/{submitted.json()['id']}/download")
@@ -1409,12 +1902,24 @@ def test_it_declaration_submission_and_hr_review(client, db):
 
 def test_attendance_shift_creation_and_assignment(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SHIFT-EMP", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="SHIFT-EMP", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    shift = client.post("/api/people/attendance/shifts", json={"code": "GEN", "name": "General", "start_time": "09:00", "end_time": "18:00"})
+    shift = client.post(
+        "/api/people/attendance/shifts",
+        json={"code": "GEN", "name": "General", "start_time": "09:00", "end_time": "18:00"},
+    )
     assert shift.status_code == 201, shift.text
-    assigned = client.post("/api/people/attendance/shifts/assign", json={"employee_id": employee.id, "shift_id": shift.json()["id"], "effective_from": "2026-11-01T00:00:00+05:30"})
+    assigned = client.post(
+        "/api/people/attendance/shifts/assign",
+        json={
+            "employee_id": employee.id,
+            "shift_id": shift.json()["id"],
+            "effective_from": "2026-11-01T00:00:00+05:30",
+        },
+    )
     assert assigned.status_code == 201, assigned.text
     listed = client.get("/api/people/attendance/shifts")
     assert listed.status_code == 200
@@ -1427,28 +1932,48 @@ def test_attendance_shift_creation_and_assignment(client, db):
     assert details.status_code == 200 and details.json()["items"][0]["shift_id"] == shift.json()["id"]
     archived = client.delete(f"/api/people/attendance/shifts/{shift.json()['id']}")
     assert archived.status_code == 200 and archived.json()["active"] is False
-    plan = client.post("/api/people/attendance/production-plans", json={"code": "NIGHT", "name": "Night", "start_time": "21:00", "end_time": "06:00"})
+    plan = client.post(
+        "/api/people/attendance/production-plans",
+        json={"code": "NIGHT", "name": "Night", "start_time": "21:00", "end_time": "06:00"},
+    )
     assert plan.status_code == 201
-    changed = client.put(f"/api/people/attendance/production-plans/{plan.json()['id']}", json={"code": "NIGHT", "name": "Night Updated", "start_time": "22:00", "end_time": "07:00"})
+    changed = client.put(
+        f"/api/people/attendance/production-plans/{plan.json()['id']}",
+        json={"code": "NIGHT", "name": "Night Updated", "start_time": "22:00", "end_time": "07:00"},
+    )
     assert changed.status_code == 200 and changed.json()["name"] == "Night Updated"
     removed = client.delete(f"/api/people/attendance/production-plans/{plan.json()['id']}")
     assert removed.status_code == 200 and removed.json()["active"] is False
     employee_shifts = client.get(f"/api/people/attendance/employees/{employee.id}/shifts")
     assert employee_shifts.status_code == 200 and employee_shifts.json()["items"]
-    copied_employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SHIFT-COPY", status="ACTIVE")
+    copied_employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="SHIFT-COPY", status="ACTIVE"
+    )
     db.add(copied_employee)
     db.commit()
-    copied = client.post("/api/people/attendance/shifts/copy", json={"source_employee_id": employee.id, "target_employee_id": copied_employee.id, "effective_from": "2026-11-01T00:00:00+05:30"})
+    copied = client.post(
+        "/api/people/attendance/shifts/copy",
+        json={
+            "source_employee_id": employee.id,
+            "target_employee_id": copied_employee.id,
+            "effective_from": "2026-11-01T00:00:00+05:30",
+        },
+    )
     assert copied.status_code == 201 and copied.json()["created_ids"]
     assert assignments.json()["items"][0]["employee_id"] == employee.id
 
 
 def test_payroll_advance_create_list_and_release(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADV-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ADV-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    created = client.post("/api/people/payroll/advances", json={"employee_id": employee.id, "amount": 12000, "installments": 3, "note": "Emergency advance"})
+    created = client.post(
+        "/api/people/payroll/advances",
+        json={"employee_id": employee.id, "amount": 12000, "installments": 3, "note": "Emergency advance"},
+    )
     assert created.status_code == 201, created.text
     advance_id = created.json()["id"]
     assert created.json()["outstanding"] == 12000
@@ -1462,13 +1987,21 @@ def test_payroll_advance_create_list_and_release(client, db):
 
 def test_payroll_advance_update_and_delete_before_release(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADV-EDIT", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ADV-EDIT", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    created = client.post("/api/people/payroll/advances", json={"employee_id": employee.id, "amount": 5000, "installments": 2, "note": "Initial"})
+    created = client.post(
+        "/api/people/payroll/advances",
+        json={"employee_id": employee.id, "amount": 5000, "installments": 2, "note": "Initial"},
+    )
     assert created.status_code == 201, created.text
     advance_id = created.json()["id"]
-    updated = client.put(f"/api/people/payroll/advances/{advance_id}", json={"employee_id": employee.id, "amount": 7000, "installments": 3, "note": "Updated"})
+    updated = client.put(
+        f"/api/people/payroll/advances/{advance_id}",
+        json={"employee_id": employee.id, "amount": 7000, "installments": 3, "note": "Updated"},
+    )
     assert updated.status_code == 200 and updated.json()["amount"] == 7000
     deleted = client.delete(f"/api/people/payroll/advances/{advance_id}")
     assert deleted.status_code == 200 and deleted.json()["status"] == "DELETED"
@@ -1476,54 +2009,120 @@ def test_payroll_advance_update_and_delete_before_release(client, db):
 
 def test_payroll_loan_create_list_and_decision(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="LOAN-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="LOAN-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    created = client.post("/api/people/payroll/loans", json={"employee_id": employee.id, "principal": 50000, "installments": 10, "interest_rate": 8.5, "note": "Education loan"})
+    created = client.post(
+        "/api/people/payroll/loans",
+        json={
+            "employee_id": employee.id,
+            "principal": 50000,
+            "installments": 10,
+            "interest_rate": 8.5,
+            "note": "Education loan",
+        },
+    )
     assert created.status_code == 201, created.text
     loan_id = created.json()["id"]
     listed = client.get(f"/api/people/payroll/loans?employee_id={employee.id}")
     assert listed.status_code == 200 and listed.json()["items"][0]["principal"] == 50000
-    decided = client.post(f"/api/people/payroll/loans/{loan_id}/decision", json={"decision": "APPROVED", "note": "Approved"})
+    decided = client.post(
+        f"/api/people/payroll/loans/{loan_id}/decision", json={"decision": "APPROVED", "note": "Approved"}
+    )
     assert decided.status_code == 200 and decided.json()["status"] == "APPROVED"
 
 
 def test_payroll_service_enablement_and_tax_regime(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="SERVICE-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="SERVICE-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    enabled = client.patch(f"/api/people/payroll/services/enable/fbp/{employee.id}", json={"employee_id": employee.id, "enabled": True})
+    enabled = client.patch(
+        f"/api/people/payroll/services/enable/fbp/{employee.id}", json={"employee_id": employee.id, "enabled": True}
+    )
     assert enabled.status_code == 200 and enabled.json()["enabled"] is True
-    regime = client.patch(f"/api/people/payroll/services/tax-regime/{employee.id}", json={"financial_year": "2026-27", "tax_regime": "NEW", "components": {}})
+    regime = client.patch(
+        f"/api/people/payroll/services/tax-regime/{employee.id}",
+        json={"financial_year": "2026-27", "tax_regime": "NEW", "components": {}},
+    )
     assert regime.status_code == 200 and regime.json()["tax_regime"] == "NEW"
     listed = client.get(f"/api/people/payroll/services?employee_id={employee.id}")
-    assert listed.status_code == 200 and listed.json()["items"][0]["fbp_enabled"] is True and listed.json()["items"][0]["tax_regime"] == "NEW"
+    assert (
+        listed.status_code == 200
+        and listed.json()["items"][0]["fbp_enabled"] is True
+        and listed.json()["items"][0]["tax_regime"] == "NEW"
+    )
 
 
 def test_pf_upload_template_and_validation_error_report(client, db):
     user = register_company(client, db)
-    db.add(m.Employee(user_id=user.id, organization_id=user.organization_id, employee_number="EXPORT-1", status="ACTIVE", employment_type="FULL_TIME", profile={"email": "export@example.com"}))
+    db.add(
+        m.Employee(
+            user_id=user.id,
+            organization_id=user.organization_id,
+            employee_number="EXPORT-1",
+            status="ACTIVE",
+            employment_type="FULL_TIME",
+            profile={"email": "export@example.com"},
+        )
+    )
     db.commit()
     template = client.get("/api/statutory/pf/upload-template")
     assert template.status_code == 200 and "employee_number" in template.text
     types = client.get("/api/statutory/import-types")
     assert types.status_code == 200 and types.json()["items"][0]["code"] == "PF_MONTHLY"
-    invalid = {"rows": [{"employee_number": "PF-ERR", "gross_basic_monthly": 10000, "working_days": 26, "employee_pf": 1}], "wage_ceiling": 15000, "employee_rate": 0.12, "employer_rate": 0.12, "eps_rate": 0.0833, "use_ceiling": True}
+    invalid = {
+        "rows": [{"employee_number": "PF-ERR", "gross_basic_monthly": 10000, "working_days": 26, "employee_pf": 1}],
+        "wage_ceiling": 15000,
+        "employee_rate": 0.12,
+        "employer_rate": 0.12,
+        "eps_rate": 0.0833,
+        "use_ceiling": True,
+    }
     report = client.post("/api/statutory/pf/validation-error-report", json=invalid)
     assert report.status_code == 200 and "employee_number" in report.text
     export = client.get("/api/statutory/employee-details-export?status=CURRENT")
     assert export.status_code == 200 and "EXPORT-1" in export.text
-    preview = client.post("/api/statutory/import", json={"import_type": "PF_MONTHLY", "rows": [{"employee_number": "EXPORT-1", "gross_basic_monthly": 10000}], "dry_run": True})
+    preview = client.post(
+        "/api/statutory/import",
+        json={
+            "import_type": "PF_MONTHLY",
+            "rows": [{"employee_number": "EXPORT-1", "gross_basic_monthly": 10000}],
+            "dry_run": True,
+        },
+    )
     assert preview.status_code == 200 and preview.json()["valid"] == 1 and preview.json()["committed"] is False
-    committed = client.post("/api/statutory/import", json={"import_type": "PF_MONTHLY", "rows": [{"employee_number": "EXPORT-1", "gross_basic_monthly": 10000}], "dry_run": False})
+    committed = client.post(
+        "/api/statutory/import",
+        json={
+            "import_type": "PF_MONTHLY",
+            "rows": [{"employee_number": "EXPORT-1", "gross_basic_monthly": 10000}],
+            "dry_run": False,
+        },
+    )
     assert committed.status_code == 200 and committed.json()["committed"] is True
 
 
 def test_pf_monthly_activity_and_challan_output(client, db):
     register_company(client, db)
     rows = [{"employee_number": "PF-ACT", "gross_basic_monthly": 10000, "working_days": 26}]
-    created = client.post("/api/statutory/pf/monthly-batches", json={"period_year": 2026, "period_month": 11, "rows": rows, "wage_ceiling": 15000, "employee_rate": 0.12, "employer_rate": 0.12, "eps_rate": 0.0833, "use_ceiling": True})
+    created = client.post(
+        "/api/statutory/pf/monthly-batches",
+        json={
+            "period_year": 2026,
+            "period_month": 11,
+            "rows": rows,
+            "wage_ceiling": 15000,
+            "employee_rate": 0.12,
+            "employer_rate": 0.12,
+            "eps_rate": 0.0833,
+            "use_ceiling": True,
+        },
+    )
     assert created.status_code == 201, created.text
     batch_id = created.json()["id"]
     working = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/generate-working")
@@ -1535,31 +2134,52 @@ def test_pf_monthly_activity_and_challan_output(client, db):
     output = client.get(f"/api/statutory/pf/monthly-batches/{batch_id}/challan")
     assert output.status_code == 200 and output.json()["challan"]["status"] == "READY_FOR_PAYMENT"
     files = client.get(f"/api/statutory/pf/monthly-batches/{batch_id}/activity-files")
-    assert files.status_code == 200 and files.headers["content-type"].startswith("application/zip") and len(files.content) > 50
+    assert (
+        files.status_code == 200
+        and files.headers["content-type"].startswith("application/zip")
+        and len(files.content) > 50
+    )
 
 
 def test_exit_checklist_retrieval_and_update(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-CHECK", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="EXIT-CHECK", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     opened = client.post(f"/api/people/employees/{employee.id}/exit", json={"reason": "Role change", "checklist": {}})
     assert opened.status_code == 201, opened.text
     case_id = opened.json()["id"]
-    updated = client.put(f"/api/people/exit-cases/{case_id}/checklist", json={"manager": {"assets_returned": True}, "department": {"access_revoked": False}})
+    updated = client.put(
+        f"/api/people/exit-cases/{case_id}/checklist",
+        json={"manager": {"assets_returned": True}, "department": {"access_revoked": False}},
+    )
     assert updated.status_code == 200 and updated.json()["checklist"]["manager"]["assets_returned"] is True
-    early_relief = client.post(f"/api/people/exit-cases/{case_id}/early-relief", json={"last_working_day": "2026-11-15T00:00:00", "reason": "Approved handover"})
+    early_relief = client.post(
+        f"/api/people/exit-cases/{case_id}/early-relief",
+        json={"last_working_day": "2026-11-15T00:00:00", "reason": "Approved handover"},
+    )
     assert early_relief.status_code == 200 and "early_relief" in early_relief.json()
     loaded = client.get(f"/api/people/exit-cases/{case_id}/checklist")
     assert loaded.status_code == 200 and "department" in loaded.json()["checklist"]
     case = db.get(m.ExitCase, case_id)
     case.status = "APPROVED"
     db.commit()
-    released = client.post(f"/api/people/exit-cases/{case_id}/relieving-letter/release", json={"note": "Released after approval"})
+    released = client.post(
+        f"/api/people/exit-cases/{case_id}/relieving-letter/release", json={"note": "Released after approval"}
+    )
     assert released.status_code == 200 and released.json()["letter"]["status"] == "RELEASED"
     report = client.get("/api/people/exit-cases/report")
-    assert report.status_code == 200 and report.json()["summary"]["total"] == 1 and report.json()["summary"]["relieving_letters"] == 1
-    saved_manager = client.put("/api/people/separation/checklists/manager", json={"items": [{"code": "ASSET_RETURN", "label": "Return assets"}]})
+    assert (
+        report.status_code == 200
+        and report.json()["summary"]["total"] == 1
+        and report.json()["summary"]["relieving_letters"] == 1
+    )
+    saved_manager = client.put(
+        "/api/people/separation/checklists/manager",
+        json={"items": [{"code": "ASSET_RETURN", "label": "Return assets"}]},
+    )
     assert saved_manager.status_code == 200 and saved_manager.json()["items"][0]["code"] == "ASSET_RETURN"
     saved_triggers = client.put("/api/people/separation/checklist-triggers", json={"triggers": {"ON_APPROVAL": True}})
     assert saved_triggers.status_code == 200
@@ -1569,35 +2189,68 @@ def test_exit_checklist_retrieval_and_update(client, db):
 
 def test_employee_self_service_performance_submission(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PMS-SELF", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PMS-SELF", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    cycle = client.post("/api/people/performance/cycles", json={"name": "FY26 Review", "starts_at": "2026-01-01T00:00:00+05:30", "ends_at": "2026-12-31T23:59:59+05:30"})
+    cycle = client.post(
+        "/api/people/performance/cycles",
+        json={"name": "FY26 Review", "starts_at": "2026-01-01T00:00:00+05:30", "ends_at": "2026-12-31T23:59:59+05:30"},
+    )
     assert cycle.status_code == 201, cycle.text
-    review = client.post(f"/api/people/employees/{employee.id}/performance?cycle_id={cycle.json()['id']}", json={"goals": {}, "rating": None, "status": "DRAFT"})
+    review = client.post(
+        f"/api/people/employees/{employee.id}/performance?cycle_id={cycle.json()['id']}",
+        json={"goals": {}, "rating": None, "status": "DRAFT"},
+    )
     assert review.status_code == 201, review.text
-    submitted = client.post(f"/api/people/self-service/performance/{review.json()['id']}/submit", json={"goals": {"delivery": "Completed"}, "rating": 4, "status": "SUBMITTED"})
+    submitted = client.post(
+        f"/api/people/self-service/performance/{review.json()['id']}/submit",
+        json={"goals": {"delivery": "Completed"}, "rating": 4, "status": "SUBMITTED"},
+    )
     assert submitted.status_code == 200 and submitted.json()["status"] == "SUBMITTED"
     calendar = client.get(f"/api/people/employees/{employee.id}/performance/calendar")
     assert calendar.status_code == 200 and calendar.json()["items"][0]["cycle_name"] == "FY26 Review"
     kpi = client.get(f"/api/people/employees/{employee.id}/performance/kpi-kra?cycle_id={cycle.json()['id']}")
     assert kpi.status_code == 200 and kpi.json()["items"][0]["goals"]["delivery"] == "Completed"
     reviewer_calendar = client.get("/api/people/performance/reviewer-calendar")
-    assert reviewer_calendar.status_code == 200 and reviewer_calendar.json()["items"][0]["employee_number"] == "PMS-SELF"
+    assert (
+        reviewer_calendar.status_code == 200 and reviewer_calendar.json()["items"][0]["employee_number"] == "PMS-SELF"
+    )
     ratings = client.get("/api/people/performance/rating-list")
     assert ratings.status_code == 200 and ratings.json()["items"][-1]["label"] == "Outstanding"
-    reviewer_submit = client.post(f"/api/people/performance/reviews/{review.json()['id']}/reviewer-submit", json={"goals": {"delivery": "Reviewed"}, "rating": 4.5, "status": "ACKNOWLEDGED"})
+    reviewer_submit = client.post(
+        f"/api/people/performance/reviews/{review.json()['id']}/reviewer-submit",
+        json={"goals": {"delivery": "Reviewed"}, "rating": 4.5, "status": "ACKNOWLEDGED"},
+    )
     assert reviewer_submit.status_code == 200 and reviewer_submit.json()["status"] == "ACKNOWLEDGED"
 
 
 def test_self_service_payslip_export_is_employee_scoped(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PAY-EXPORT", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PAY-EXPORT", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    run = m.PayrollRun(organization_id=user.organization_id, period_start=datetime(2026, 11, 1), period_end=datetime(2026, 11, 30), status="APPROVED")
-    db.add(run); db.flush()
-    db.add(m.PayrollEntry(payroll_run_id=run.id, employee_id=employee.id, gross=10000, net=8500, earnings={"basic": 10000}, deductions={"tax": 1500}))
+    run = m.PayrollRun(
+        organization_id=user.organization_id,
+        period_start=datetime(2026, 11, 1),
+        period_end=datetime(2026, 11, 30),
+        status="APPROVED",
+    )
+    db.add(run)
+    db.flush()
+    db.add(
+        m.PayrollEntry(
+            payroll_run_id=run.id,
+            employee_id=employee.id,
+            gross=10000,
+            net=8500,
+            earnings={"basic": 10000},
+            deductions={"tax": 1500},
+        )
+    )
     db.commit()
     exported = client.get("/api/people/self-service/payslips/export")
     assert exported.status_code == 200 and "PAY-EXPORT" in exported.text and "8500" in exported.text
@@ -1607,13 +2260,31 @@ def test_self_service_payslip_export_is_employee_scoped(client, db):
 
 def test_self_service_document_catalog_groups_metadata(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="DOC-CATALOG", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="DOC-CATALOG", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    client.post(f"/api/people/employees/{employee.id}/documents", json={"document_type": "PAYSLIP", "storage_key": "payslip-2026", "metadata_json": {"category": "PAYSLIP", "year": 2026}})
+    client.post(
+        f"/api/people/employees/{employee.id}/documents",
+        json={
+            "document_type": "PAYSLIP",
+            "storage_key": "payslip-2026",
+            "metadata_json": {"category": "PAYSLIP", "year": 2026},
+        },
+    )
     catalog = client.get("/api/people/self-service/documents/catalog")
-    assert catalog.status_code == 200 and catalog.json()["categories"] == ["PAYSLIP"] and catalog.json()["years"] == [2026]
-    uploaded = client.post(f"/api/people/employees/{employee.id}/documents/upload", json={"document_type": "ID", "file_name": "id.txt", "base64_data": base64.b64encode(b"self-service document").decode()})
+    assert (
+        catalog.status_code == 200 and catalog.json()["categories"] == ["PAYSLIP"] and catalog.json()["years"] == [2026]
+    )
+    uploaded = client.post(
+        f"/api/people/employees/{employee.id}/documents/upload",
+        json={
+            "document_type": "ID",
+            "file_name": "id.txt",
+            "base64_data": base64.b64encode(b"self-service document").decode(),
+        },
+    )
     assert uploaded.status_code == 201, uploaded.text
     downloaded = client.get(f"/api/people/self-service/documents/{uploaded.json()['id']}/download")
     assert downloaded.status_code == 200 and downloaded.content == b"self-service document"
@@ -1621,29 +2292,63 @@ def test_self_service_document_catalog_groups_metadata(client, db):
 
 def test_employee_paged_search_and_pagination(client, db):
     user = register_company(client, db)
-    db.add_all([m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PAGE-001", status="ACTIVE"), m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PAGE-002", status="ONBOARDING"), m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="OTHER-003", status="ACTIVE")])
+    db.add_all(
+        [
+            m.Employee(
+                organization_id=user.organization_id, user_id=user.id, employee_number="PAGE-001", status="ACTIVE"
+            ),
+            m.Employee(
+                organization_id=user.organization_id, user_id=user.id, employee_number="PAGE-002", status="ONBOARDING"
+            ),
+            m.Employee(
+                organization_id=user.organization_id, user_id=user.id, employee_number="OTHER-003", status="ACTIVE"
+            ),
+        ]
+    )
     db.commit()
     result = client.get("/api/people/employees/paged?page=1&page_size=1&search=PAGE")
-    assert result.status_code == 200 and result.json()["total"] == 2 and len(result.json()["items"]) == 1 and result.json()["pages"] == 2
+    assert (
+        result.status_code == 200
+        and result.json()["total"] == 2
+        and len(result.json()["items"]) == 1
+        and result.json()["pages"] == 2
+    )
 
 
 def test_employee_attendance_calendar_date_range(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ATT-CALENDAR", status="ACTIVE")
-    db.add(employee); db.commit()
-    for day in (1, 15, 30):
-        db.add(m.AttendanceRecord(employee_id=employee.id, work_date=datetime(2026, 11, day), status="PRESENT", hours=8, note="Local"))
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ATT-CALENDAR", status="ACTIVE"
+    )
+    db.add(employee)
     db.commit()
-    calendar = client.get(f"/api/people/employees/{employee.id}/attendance/calendar?from_date=2026-11-10T00:00:00&to_date=2026-11-20T23:59:59")
-    assert calendar.status_code == 200 and len(calendar.json()["items"]) == 1 and calendar.json()["items"][0]["work_date"].startswith("2026-11-15")
+    for day in (1, 15, 30):
+        db.add(
+            m.AttendanceRecord(
+                employee_id=employee.id, work_date=datetime(2026, 11, day), status="PRESENT", hours=8, note="Local"
+            )
+        )
+    db.commit()
+    calendar = client.get(
+        f"/api/people/employees/{employee.id}/attendance/calendar?from_date=2026-11-10T00:00:00&to_date=2026-11-20T23:59:59"
+    )
+    assert (
+        calendar.status_code == 200
+        and len(calendar.json()["items"]) == 1
+        and calendar.json()["items"][0]["work_date"].startswith("2026-11-15")
+    )
     attendance_id = calendar.json()["items"][0]["id"]
-    updated = client.patch(f"/api/people/attendance/{attendance_id}", json={"status": "HALF_DAY", "hours": 4, "note": "Corrected by HR"})
+    updated = client.patch(
+        f"/api/people/attendance/{attendance_id}", json={"status": "HALF_DAY", "hours": 4, "note": "Corrected by HR"}
+    )
     assert updated.status_code == 200 and updated.json()["status"] == "HALF_DAY" and updated.json()["hours"] == 4
 
 
 def test_dynamic_report_execution_catalog(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="REPORT-DYN", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="REPORT-DYN", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     workforce = client.get("/api/people/reports/data/WORKFORCE")
@@ -1661,7 +2366,9 @@ def test_dynamic_report_execution_catalog(client, db):
 
 def test_lookup_values_are_organization_scoped(client, db):
     user = register_company(client, db)
-    unit = m.OrganizationUnit(organization_id=user.organization_id, name="People", code="PEOPLE", unit_type="DEPARTMENT")
+    unit = m.OrganizationUnit(
+        organization_id=user.organization_id, name="People", code="PEOPLE", unit_type="DEPARTMENT"
+    )
     db.add(unit)
     db.commit()
     response = client.get("/api/hr/lookup-values?vendor_id=9&company_id=77&statutory_financial_year=2026")
@@ -1675,10 +2382,22 @@ def test_lookup_values_are_organization_scoped(client, db):
 
 def test_payroll_adjustment_create_list_and_approve(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADJ-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ADJ-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    created = client.post("/api/people/payroll/adjustments", json={"employee_id": employee.id, "adjustment_type": "ARREAR", "amount": 2500, "period_year": 2026, "period_month": 10, "note": "Backdated increment"})
+    created = client.post(
+        "/api/people/payroll/adjustments",
+        json={
+            "employee_id": employee.id,
+            "adjustment_type": "ARREAR",
+            "amount": 2500,
+            "period_year": 2026,
+            "period_month": 10,
+            "note": "Backdated increment",
+        },
+    )
     assert created.status_code == 201, created.text
     adjustment_id = created.json()["id"]
     listed = client.get(f"/api/people/payroll/adjustments?employee_id={employee.id}")
@@ -1691,13 +2410,35 @@ def test_payroll_adjustment_create_list_and_approve(client, db):
 
 def test_payroll_adjustment_update_and_delete_pending(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADJ-EDIT", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="ADJ-EDIT", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    created = client.post("/api/people/payroll/adjustments", json={"employee_id": employee.id, "adjustment_type": "REIMBURSEMENT", "amount": 1200, "period_year": 2026, "period_month": 10, "note": "Travel"})
+    created = client.post(
+        "/api/people/payroll/adjustments",
+        json={
+            "employee_id": employee.id,
+            "adjustment_type": "REIMBURSEMENT",
+            "amount": 1200,
+            "period_year": 2026,
+            "period_month": 10,
+            "note": "Travel",
+        },
+    )
     assert created.status_code == 201, created.text
     adjustment_id = created.json()["id"]
-    updated = client.put(f"/api/people/payroll/adjustments/{adjustment_id}", json={"employee_id": employee.id, "adjustment_type": "REIMBURSEMENT", "amount": 1500, "period_year": 2026, "period_month": 11, "note": "Updated travel"})
+    updated = client.put(
+        f"/api/people/payroll/adjustments/{adjustment_id}",
+        json={
+            "employee_id": employee.id,
+            "adjustment_type": "REIMBURSEMENT",
+            "amount": 1500,
+            "period_year": 2026,
+            "period_month": 11,
+            "note": "Updated travel",
+        },
+    )
     assert updated.status_code == 200 and updated.json()["amount"] == 1500
     deleted = client.delete(f"/api/people/payroll/adjustments/{adjustment_id}")
     assert deleted.status_code == 200 and deleted.json()["status"] == "DELETED"
@@ -1705,24 +2446,41 @@ def test_payroll_adjustment_update_and_delete_pending(client, db):
 
 def test_payroll_flexi_allocation_components_and_decision(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="FLEXI-1", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="FLEXI-1", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
     components = client.get("/api/people/payroll/flexi/components")
     assert components.status_code == 200
     assert "MEAL" in {item["code"] for item in components.json()["items"]}
-    created = client.post("/api/people/payroll/flexi/allocations", json={"employee_id": employee.id, "component": "MEAL", "amount": 1800, "period_year": 2026, "period_month": 10, "note": "Monthly meal benefit"})
+    created = client.post(
+        "/api/people/payroll/flexi/allocations",
+        json={
+            "employee_id": employee.id,
+            "component": "MEAL",
+            "amount": 1800,
+            "period_year": 2026,
+            "period_month": 10,
+            "note": "Monthly meal benefit",
+        },
+    )
     assert created.status_code == 201, created.text
     allocation_id = created.json()["id"]
     listed = client.get(f"/api/people/payroll/flexi/allocations?employee_id={employee.id}")
     assert listed.status_code == 200 and listed.json()["items"][0]["component"] == "MEAL"
-    decided = client.post(f"/api/people/payroll/flexi/allocations/{allocation_id}/decision", json={"decision": "APPROVED", "note": "Approved"})
+    decided = client.post(
+        f"/api/people/payroll/flexi/allocations/{allocation_id}/decision",
+        json={"decision": "APPROVED", "note": "Approved"},
+    )
     assert decided.status_code == 200 and decided.json()["status"] == "APPROVED"
 
 
 def test_approved_payroll_adjustments_change_payroll_totals(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="CALC-ADJ", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="CALC-ADJ", status="ACTIVE"
+    )
     db.add(employee)
     db.flush()
     salary = m.SalaryStructure(
@@ -1733,12 +2491,33 @@ def test_approved_payroll_adjustments_change_payroll_totals(client, db):
         effective_from=datetime(2026, 10, 1),
     )
     db.add(salary)
-    db.add_all([
-        m.PayrollAdjustment(organization_id=user.organization_id, employee_id=employee.id, adjustment_type="ARREAR", amount=5000, period_year=2026, period_month=10, status="APPROVED"),
-        m.PayrollAdjustment(organization_id=user.organization_id, employee_id=employee.id, adjustment_type="LOP", amount=1000, period_year=2026, period_month=10, status="APPROVED"),
-    ])
+    db.add_all(
+        [
+            m.PayrollAdjustment(
+                organization_id=user.organization_id,
+                employee_id=employee.id,
+                adjustment_type="ARREAR",
+                amount=5000,
+                period_year=2026,
+                period_month=10,
+                status="APPROVED",
+            ),
+            m.PayrollAdjustment(
+                organization_id=user.organization_id,
+                employee_id=employee.id,
+                adjustment_type="LOP",
+                amount=1000,
+                period_year=2026,
+                period_month=10,
+                status="APPROVED",
+            ),
+        ]
+    )
     db.commit()
-    run = client.post("/api/people/payroll/runs", json={"period_start": "2026-10-01T00:00:00+05:30", "period_end": "2026-10-31T23:59:59+05:30"})
+    run = client.post(
+        "/api/people/payroll/runs",
+        json={"period_start": "2026-10-01T00:00:00+05:30", "period_end": "2026-10-31T23:59:59+05:30"},
+    )
     assert run.status_code == 201, run.text
     calculated = client.post(f"/api/people/payroll/runs/{run.json()['id']}/calculate")
     assert calculated.status_code == 200, calculated.text
@@ -1757,16 +2536,28 @@ def test_approved_payroll_adjustments_change_payroll_totals(client, db):
 
 def test_payroll_formula_evaluation_is_safe_and_local(client, db):
     register_company(client, db)
-    result = client.post("/api/people/payroll/formula/evaluate", json={"formula": "basic + hra * 0.5", "values": {"basic": 10000, "hra": 4000}})
+    result = client.post(
+        "/api/people/payroll/formula/evaluate",
+        json={"formula": "basic + hra * 0.5", "values": {"basic": 10000, "hra": 4000}},
+    )
     assert result.status_code == 200
     assert result.json()["value"] == 12000
-    unsafe = client.post("/api/people/payroll/formula/evaluate", json={"formula": "__import__('os').system('whoami')", "values": {}})
+    unsafe = client.post(
+        "/api/people/payroll/formula/evaluate", json={"formula": "__import__('os').system('whoami')", "values": {}}
+    )
     assert unsafe.status_code == 422
 
 
 def test_income_tax_estimate_uses_local_configurable_slabs(client, db):
     register_company(client, db)
-    result = client.post("/api/statutory/it/income-tax-calculate", json={"annual_income": 1000000, "deductions": 100000, "slabs": [{"upto": 500000, "rate": 0}, {"upto": 1000000, "rate": 0.1}, {"upto": None, "rate": 0.2}]})
+    result = client.post(
+        "/api/statutory/it/income-tax-calculate",
+        json={
+            "annual_income": 1000000,
+            "deductions": 100000,
+            "slabs": [{"upto": 500000, "rate": 0}, {"upto": 1000000, "rate": 0.1}, {"upto": None, "rate": 0.2}],
+        },
+    )
     assert result.status_code == 200, result.text
     assert result.json()["taxable_income"] == 900000
     assert result.json()["estimated_tax"] == 40000
@@ -1775,10 +2566,15 @@ def test_income_tax_estimate_uses_local_configurable_slabs(client, db):
 
 def test_employee_pf_profile_is_saved_and_listed(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PF-EMP", status="ACTIVE")
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PF-EMP", status="ACTIVE"
+    )
     db.add(employee)
     db.commit()
-    saved = client.put(f"/api/statutory/pf/employee-profiles/{employee.id}", json={"uan": "100012345678", "pf_number": "MH/123/456", "esi_number": "ESI-001", "pf_eligible": True})
+    saved = client.put(
+        f"/api/statutory/pf/employee-profiles/{employee.id}",
+        json={"uan": "100012345678", "pf_number": "MH/123/456", "esi_number": "ESI-001", "pf_eligible": True},
+    )
     assert saved.status_code == 200, saved.text
     assert saved.json()["uan"] == "100012345678"
     listed = client.get("/api/statutory/pf/employee-profiles")
@@ -1790,7 +2586,16 @@ def test_leave_policy_configuration_rules_are_persisted(client, db):
     register_company(client, db)
     created = client.post(
         "/api/people/leave/policies",
-        json={"name": "Earned Leave", "leave_type": "EARNED", "annual_days": 24, "grant_frequency": "MONTHLY", "carry_forward_days": 10, "weekend_rule": "EXCLUDE_WEEKENDS", "prorate_enabled": True, "year_end_action": "CARRY_FORWARD"},
+        json={
+            "name": "Earned Leave",
+            "leave_type": "EARNED",
+            "annual_days": 24,
+            "grant_frequency": "MONTHLY",
+            "carry_forward_days": 10,
+            "weekend_rule": "EXCLUDE_WEEKENDS",
+            "prorate_enabled": True,
+            "year_end_action": "CARRY_FORWARD",
+        },
     )
     assert created.status_code == 201, created.text
     details = client.get(f"/api/people/leave/policies/{created.json()['id']}")
@@ -1804,25 +2609,77 @@ def test_leave_policy_configuration_rules_are_persisted(client, db):
 
 def test_leave_policy_excluding_weekends_limits_requested_days(client, db):
     user = register_company(client, db)
-    policy = m.LeavePolicy(organization_id=user.organization_id, name="Working Days", leave_type="ANNUAL", annual_days=10, weekend_rule="EXCLUDE_WEEKENDS")
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="LEAVE-WE", status="ACTIVE")
+    policy = m.LeavePolicy(
+        organization_id=user.organization_id,
+        name="Working Days",
+        leave_type="ANNUAL",
+        annual_days=10,
+        weekend_rule="EXCLUDE_WEEKENDS",
+    )
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="LEAVE-WE", status="ACTIVE"
+    )
     db.add_all([policy, employee])
     db.commit()
-    response = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-10-02T00:00:00+05:30", "end_date": "2026-10-04T00:00:00+05:30", "days": 1, "reason": "Working-day leave"})
+    response = client.post(
+        f"/api/people/employees/{employee.id}/leave",
+        json={
+            "policy_id": policy.id,
+            "start_date": "2026-10-02T00:00:00+05:30",
+            "end_date": "2026-10-04T00:00:00+05:30",
+            "days": 1,
+            "reason": "Working-day leave",
+        },
+    )
     assert response.status_code == 201, response.text
-    rejected = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-10-02T00:00:00+05:30", "end_date": "2026-10-04T00:00:00+05:30", "days": 2, "reason": "Over request"})
+    rejected = client.post(
+        f"/api/people/employees/{employee.id}/leave",
+        json={
+            "policy_id": policy.id,
+            "start_date": "2026-10-02T00:00:00+05:30",
+            "end_date": "2026-10-04T00:00:00+05:30",
+            "days": 2,
+            "reason": "Over request",
+        },
+    )
     assert rejected.status_code == 422
 
 
 def test_prorated_leave_policy_uses_join_month_allowance(client, db):
     user = register_company(client, db)
-    policy = m.LeavePolicy(organization_id=user.organization_id, name="Prorated", leave_type="ANNUAL", annual_days=12, prorate_enabled=True)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="LEAVE-PR", status="ACTIVE", joined_at=datetime(2026, 10, 15))
+    policy = m.LeavePolicy(
+        organization_id=user.organization_id, name="Prorated", leave_type="ANNUAL", annual_days=12, prorate_enabled=True
+    )
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="LEAVE-PR",
+        status="ACTIVE",
+        joined_at=datetime(2026, 10, 15),
+    )
     db.add_all([policy, employee])
     db.commit()
-    accepted = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-11-01T00:00:00+05:30", "end_date": "2026-11-03T00:00:00+05:30", "days": 3, "reason": "Within prorated balance"})
+    accepted = client.post(
+        f"/api/people/employees/{employee.id}/leave",
+        json={
+            "policy_id": policy.id,
+            "start_date": "2026-11-01T00:00:00+05:30",
+            "end_date": "2026-11-03T00:00:00+05:30",
+            "days": 3,
+            "reason": "Within prorated balance",
+        },
+    )
     assert accepted.status_code == 201, accepted.text
-    rejected = client.post(f"/api/people/employees/{employee.id}/leave", json={"policy_id": policy.id, "start_date": "2026-12-01T00:00:00+05:30", "end_date": "2026-12-04T00:00:00+05:30", "days": 4, "reason": "Beyond prorated balance"})
+    rejected = client.post(
+        f"/api/people/employees/{employee.id}/leave",
+        json={
+            "policy_id": policy.id,
+            "start_date": "2026-12-01T00:00:00+05:30",
+            "end_date": "2026-12-04T00:00:00+05:30",
+            "days": 4,
+            "reason": "Beyond prorated balance",
+        },
+    )
     assert rejected.status_code == 422
 
 
@@ -1877,17 +2734,45 @@ def test_admin_leave_transactions_reports_and_settings_are_local(client, db):
     user = register_company(client, db)
     employee = db.scalar(select(m.Employee).where(m.Employee.organization_id == user.organization_id))
     if not employee:
-        employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="ADM-LEAVE", status="ACTIVE", profile={})
-        db.add(employee); db.flush()
-    policy = m.LeavePolicy(organization_id=user.organization_id, name="Admin Annual", leave_type="ANNUAL", annual_days=20)
-    db.add(policy); db.flush()
-    leave = m.LeaveRequest(employee_id=employee.id, policy_id=policy.id, start_date=datetime(2026, 6, 1), end_date=datetime(2026, 6, 2), days=2, status="PENDING", reason="Initial")
-    db.add(leave); db.commit()
-    updated = client.put(f"/api/people/leave/requests/{leave.id}/admin", json={"status": "APPROVED", "reason": "Updated"})
+        employee = m.Employee(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            employee_number="ADM-LEAVE",
+            status="ACTIVE",
+            profile={},
+        )
+        db.add(employee)
+        db.flush()
+    policy = m.LeavePolicy(
+        organization_id=user.organization_id, name="Admin Annual", leave_type="ANNUAL", annual_days=20
+    )
+    db.add(policy)
+    db.flush()
+    leave = m.LeaveRequest(
+        employee_id=employee.id,
+        policy_id=policy.id,
+        start_date=datetime(2026, 6, 1),
+        end_date=datetime(2026, 6, 2),
+        days=2,
+        status="PENDING",
+        reason="Initial",
+    )
+    db.add(leave)
+    db.commit()
+    updated = client.put(
+        f"/api/people/leave/requests/{leave.id}/admin", json={"status": "APPROVED", "reason": "Updated"}
+    )
     assert updated.status_code == 200 and updated.json()["status"] == "APPROVED"
     report = client.get("/api/people/leave/reports/consolidated?status=APPROVED")
     assert report.status_code == 200 and report.json()["items"][0]["days"] == 2
-    saved = client.put("/api/people/leave/admin-settings", json={"categories": [{"code": "CASUAL"}], "schemes": [{"name": "Standard"}], "options": {"year": 2026, "allow_only_current_year": False}})
+    saved = client.put(
+        "/api/people/leave/admin-settings",
+        json={
+            "categories": [{"code": "CASUAL"}],
+            "schemes": [{"name": "Standard"}],
+            "options": {"year": 2026, "allow_only_current_year": False},
+        },
+    )
     assert saved.status_code == 200
     assert client.get("/api/people/leave/admin-settings").json()["options"]["year"] == 2026
     removed = client.delete(f"/api/people/leave/requests/{leave.id}/admin")
@@ -1896,14 +2781,24 @@ def test_admin_leave_transactions_reports_and_settings_are_local(client, db):
 
 def test_purchase_order_register_employees_and_attachments_are_local(client, db):
     user = register_company(client, db)
-    employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="PO-EMP", status="ACTIVE")
-    db.add(employee); db.commit()
-    created = client.post("/api/people/purchase-orders", json={"po_number": "PO-001", "vendor": "Local Vendor", "status": "OPEN"})
+    employee = m.Employee(
+        organization_id=user.organization_id, user_id=user.id, employee_number="PO-EMP", status="ACTIVE"
+    )
+    db.add(employee)
+    db.commit()
+    created = client.post(
+        "/api/people/purchase-orders", json={"po_number": "PO-001", "vendor": "Local Vendor", "status": "OPEN"}
+    )
     assert created.status_code == 201, created.text
     po = created.json()
-    assigned = client.post(f"/api/people/purchase-orders/{po['id']}/employees", json={"employee_id": employee.id, "role": "Consultant"})
+    assigned = client.post(
+        f"/api/people/purchase-orders/{po['id']}/employees", json={"employee_id": employee.id, "role": "Consultant"}
+    )
     assert assigned.status_code == 200 and assigned.json()["employee_number"] == "PO-EMP"
-    attachment = client.post(f"/api/people/purchase-orders/{po['id']}/attachments", json={"file_name": "contract.pdf", "content_base64": "cGRm"})
+    attachment = client.post(
+        f"/api/people/purchase-orders/{po['id']}/attachments",
+        json={"file_name": "contract.pdf", "content_base64": "cGRm"},
+    )
     assert attachment.status_code == 200 and attachment.json()["file_name"] == "contract.pdf"
     detail = client.get(f"/api/people/purchase-orders/{po['id']}")
     assert detail.status_code == 200 and len(detail.json()["employees"]) == 1 and len(detail.json()["attachments"]) == 1
@@ -1915,11 +2810,20 @@ def test_one_time_statutory_projection_fee_approval_and_invoice_are_local(client
     created = client.post("/api/statutory/one-time/projections", json={"name": "Factory license", "amount": 12500})
     assert created.status_code == 201, created.text
     projection = created.json()
-    fee = client.post(f"/api/statutory/one-time/projections/{projection['id']}/fees", json={"fee_type": "LICENSE", "amount": 1200, "reference": "LIC-1"})
+    fee = client.post(
+        f"/api/statutory/one-time/projections/{projection['id']}/fees",
+        json={"fee_type": "LICENSE", "amount": 1200, "reference": "LIC-1"},
+    )
     assert fee.status_code == 200 and fee.json()["amount"] == 1200
-    invoice = client.put(f"/api/statutory/one-time/projections/{projection['id']}/invoice", json={"number": "INV-1", "amount": 12500, "reconciliation": "RECONCILED"})
+    invoice = client.put(
+        f"/api/statutory/one-time/projections/{projection['id']}/invoice",
+        json={"number": "INV-1", "amount": 12500, "reconciliation": "RECONCILED"},
+    )
     assert invoice.status_code == 200 and invoice.json()["reconciliation"] == "RECONCILED"
-    approved = client.put(f"/api/statutory/one-time/projections/{projection['id']}/approval", json={"decision": "APPROVED", "note": "Reviewed"})
+    approved = client.put(
+        f"/api/statutory/one-time/projections/{projection['id']}/approval",
+        json={"decision": "APPROVED", "note": "Reviewed"},
+    )
     assert approved.status_code == 200 and approved.json()["state"] == "APPROVED"
     loaded = client.get(f"/api/statutory/one-time/projections/{projection['id']}")
     assert loaded.status_code == 200 and len(loaded.json()["fees"]) == 1
@@ -1961,7 +2865,10 @@ def test_pf_row_validation_normalizes_rows_and_detects_duplicates():
 
 def test_legacy_statutory_configuration_masters_are_local_and_organization_scoped(client, db):
     register_company(client, db)
-    saved = client.post("/api/StatutoryConfiguration/SaveLawMaster", json={"code": "PF-LAW", "name": "Provident Fund", "state": "ALL", "settings": {"effective_year": 2026}})
+    saved = client.post(
+        "/api/StatutoryConfiguration/SaveLawMaster",
+        json={"code": "PF-LAW", "name": "Provident Fund", "state": "ALL", "settings": {"effective_year": 2026}},
+    )
     assert saved.status_code == 200
     row = saved.json()["items"][0]
     listed = client.post("/api/StatutoryConfiguration/GetLawMasters", json={})
@@ -1978,34 +2885,74 @@ def test_legacy_statutory_configuration_masters_are_local_and_organization_scope
 def test_all_legacy_statutory_configuration_families_are_local(client, db):
     register_company(client, db)
     created = {}
-    for operation, code in [("SaveEstablishmentType", "EST-1"), ("SaveLawMaster", "LAW-1"), ("SaveActMaster", "ACT-1"), ("SaveFormMaster", "FORM-1"), ("SaveHierarchy", "HIER-1")]:
-        response = client.post(f"/api/StatutoryConfiguration/{operation}", json={"code": code, "name": operation, "state": "ALL", "settings": {}})
+    for operation, code in [
+        ("SaveEstablishmentType", "EST-1"),
+        ("SaveLawMaster", "LAW-1"),
+        ("SaveActMaster", "ACT-1"),
+        ("SaveFormMaster", "FORM-1"),
+        ("SaveHierarchy", "HIER-1"),
+    ]:
+        response = client.post(
+            f"/api/StatutoryConfiguration/{operation}",
+            json={"code": code, "name": operation, "state": "ALL", "settings": {}},
+        )
         assert response.status_code == 200, response.text
         created[code] = response.json()["items"][0]["id"]
-    for operation in ["GetEstablishmentTypes", "GetLawMasters", "GetActMasters", "GetFormMasters", "GetHierarchyList", "GetHierarchyTypes", "GetParentHierarchyOptions"]:
+    for operation in [
+        "GetEstablishmentTypes",
+        "GetLawMasters",
+        "GetActMasters",
+        "GetFormMasters",
+        "GetHierarchyList",
+        "GetHierarchyTypes",
+        "GetParentHierarchyOptions",
+    ]:
         response = client.post(f"/api/StatutoryConfiguration/{operation}", json={})
         assert response.status_code == 200, response.text
         assert response.json()["local_only"] is True
-    mapping = client.post("/api/StatutoryConfiguration/SaveActLawMappings", json={"id": created["ACT-1"], "mappings": [{"law_code": "LAW-1"}]})
+    mapping = client.post(
+        "/api/StatutoryConfiguration/SaveActLawMappings",
+        json={"id": created["ACT-1"], "mappings": [{"law_code": "LAW-1"}]},
+    )
     assert mapping.status_code == 200
     hierarchy = client.post("/api/StatutoryConfiguration/GetHierarchyById", json={"id": created["HIER-1"]})
     assert hierarchy.status_code == 200
-    template = client.post("/api/StatutoryConfiguration/SaveUploadTemplateDocument", json={"code": "TPL-1", "name": "Local template", "content_base64": "Y29sdW1uXG4="})
+    template = client.post(
+        "/api/StatutoryConfiguration/SaveUploadTemplateDocument",
+        json={"code": "TPL-1", "name": "Local template", "content_base64": "Y29sdW1uXG4="},
+    )
     assert template.status_code == 200
     template_id = template.json()["id"]
     assert client.post("/api/StatutoryConfiguration/GetUploadTemplateDocuments", json={}).status_code == 200
-    assert client.post("/api/StatutoryConfiguration/GetUploadTemplateDocumentById", json={"id": template_id}).status_code == 200
-    report = client.post("/api/StatutoryConfiguration/SaveRegisterReportConfiguration", json={"code": "REPORT-1", "name": "Local report", "config_type": "REPORT"})
+    assert (
+        client.post("/api/StatutoryConfiguration/GetUploadTemplateDocumentById", json={"id": template_id}).status_code
+        == 200
+    )
+    report = client.post(
+        "/api/StatutoryConfiguration/SaveRegisterReportConfiguration",
+        json={"code": "REPORT-1", "name": "Local report", "config_type": "REPORT"},
+    )
     assert report.status_code == 200
     report_id = report.json()["id"]
     assert client.post("/api/StatutoryConfiguration/GetRegisterReportConfiguration", json={}).status_code == 200
-    assert client.post("/api/StatutoryConfiguration/SaveReportSubHeader", json={"configuration_id": report_id, "id": "SUB-1", "label": "Header"}).status_code == 200
-    assert client.post("/api/StatutoryConfiguration/GetReportSubHeaders", json={"configuration_id": report_id}).status_code == 200
+    assert (
+        client.post(
+            "/api/StatutoryConfiguration/SaveReportSubHeader",
+            json={"configuration_id": report_id, "id": "SUB-1", "label": "Header"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post("/api/StatutoryConfiguration/GetReportSubHeaders", json={"configuration_id": report_id}).status_code
+        == 200
+    )
 
 
 def test_legacy_statutory_central_workflows_are_local(client, db):
     register_company(client, db)
-    location = client.post("/api/Compliance/Insert_UpdateLocation", json=[{"code": "LEG-BLR", "name": "Legacy Bengaluru", "state": "KA"}])
+    location = client.post(
+        "/api/Compliance/Insert_UpdateLocation", json=[{"code": "LEG-BLR", "name": "Legacy Bengaluru", "state": "KA"}]
+    )
     assert location.status_code == 200, location.text
     assert client.get("/api/Compliance/GetImportType").status_code == 200
     assert client.get("/api/Compliance/GenerateImportTemplate").status_code == 200
@@ -2018,7 +2965,22 @@ def test_legacy_statutory_central_workflows_are_local(client, db):
     assert client.get("/api/Compliance/FetchPayrollMigrationDetails").status_code == 200
     assert client.post("/api/Compliance/ProcessToDoActivities", json={}).status_code == 200
     assert client.post("/api/Compliance/GetManualAttendanceTemplate", json=[]).status_code == 200
-    assert client.post("/api/Compliance/UploadManualStatutoryAttendanceFromExcel", json={"rows": [{"employee_number": "UNKNOWN", "work_date": "2026-01-01", "status": "PRESENT"}]}).status_code == 200
-    holiday = client.post("/api/Compliance/CreateOrUpdateHolidayList", json=[{"date": "2026-01-26T00:00:00Z", "name": "Republic Day", "state": "ALL"}])
+    assert (
+        client.post(
+            "/api/Compliance/UploadManualStatutoryAttendanceFromExcel",
+            json={"rows": [{"employee_number": "UNKNOWN", "work_date": "2026-01-01", "status": "PRESENT"}]},
+        ).status_code
+        == 200
+    )
+    holiday = client.post(
+        "/api/Compliance/CreateOrUpdateHolidayList",
+        json=[{"date": "2026-01-26T00:00:00Z", "name": "Republic Day", "state": "ALL"}],
+    )
     assert holiday.status_code == 200, holiday.text
-    assert client.post("/api/Compliance/MarkLocationsAsExcludedForPayrolls", json=[{"location_id": location.json()["items"][0]["id"], "excluded": True}]).status_code == 200
+    assert (
+        client.post(
+            "/api/Compliance/MarkLocationsAsExcludedForPayrolls",
+            json=[{"location_id": location.json()["items"][0]["id"], "excluded": True}],
+        ).status_code
+        == 200
+    )

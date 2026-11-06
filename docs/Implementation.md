@@ -1,9 +1,9 @@
 # Implementation ledger
 
-All development, dependencies, services, and test artifacts belong to `D:\JOB_AGENT`.
+All development, dependencies, services, and test artifacts stay beneath the repository root.
 The supplied master brief is the acceptance baseline. External credentials and platform permissions are deployment inputs, not seeded integrations.
 
-**Current verification status (30 September 2026):** the expanded backend suite passes (**73 passed** on SQLite), frontend component tests pass (**7 passed**), the strict frontend build passes, Ruff passes, and the scale migration has no drift in an isolated SQLite check. The six defects recorded in the historical report have regression coverage and no longer reproduce in the current source. MySQL, browser execution, Docker, Redis/Celery transport, and live provider delivery still require their respective environments for final verification.
+> **Historical ledger:** Counts, migration heads, runtime checks, and findings below describe the dated checkpoint in their section. They are retained as an audit trail, not as present-tense evidence for the current checkout. The [November 2026 integrated verification record](analysis/2026-11-04-verification.md) records current unresolved release gates and will contain the aggregate results after the final run settles. In particular, historical MySQL or browser runs do not verify the current migration head or replace fresh MySQL, Redis/Celery, container, hosted-CI, provider, restore, and production-operation evidence.
 
 ## Architecture decisions
 
@@ -56,9 +56,9 @@ This is a working local end-to-end implementation, **not a claim that every prod
 
 ## Safe local handoff
 
-Open `http://localhost:5177`. Register your own account or use the generated credentials in `.runtime/demo-login.txt`. Demo records are clearly illustrative, schedules are paused and contacts are not authorized for outreach. No real employer application or email was sent during development/testing.
+Open `http://localhost:28778`. Register your own account or use the generated credentials in `.runtime/demo-login.txt`. Demo records are clearly illustrative, schedules are paused and contacts are not authorized for outreach. No real employer application or email was sent during development/testing.
 
-`scripts/start-local.ps1` restarts the already-initialized workspace MySQL when needed and starts this project's local services. It refuses occupied API/UI ports and does not terminate other agents' processes. Logs, dependencies, caches, portable database, encrypted uploads and browser artifacts remain beneath `D:\JOB_AGENT`. Provider setup is documented in EmailOAuth.md and Configuration.md.
+`scripts/start-local.ps1` restarts the already-initialized workspace MySQL when needed and starts this project's local services. It refuses occupied API/UI ports and does not terminate other applications' processes. Logs, dependencies, caches, portable database, encrypted uploads and browser artifacts remain beneath the repository root. Provider setup is documented in EmailOAuth.md and Configuration.md.
 
 ## Gap-closure execution — 2 October 2026
 

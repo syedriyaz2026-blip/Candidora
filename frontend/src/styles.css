@@ -940,6 +940,150 @@ strong {
   gap: 16px;
   margin-bottom: 23px;
 }
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+  margin-bottom: 23px;
+}
+.metric-card {
+  display: flex;
+  min-width: 0;
+  min-height: 112px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  padding: 17px 19px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.metric-card > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.metric-card > strong {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-family: Manrope, sans-serif;
+  font-size: clamp(20px, 2.3vw, 29px);
+  line-height: 1.2;
+}
+.metric-card > small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+.split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 21px;
+}
+.split-grid > .panel {
+  width: 100%;
+}
+
+/* Shared layout primitives used by recruiting, HR, and self-service panels. */
+.page-stack {
+  display: grid;
+  min-width: 0;
+  gap: 24px;
+}
+.page-stack > .panel {
+  margin-bottom: 0;
+}
+.inline-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.inline-actions > input:not([type="checkbox"], [type="range"], [type="file"]),
+.inline-actions > select {
+  width: auto;
+  min-width: min(150px, 100%);
+  max-width: 100%;
+  flex: 1 1 180px;
+}
+.inline-actions > textarea {
+  min-width: min(220px, 100%);
+  flex: 1 1 100%;
+}
+.inline-actions > .button,
+.inline-actions > a.button {
+  flex: 0 0 auto;
+}
+.table-wrap .inline-actions {
+  min-width: max-content;
+}
+.table-wrap .inline-actions > input:not([type="checkbox"], [type="range"], [type="file"]),
+.table-wrap .inline-actions > select {
+  width: 170px;
+  min-width: 110px;
+  flex: 0 1 170px;
+}
+.panel > .inline-actions,
+.panel > form.inline-actions,
+.panel > .compact-grid {
+  padding: 0 23px 23px;
+}
+.compact-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.compact-grid > .button {
+  justify-self: start;
+}
+.list-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.panel > .list-row {
+  margin-right: 23px;
+  margin-left: 23px;
+}
+.list-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.list-row > span > small {
+  display: block;
+  margin-top: 4px;
+}
+.list-row > .inline-actions {
+  justify-content: flex-end;
+}
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted);
+  line-height: 1.55;
+  cursor: pointer;
+}
+.checkbox-row > input[type="checkbox"] {
+  margin-top: 2px;
+}
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
 .stat-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -2142,6 +2286,48 @@ td a:hover {
 }
 .timeline small {
   font-size: 9px;
+}
+.dashboard-timeline {
+  padding: 0 26px 24px;
+}
+.dashboard-timeline > .timeline-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+.dashboard-timeline > .timeline-item:last-child {
+  border-bottom: 0;
+}
+.dashboard-timeline .timeline-item > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.dashboard-timeline .timeline-item strong,
+.dashboard-timeline .timeline-item small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dashboard-timeline .timeline-item time {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .dashboard-timeline {
+    padding-inline: 18px;
+  }
+  .dashboard-timeline > .timeline-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .dashboard-timeline .timeline-item time {
+    grid-column: 2;
+  }
 }
 .evidence {
   background: var(--surface-alt);
@@ -4105,6 +4291,17 @@ td a:hover {
   .page-content {
     padding: 25px 19px 15px;
   }
+  .metric-grid {
+    gap: 12px;
+  }
+  .metric-card {
+    min-height: 104px;
+    padding: 15px 16px;
+  }
+  .split-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
   .page-header {
     margin-bottom: 23px;
   }
@@ -5257,5 +5454,48 @@ dialog.modal::backdrop {
 
   .modal-head {
     padding: 18px 19px 14px;
+  }
+
+  .page-stack {
+    gap: 18px;
+  }
+
+  .panel > .inline-actions,
+  .panel > form.inline-actions,
+  .panel > .compact-grid {
+    padding: 0 19px 19px;
+  }
+
+  .panel > form.inline-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .panel > form.inline-actions > input:not([type="checkbox"], [type="range"], [type="file"]),
+  .panel > form.inline-actions > select,
+  .panel > form.inline-actions > textarea,
+  .panel > form.inline-actions > .button {
+    width: 100%;
+    flex-basis: auto;
+  }
+
+  .panel > .list-row {
+    margin-right: 19px;
+    margin-left: 19px;
+  }
+
+  .list-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .list-row > .inline-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .modal-actions > .button {
+    flex: 1 1 150px;
   }
 }

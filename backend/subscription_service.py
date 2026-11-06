@@ -10,6 +10,10 @@ from backend import models as m
 from backend.events import BillingEvents, create_event
 
 
+class PaymentProviderUnavailable(ValueError):
+    """Raised when a paid entitlement change cannot be provider-verified."""
+
+
 class SubscriptionService:
     """Unified subscription management for organizations, agencies, and users."""
 
@@ -57,6 +61,7 @@ class SubscriptionService:
         subscriber_type: str,
         subscriber_id: str,
         plan_id: Optional[str] = None,
+        actor_user_id: Optional[str] = None,
     ) -> m.Subscription:
         """Get existing subscription or create a new one with default plan."""
         # Check for existing subscription
@@ -85,6 +90,11 @@ class SubscriptionService:
             if not plan:
                 raise ValueError(f"No default plan found for {subscriber_type}")
 
+        if plan.price_monthly > 0:
+            raise PaymentProviderUnavailable(
+                "Paid subscriptions are unavailable until a verified payment provider is configured"
+            )
+
         # Create subscription
         now = datetime.utcnow()
         period_end = now + timedelta(days=30)
@@ -93,11 +103,11 @@ class SubscriptionService:
             subscriber_type=subscriber_type,
             subscriber_id=subscriber_id,
             plan_id=plan.id,
-            status="TRIAL" if plan.price_monthly == 0 else "ACTIVE",
+            status="ACTIVE",
             billing_cycle="monthly",
             current_period_start=now,
             current_period_end=period_end,
-            trial_end=now + timedelta(days=14) if plan.price_monthly > 0 else None,
+            trial_end=None,
             allotments=plan.limits.copy() if plan.limits else {},
         )
         db.add(subscription)
@@ -130,10 +140,11 @@ class SubscriptionService:
                 "plan_name": plan.name,
             },
         )
-        if subscriber_type == "user":
+        event_user_id = SubscriptionService._event_user_id(db, subscriber_type, subscriber_id, actor_user_id)
+        if event_user_id:
             db.add(
                 m.Task(
-                    user_id=subscriber_id,
+                    user_id=event_user_id,
                     kind="publish_event",
                     target_id=event.event_id,
                     max_attempts=3,
@@ -148,6 +159,7 @@ class SubscriptionService:
         subscription_id: str,
         new_plan_id: str,
         prorate: bool = True,
+        actor_user_id: Optional[str] = None,
     ) -> m.Subscription:
         """Change subscription plan."""
         subscription = db.get(m.Subscription, subscription_id)
@@ -159,6 +171,10 @@ class SubscriptionService:
             raise ValueError("New plan not found or inactive")
         if new_plan.target_entity_type != subscription.subscriber_type:
             raise ValueError("Plan not compatible with subscriber type")
+        if new_plan.price_monthly > 0:
+            raise PaymentProviderUnavailable(
+                "Paid plan changes are unavailable until a verified payment provider is configured"
+            )
 
         old_plan = db.get(m.SubscriptionPlan, subscription.plan_id)
         new_limits = new_plan.limits if new_plan else {}
@@ -203,7 +219,11 @@ class SubscriptionService:
                 "prorate": prorate,
             },
         )
-        db.add(m.Task(user_id=subscription.subscriber_id, kind="publish_event", target_id=event.event_id))
+        event_user_id = SubscriptionService._event_user_id(
+            db, subscription.subscriber_type, subscription.subscriber_id, actor_user_id
+        )
+        if event_user_id:
+            db.add(m.Task(user_id=event_user_id, kind="publish_event", target_id=event.event_id))
 
         return subscription
 
@@ -212,6 +232,7 @@ class SubscriptionService:
         db: Session,
         subscription_id: str,
         immediate: bool = False,
+        actor_user_id: Optional[str] = None,
     ) -> m.Subscription:
         """Cancel subscription."""
         subscription = db.get(m.Subscription, subscription_id)
@@ -228,9 +249,38 @@ class SubscriptionService:
         event = create_event(
             BillingEvents.SUBSCRIPTION_CANCELLED, subscription.id, "Subscription", {"immediate": immediate}
         )
-        db.add(m.Task(user_id=subscription.subscriber_id, kind="publish_event", target_id=event.event_id))
+        event_user_id = SubscriptionService._event_user_id(
+            db, subscription.subscriber_type, subscription.subscriber_id, actor_user_id
+        )
+        if event_user_id:
+            db.add(m.Task(user_id=event_user_id, kind="publish_event", target_id=event.event_id))
 
         return subscription
+
+    @staticmethod
+    def _event_user_id(
+        db: Session,
+        subscriber_type: str,
+        subscriber_id: str,
+        actor_user_id: Optional[str] = None,
+    ) -> Optional[str]:
+        """Choose a real user owner for the user-scoped worker queue."""
+        if actor_user_id and db.get(m.User, actor_user_id):
+            return actor_user_id
+        if subscriber_type == "user" and db.get(m.User, subscriber_id):
+            return subscriber_id
+        if subscriber_type == "agency":
+            agency = db.get(m.Agency, subscriber_id)
+            if agency and agency.owner_user_id and db.get(m.User, agency.owner_user_id):
+                return agency.owner_user_id
+        if subscriber_type == "organization":
+            return db.scalar(
+                select(m.User.id).where(
+                    m.User.organization_id == subscriber_id,
+                    m.User.active.is_(True),
+                )
+            )
+        return None
 
     @staticmethod
     def check_allotment(
@@ -333,6 +383,7 @@ class SubscriptionService:
         if not subscription:
             return {
                 "has_subscription": False,
+                "subscriber_type": subscriber_type,
                 "plan": None,
                 "status": "NONE",
                 "allotments": {},
@@ -354,6 +405,7 @@ class SubscriptionService:
 
         return {
             "has_subscription": True,
+            "subscriber_type": subscriber_type,
             "subscription_id": subscription.id,
             "plan": {
                 "id": plan.id,

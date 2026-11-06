@@ -305,6 +305,7 @@ def relevant(job, role):
 
 def create_application(db, user_id, job_id, role_id):
     job = db.get(m.Job, job_id)
+    now = m.utcnow()
     if not job or not (
         job.user_id == user_id
         or (
@@ -312,6 +313,8 @@ def create_application(db, user_id, job_id, role_id):
             and job.approval_status == "APPROVED"
             and job.lifecycle_status in {"ACTIVE", "PUBLISHED"}
             and not job.ignored
+            and (job.expires_at is None or job.expires_at > now)
+            and (job.application_deadline is None or job.application_deadline > now)
         )
     ):
         raise HTTPException(404, "Job not found")

@@ -7,6 +7,7 @@ export function VendorAuditPanel({ visible }: { visible: boolean }) {
   const dashboard = useQuery<any>(visible ? "/vendor-audits/dashboard" : "");
   const [name, setName] = useState("");
   const { act } = useAction();
+  if (!visible) return null;
   return <Panel title="Vendor audit register" subtitle="Manage organization-scoped vendor records, reviews, compliance, and finalization locally.">
     <div className="metric-grid"><div className="metric-card"><span>Vendors</span><strong>{dashboard.data?.vendors ?? 0}</strong></div><div className="metric-card"><span>In review</span><strong>{dashboard.data?.in_review ?? 0}</strong></div><div className="metric-card"><span>Finalized</span><strong>{dashboard.data?.finalized ?? 0}</strong></div></div>
     <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send("/vendor-audits/vendors", { name }); setName(""); vendors.reload(); dashboard.reload(); }, "Vendor created"); }}><input required aria-label="Vendor name" placeholder="Vendor name" value={name} onChange={(e) => setName(e.target.value)} /><Button type="submit">Add vendor</Button></form>

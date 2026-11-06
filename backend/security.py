@@ -13,7 +13,19 @@ from sqlalchemy.orm import Session as DBSession
 
 from backend.config import settings
 from backend.db import get_db
-from backend.models import Agency, AgencyMember, Audit, AuthAttempt, Session, SystemRole, SystemSetting, User, utcnow
+from backend.models import (
+    Agency,
+    AgencyMember,
+    Audit,
+    AuthAttempt,
+    Organization,
+    Session,
+    SystemRole,
+    SystemSetting,
+    User,
+    utcnow,
+)
+from backend.organization_profile import profile_metadata
 from backend.rbac import (
     can_access_agency,
     can_access_organization,
@@ -29,6 +41,8 @@ TOKEN_AUDIENCE = "job-agent-auth"
 
 def recovery_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
 DUMMY_HASH = password_hasher.hash("not-a-real-user-password")
 
 
@@ -152,7 +166,9 @@ def super_admin_user(user: User = Depends(current_user), db: DBSession = Depends
     if not user_has_role(db, user.id, "super_admin"):
         raise HTTPException(403, "Super administrator access required")
     if settings().require_admin_mfa:
-        mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+        mfa_setting = db.scalar(
+            select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa")
+        )
         if not mfa_setting or not mfa_setting.value.get("enabled"):
             raise HTTPException(403, "MFA must be enabled for administrator access")
     return user
@@ -162,7 +178,9 @@ def admin_user(user: User = Depends(current_user), db: DBSession = Depends(get_d
     if not (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
         raise HTTPException(403, "Administrator access required")
     if settings().require_admin_mfa:
-        mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+        mfa_setting = db.scalar(
+            select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa")
+        )
         if not mfa_setting or not mfa_setting.value.get("enabled"):
             raise HTTPException(403, "MFA must be enabled for administrator access")
     return user
@@ -287,10 +305,18 @@ def public(record):
         "user_id",
         "owner_user_id",
         "agency_id",
+        "secret",
+        "headers",
+        "payment_method_id",
     }
-    result = {
-        column.name: getattr(record, column.name) for column in record.__table__.columns if column.name not in hidden
-    }
+    result = {}
+    for attribute in record.__mapper__.column_attrs:
+        column = attribute.columns[0]
+        if column.name in hidden or attribute.key in hidden:
+            continue
+        result[column.name] = getattr(record, attribute.key)
+    if isinstance(record, Organization):
+        result["org_metadata"] = profile_metadata(record.org_metadata)
     if isinstance(record, User):
         role_name = "candidate"
         if record.primary_role_id:

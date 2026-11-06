@@ -55,11 +55,26 @@ def calculate_income_tax(annual_income: float, deductions: float = 0, slabs: lis
         if portion:
             amount = portion * float(slab["rate"])
             tax += amount
-            bands.append({"from": previous, "to": upper, "amount": round(portion, 2), "rate": float(slab["rate"]), "tax": round(amount, 2)})
+            bands.append(
+                {
+                    "from": previous,
+                    "to": upper,
+                    "amount": round(portion, 2),
+                    "rate": float(slab["rate"]),
+                    "tax": round(amount, 2),
+                }
+            )
         previous = upper
         if taxable <= upper:
             break
-    return {"annual_income": round(float(annual_income), 2), "deductions": round(float(deductions), 2), "taxable_income": round(taxable, 2), "estimated_tax": round(tax, 2), "bands": bands, "local_only": True}
+    return {
+        "annual_income": round(float(annual_income), 2),
+        "deductions": round(float(deductions), 2),
+        "taxable_income": round(taxable, 2),
+        "estimated_tax": round(tax, 2),
+        "bands": bands,
+        "local_only": True,
+    }
 
 
 def calculate_pf_values(

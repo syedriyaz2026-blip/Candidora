@@ -1,4 +1,5 @@
 """Track session activity for idle timeout enforcement."""
+
 import sqlalchemy as sa
 from alembic import op
 

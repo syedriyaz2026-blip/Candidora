@@ -1,11 +1,24 @@
+from datetime import timedelta
+
 from sqlalchemy import select
 
 from backend import models as m
 from backend.api.agency import current_agency
+from backend.rbac import assign_role_to_user
 from backend.security import agency_membership, password_hasher
 
 
 def test_agency_review_public_board_and_candidate_application(client, db, monkeypatch):
+    def capture_auth(response):
+        session_cookie = next(cookie for cookie in response.cookies.jar if cookie.name == "jobagent_session")
+        return session_cookie.value, session_cookie.domain, session_cookie.path, response.json()["csrf"]
+
+    def use_auth(auth):
+        session_cookie, domain, path, csrf = auth
+        client.cookies.clear()
+        client.cookies.set("jobagent_session", session_cookie, domain=domain, path=path)
+        client.headers["X-CSRF-Token"] = csrf
+
     agency = client.post(
         "/api/auth/register",
         json={
@@ -16,7 +29,8 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         },
     )
     assert agency.status_code == 201
-    client.headers["X-CSRF-Token"] = agency.json()["csrf"]
+    agency_auth = capture_auth(agency)
+    use_auth(agency_auth)
     draft = client.post(
         "/api/agency/jobs",
         json={
@@ -30,25 +44,24 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert client.post(f"/api/agency/jobs/{draft.json()['id']}/submit").status_code == 403
     assert client.get("/api/public/jobs").json()["total"] == 0
 
-    client.post("/api/auth/logout")
     admin_password = "Admin-password-31415!"
     admin = m.User(
         email="super@example.com", name="Super Admin", password_hash=password_hasher.hash(admin_password), is_admin=True
     )
     db.add(admin)
+    db.flush()
+    assign_role_to_user(db, admin.id, "super_admin", is_primary=True)
     db.commit()
     login = client.post("/api/auth/login", json={"email": admin.email, "password": admin_password})
-    client.headers["X-CSRF-Token"] = login.json()["csrf"]
+    assert login.status_code == 200
+    admin_auth = capture_auth(login)
+    use_auth(admin_auth)
     verification = client.post(
         f"/api/admin/agencies/{agency.json()['user']['id']}/decision",
         json={"decision": "VERIFIED", "note": "Agency identity verified"},
     )
     assert verification.status_code == 200
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     posting = client.post(
         "/api/agency/jobs",
         json={
@@ -62,19 +75,9 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     )
     assert posting.status_code == 201, posting.text
     job_id = posting.json()["id"]
-    client.post("/api/auth/logout")
-    login = client.post("/api/auth/login", json={"email": admin.email, "password": admin_password})
-    client.headers["X-CSRF-Token"] = login.json()["csrf"]
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
     submitted = client.post(f"/api/agency/jobs/{job_id}/submit")
     assert submitted.status_code == 202
-    client.post("/api/auth/logout")
-    login = client.post("/api/auth/login", json={"email": admin.email, "password": admin_password})
-    client.headers["X-CSRF-Token"] = login.json()["csrf"]
+    use_auth(admin_auth)
     decision = client.post(
         f"/api/admin/marketplace/jobs/{job_id}/decision",
         json={"decision": "PUBLISHED", "note": "Verified agency listing"},
@@ -82,12 +85,13 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert decision.status_code == 200
     assert client.get("/api/public/jobs").json()["total"] == 1
 
-    client.post("/api/auth/logout")
     candidate = client.post(
         "/api/auth/register",
         json={"email": "candidate-market@example.com", "name": "Candidate", "password": "Candidate-password-31415!"},
     )
-    client.headers["X-CSRF-Token"] = candidate.json()["csrf"]
+    assert candidate.status_code == 201
+    candidate_auth = capture_auth(candidate)
+    use_auth(candidate_auth)
     role = client.post("/api/roles", json={"name": "Python Engineer"}).json()
     assert client.get("/api/jobs").json()["total"] >= 1
     application = client.post("/api/applications", json={"job_id": job_id, "role_id": role["id"]})
@@ -97,11 +101,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     submitted_application = client.post(f"/api/applications/{application_id}/submit")
     assert submitted_application.status_code == 200
     assert submitted_application.json()["status"] == "SUBMITTED"
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     recruitment_workflow = client.put(
         f"/api/agency/jobs/{job_id}/recruitment-workflow",
         json={
@@ -157,11 +157,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert reviewed.status_code == 200
     assert reviewed.json()["decision"] == "INTERVIEW_APPROVED"
     assert client.get("/api/notifications").status_code == 200
-    client.post("/api/auth/logout")
-    candidate_login = client.post(
-        "/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    use_auth(candidate_auth)
     history = client.get(f"/api/applications/{application_id}")
     assert history.status_code == 200
     assert history.json()["status"] == "INTERVIEW_APPROVED"
@@ -190,11 +186,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert completed.status_code == 200 and completed.json()["status"] == "AWAITING_REVIEW"
     assert completed.json()["report"]["objective_summary"]
     assert completed.json()["report"]["ai_provider"] == "not-configured"
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     review = client.post(
         f"/api/agency/interviews/{session_id}/review",
         json={
@@ -210,11 +202,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert detail.status_code == 200
     start_event = next(event for event in detail.json()["events"] if event["event"] == "STARTED")
     assert start_event["detail"]["consent"] is False and "readiness" in start_event["detail"]
-    client.post("/api/auth/logout")
-    candidate_login = client.post(
-        "/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    use_auth(candidate_auth)
     sessions = client.get(f"/api/applications/{application_id}/interviews").json()
     assert len(sessions) == 2 and sessions[1]["round"]["position"] == 2
     progressed = client.get(f"/api/applications/{application_id}")
@@ -227,31 +215,19 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         json={"reason": "Network interrupted while loading the assessment", "recoverable": True},
     )
     assert failure.status_code == 200 and failure.json()["status"] == "AUTHORIZED"
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     offer_blocked = client.post(
         f"/api/agency/applications/{application_id}/offer",
         json={"title": "Backend Engineer", "salary": 1000000, "currency": "INR", "terms": "Pending final round."},
     )
     assert offer_blocked.status_code == 409
-    client.post("/api/auth/logout")
-    candidate_login = client.post(
-        "/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    use_auth(candidate_auth)
     scheduled = client.post(
         f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/schedule",
         json={"scheduled_for": "2026-10-06T10:00:00+05:30"},
     )
     assert scheduled.status_code == 200
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     calendar = client.get(f"/api/agency/interviews/{sessions[1]['id']}/calendar.ics")
     assert calendar.status_code == 200 and "BEGIN:VCALENDAR" in calendar.text
     assert (
@@ -282,11 +258,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         f"/api/agency/interviews/{sessions[1]['id']}/calendar-sync", json={"provider": "google_calendar"}
     )
     assert resynced.status_code == 200 and resynced.json().get("already_synced") is not True
-    client.post("/api/auth/logout")
-    candidate_login = client.post(
-        "/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    use_auth(candidate_auth)
     assert client.post(f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/start").status_code == 200
     completed_final = client.post(
         f"/api/applications/{application_id}/interviews/{sessions[1]['id']}/complete",
@@ -297,11 +269,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         },
     )
     assert completed_final.status_code == 200 and completed_final.json()["status"] == "AWAITING_REVIEW"
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     final_review = client.post(
         f"/api/agency/interviews/{sessions[1]['id']}/review",
         json={
@@ -322,11 +290,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         },
     )
     assert offer.status_code == 201 and offer.json()["offer"]["status"] == "SENT"
-    client.post("/api/auth/logout")
-    candidate_login = client.post(
-        "/api/auth/login", json={"email": "candidate-market@example.com", "password": "Candidate-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = candidate_login.json()["csrf"]
+    use_auth(candidate_auth)
     accepted = client.post(
         f"/api/applications/{application_id}/offer/decision", json={"decision": "ACCEPT", "note": "I accept the offer."}
     )
@@ -336,18 +300,13 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         and accepted.json()["offer"]["status"] == "ACCEPTED"
     )
 
-    client.post("/api/auth/logout")
-    agency_login = client.post(
-        "/api/auth/login", json={"email": "agency@example.com", "password": "Agency-password-31415!"}
-    )
-    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    use_auth(agency_auth)
     assert (
         client.post(
             f"/api/agency/jobs/{job_id}/status", json={"action": "CLOSE", "note": "Position filled"}
         ).status_code
         == 200
     )
-    client.post("/api/auth/logout")
     closed_candidate = client.post(
         "/api/auth/register",
         json={
@@ -421,16 +380,26 @@ def test_multiple_agency_memberships_use_deterministic_context(db):
     )
     db.add_all([first, second])
     db.flush()
-    db.add_all(
-        [
-            m.AgencyMember(agency_id=first.id, user_id=user.id, role="RECRUITER", active=True),
-            m.AgencyMember(agency_id=second.id, user_id=user.id, role="RECRUITER", active=True),
-        ]
+    older_membership = m.AgencyMember(
+        agency_id=first.id,
+        user_id=user.id,
+        role="RECRUITER",
+        active=True,
+        created_at=m.utcnow() - timedelta(seconds=1),
     )
+    newer_membership = m.AgencyMember(
+        agency_id=second.id,
+        user_id=user.id,
+        role="RECRUITER",
+        active=True,
+        created_at=m.utcnow(),
+    )
+    db.add_all([older_membership, newer_membership])
     db.commit()
 
     membership = agency_membership(db, user)
 
+    assert older_membership.created_at < newer_membership.created_at
     assert membership.agency_id == first.id
 
     agency, selected = current_agency(db, user)

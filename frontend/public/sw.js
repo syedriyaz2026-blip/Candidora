@@ -3,7 +3,7 @@
 
 // Bump this whenever the application shell/theme changes so installed PWAs do
 // not keep serving stale CSS and JavaScript after a deployment.
-const CACHE_NAME = 'candidora-v2';
+const CACHE_NAME = 'candidora-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -13,8 +13,6 @@ const STATIC_ASSETS = [
 const CACHE_STRATEGIES = {
   // Static assets - cache first
   static: 'cache-first',
-  // API requests - network first with fallback
-  api: 'network-first',
   // Images - cache first with stale-while-revalidate
   images: 'stale-while-revalidate',
   // Fonts - cache first
@@ -39,7 +37,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames
-          .filter((name) => name !== CACHE_NAME)
+          .filter((name) => name.startsWith('candidora-') && name !== CACHE_NAME)
           .map((name) => caches.delete(name))
       );
     }).then(() => self.clients.claim())
@@ -60,17 +58,29 @@ self.addEventListener('fetch', (event) => {
   if (!url.protocol.startsWith('http')) {
     return;
   }
+
+  // Cache Storage is shared by every account using this browser profile. API
+  // responses can contain private workspace data, so always leave them to the
+  // browser network stack and the server's normal authentication handling.
+  const isPrivateTransport =
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/ws' ||
+    url.pathname.startsWith('/ws/');
+  if (url.origin !== self.location.origin || isPrivateTransport) {
+    return;
+  }
   
   // Determine cache strategy based on request type
-  const isApiRequest = url.pathname.startsWith('/api/');
   const isImageRequest = request.destination === 'image' || 
     /\.(png|jpg|jpeg|gif|webp|svg|ico)$/i.test(url.pathname);
   const isFontRequest = request.destination === 'font' ||
     /\.(woff|woff2|ttf|eot)$/i.test(url.pathname);
-  const isStaticAsset = /\.(js|css|html|json|txt|xml)$/i.test(url.pathname);
+  const isNavigation = request.mode === 'navigate';
+  const isStaticAsset = /\.(js|css|json|txt|xml)$/i.test(url.pathname);
   
   let strategy;
-  if (isApiRequest) {
+  if (isNavigation) {
     strategy = 'network-first';
   } else if (isImageRequest) {
     strategy = 'stale-while-revalidate';
@@ -129,7 +139,8 @@ async function networkFirst(request, cache) {
     }
     return response;
   } catch (error) {
-    const cached = await cache.match(request);
+    const cached = await cache.match(request) ||
+      (request.mode === 'navigate' && (await cache.match('/index.html') || await cache.match('/')));
     if (cached) {
       return cached;
     }
@@ -177,8 +188,8 @@ self.addEventListener('push', (event) => {
   const data = event.data.json();
   const options = {
     body: data.body,
-    icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-72x72.png',
+    icon: '/icons/icon-192x192.svg',
+    badge: '/icons/icon-72x72.svg',
     vibrate: [100, 50, 100],
     data: {
       url: data.url || '/',
@@ -196,22 +207,25 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   
-  const url = event.notification.data?.url || '/';
+  const requestedUrl = new URL(event.notification.data?.url || '/', self.location.origin);
+  const targetUrl = requestedUrl.origin === self.location.origin
+    ? requestedUrl.href
+    : `${self.location.origin}/`;
   
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true })
       .then((clients) => {
         // Try to focus existing window
         for (const client of clients) {
-          if (client.url === url && 'focus' in client) {
+          if (client.url === targetUrl && 'focus' in client) {
             return client.focus();
           }
         }
         // Open new window
-        return clients.openWindow(url);
+        return clients.openWindow(targetUrl);
       })
   );
-}
+});
 
 // Periodic background sync (if supported)
 self.addEventListener('periodicsync', (event) => {

@@ -55,7 +55,9 @@ def upgrade():
     op.create_index("ix_workflow_executions_event_key", "workflow_executions", ["event_key"], unique=False)
     op.create_index("ix_workflow_executions_status", "workflow_executions", ["status"], unique=False)
     op.create_index("ix_workflow_executions_available_at", "workflow_executions", ["available_at"], unique=False)
-    op.create_index("ix_workflow_executions_status_available", "workflow_executions", ["status", "available_at"], unique=False)
+    op.create_index(
+        "ix_workflow_executions_status_available", "workflow_executions", ["status", "available_at"], unique=False
+    )
 
 
 def downgrade():

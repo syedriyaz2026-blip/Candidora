@@ -1,5 +1,7 @@
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import QueuePool
 
 from backend.config import settings
 
@@ -14,6 +16,17 @@ _engine_options = {
     "echo": _config.db_echo,
     "connect_args": {"check_same_thread": False} if _config.database_url.startswith("sqlite") else {},
 }
+_database_url = make_url(_config.database_url)
+if (
+    _database_url.get_backend_name() == "sqlite"
+    and (_database_url.database or "").startswith("file:")
+    and _database_url.query.get("mode") == "memory"
+    and _database_url.query.get("uri", "").lower() in {"true", "1"}
+):
+    # Named shared-memory databases support independent request connections.
+    # SingletonThreadPool can close an in-use connection when request threads
+    # outnumber its thread slots; QueuePool tracks actual connection checkouts.
+    _engine_options["poolclass"] = QueuePool
 if _config.database_url.startswith("mysql"):
     _engine_options.update(
         pool_size=_config.db_pool_size,

@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import smtplib
 import time
 
 import jwt
@@ -16,6 +17,8 @@ from backend.db import get_db
 from backend.rbac import assign_role_to_user, init_rbac
 from backend.security import (
     DUMMY_HASH,
+    TOKEN_AUDIENCE,
+    TOKEN_ISSUER,
     audit,
     check_auth_rate,
     current_user,
@@ -25,25 +28,10 @@ from backend.security import (
     password_hasher,
     public,
     recovery_digest,
-    TOKEN_AUDIENCE,
-    TOKEN_ISSUER,
 )
-from backend.services import notify, quota
+from backend.services import notify
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
-def verification_token(user):
-    return jwt.encode(
-        {
-            "sub": user.id,
-            "purpose": "email_verification",
-            "exp": int(time.time()) + 86400,
-            "nonce": secrets.token_urlsafe(16),
-            "iss": TOKEN_ISSUER,
-            "aud": TOKEN_AUDIENCE,
-        },
-        settings().jwt_secret,
-        algorithm="HS256",
-    )
 
 
 def valid_mfa_code(row, value: str, consume: bool = False) -> bool:
@@ -144,8 +132,8 @@ def register(data: s.Register, request: Request, response: Response, db=Depends(
     return {"user": public(user), "csrf": session.csrf}
 
 
-@limiter.limit("10/minute")
 @router.post("/login")
+@limiter.limit("10/minute")
 def login(data: s.Login, request: Request, response: Response, db=Depends(get_db)):
     check_auth_rate(db, request)
     user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower()))
@@ -157,7 +145,15 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     )
     if mfa_setting and mfa_setting.value.get("enabled"):
         challenge = jwt.encode(
-            {"sub": user.id, "purpose": "mfa", "exp": int(time.time()) + 300, "iss": TOKEN_ISSUER, "aud": TOKEN_AUDIENCE}, settings().jwt_secret, algorithm="HS256"
+            {
+                "sub": user.id,
+                "purpose": "mfa",
+                "exp": int(time.time()) + 300,
+                "iss": TOKEN_ISSUER,
+                "aud": TOKEN_AUDIENCE,
+            },
+            settings().jwt_secret,
+            algorithm="HS256",
         )
         return {"mfa_required": True, "challenge": challenge}
     session = make_session(db, user, response)
@@ -181,24 +177,52 @@ def request_ess_otp(data: dict, request: Request, db=Depends(get_db)):
     user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
     if user:
         code = f"{secrets.randbelow(1_000_000):06d}"
-        row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "ess_otp"))
+        row = db.scalar(
+            select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "ess_otp")
+        )
         if not row:
             row = m.SystemSetting(user_id=user.id, key="ess_otp")
             db.add(row)
         row.value = {"digest": hashlib.sha256(code.encode()).hexdigest(), "expires_at": m.utcnow().timestamp() + 300}
-        notify(db, user.id, "Your Candidora ESS sign-in code", f"Your one-time sign-in code is {code}. It expires in five minutes.", "/self-service", "account")
+        notify(
+            db,
+            user.id,
+            "Your Candidora ESS sign-in code",
+            f"Your one-time sign-in code is {code}. It expires in five minutes.",
+            "/self-service",
+            "account",
+        )
         audit(db, user.id, "auth.ess_otp.requested", user.id)
     db.commit()
-    return {"ok": True, "message": "If that account exists, a sign-in code was sent through the local notification channel.", "local_only": True}
+    return {
+        "ok": True,
+        "message": "If that account exists, a sign-in code was sent through the local notification channel.",
+        "local_only": True,
+    }
 
 
 @router.post("/otp/sign-in")
-def ess_otp_sign_in(data: dict, response: Response, db=Depends(get_db)):
+@limiter.limit("10/minute")
+def ess_otp_sign_in(data: dict, request: Request, response: Response, db=Depends(get_db)):
+    check_auth_rate(db, request)
     email = str(data.get("email") or "").lower().strip()
     code = str(data.get("code") or "").strip()
     user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
-    row = db.scalar(select(m.SystemSetting).where(m.SystemSetting.user_id == (user.id if user else ""), m.SystemSetting.key == "ess_otp")) if user else None
-    if not user or not row or row.value.get("expires_at", 0) < m.utcnow().timestamp() or not secrets.compare_digest(row.value.get("digest", ""), hashlib.sha256(code.encode()).hexdigest()):
+    row = (
+        db.scalar(
+            select(m.SystemSetting).where(
+                m.SystemSetting.user_id == (user.id if user else ""), m.SystemSetting.key == "ess_otp"
+            )
+        )
+        if user
+        else None
+    )
+    if (
+        not user
+        or not row
+        or row.value.get("expires_at", 0) < m.utcnow().timestamp()
+        or not secrets.compare_digest(row.value.get("digest", ""), hashlib.sha256(code.encode()).hexdigest())
+    ):
         raise HTTPException(401, "The ESS sign-in code is invalid or expired")
     row.value = {"used": True, "used_at": m.utcnow().isoformat()}
     session = make_session(db, user, response)
@@ -257,32 +281,58 @@ def email_verification_status(user=Depends(current_user), db=Depends(get_db)):
 
 @router.post("/email-verification/request")
 def request_email_verification(user=Depends(current_user), db=Depends(get_db)):
+    from backend.notification_email import deliver
+    from backend.services import quota
+
+    config = settings()
+    if not config.smtp_host or not config.smtp_from:
+        raise HTTPException(503, "Secure mailbox verification is not configured; no verification token was issued")
     quota(db, user.id, "email-verification", 5, hourly=True)
-    token = verification_token(user)
+    expires_at = int(time.time()) + 900
+    token = jwt.encode(
+        {
+            "sub": user.id,
+            "purpose": "email_verification",
+            "exp": expires_at,
+            "nonce": secrets.token_urlsafe(24),
+            "iss": TOKEN_ISSUER,
+            "aud": TOKEN_AUDIENCE,
+        },
+        config.jwt_secret,
+        algorithm="HS256",
+    )
     row = db.scalar(
         select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "email_verification")
     )
     if not row:
         row = m.SystemSetting(user_id=user.id, key="email_verification")
         db.add(row)
-    row.value = {"verified": False, "digest": recovery_digest(token), "expires_at": time.time() + 86400}
-    notify(
-        db,
-        user.id,
-        "Verify your Candidora email",
-        "Confirm your email address within 24 hours.",
-        "/verify-email?token=" + token,
-        "account",
-    )
+    row.value = {"verified": False, "digest": recovery_digest(token), "expires_at": expires_at}
     audit(db, user.id, "auth.email_verification.requested", user.id)
+    # Persist before SMTP so an accepted message always has a usable token.
+    # Neither API responses nor in-app notifications receive the secret link.
     db.commit()
-    return {"ok": True, "message": "If email delivery is configured, a verification message will be sent."}
+    link = config.frontend_origin.rstrip("/") + "/verify-email?token=" + token
+    try:
+        deliver(user.email, "Verify your Candidora email", "Verify your email within 15 minutes:\n\n" + link)
+    except (OSError, smtplib.SMTPException):
+        audit(db, user.id, "auth.email_verification.delivery_failed", user.id)
+        db.commit()
+        raise HTTPException(502, "The verification email could not be sent. Please try again later.") from None
+    return {"ok": True, "channel": "email"}
 
 
 @router.post("/email-verification/confirm")
 def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
     try:
-        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]})
+        payload = jwt.decode(
+            data.token,
+            settings().jwt_secret,
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            audience=TOKEN_AUDIENCE,
+            options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]},
+        )
         if payload.get("purpose") != "email_verification":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):
@@ -314,7 +364,14 @@ def confirm_email_verification(data: s.EmailVerification, db=Depends(get_db)):
 @router.post("/password/recovery/reset")
 def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends(get_db)):
     try:
-        payload = jwt.decode(data.token, settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]})
+        payload = jwt.decode(
+            data.token,
+            settings().jwt_secret,
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            audience=TOKEN_AUDIENCE,
+            options={"require": ["sub", "purpose", "exp", "iss", "aud", "nonce"]},
+        )
         user_id = payload.get("sub")
         if payload.get("purpose") != "password_recovery":
             raise ValueError
@@ -348,9 +405,18 @@ def reset_password(data: s.PasswordRecoveryReset, response: Response, db=Depends
 
 
 @router.post("/mfa/verify")
-def verify_mfa(data: s.MfaCode, response: Response, db=Depends(get_db)):
+@limiter.limit("10/minute")
+def verify_mfa(data: s.MfaCode, request: Request, response: Response, db=Depends(get_db)):
+    check_auth_rate(db, request)
     try:
-        payload = jwt.decode(data.challenge or "", settings().jwt_secret, algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=TOKEN_AUDIENCE, options={"require": ["sub", "purpose", "exp", "iss", "aud"]})
+        payload = jwt.decode(
+            data.challenge or "",
+            settings().jwt_secret,
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            audience=TOKEN_AUDIENCE,
+            options={"require": ["sub", "purpose", "exp", "iss", "aud"]},
+        )
         if payload.get("purpose") != "mfa":
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError):
@@ -421,6 +487,44 @@ def disable_mfa(data: s.MfaCode, user=Depends(current_user), db=Depends(get_db))
 @router.get("/me")
 def me(request: Request, user=Depends(current_user)):
     return {"user": public(user), "csrf": request.state.session.csrf}
+
+
+@router.post("/websocket-ticket")
+def websocket_ticket(request: Request, user=Depends(current_user), db=Depends(get_db)):
+    """Issue a short-lived browser-readable ticket without exposing the session cookie."""
+    expires_in_seconds = 60
+    nonce = secrets.token_urlsafe(16)
+    ticket = jwt.encode(
+        {
+            "sub": user.id,
+            "sid": request.state.session.id,
+            "purpose": "websocket_connect",
+            "exp": int(time.time()) + expires_in_seconds,
+            "nonce": nonce,
+            "iss": TOKEN_ISSUER,
+            "aud": "job-agent-websocket",
+        },
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
+    outstanding = db.scalars(
+        select(m.SystemSetting).where(
+            m.SystemSetting.user_id == user.id,
+            m.SystemSetting.key.like("ws_ticket_%"),
+        )
+    ).all()
+    for existing in outstanding:
+        if float(existing.value.get("expires_at", 0)) <= time.time():
+            db.delete(existing)
+    db.add(
+        m.SystemSetting(
+            user_id=user.id,
+            key="ws_ticket_" + hashlib.sha256(nonce.encode()).hexdigest(),
+            value={"session_id": request.state.session.id, "expires_at": time.time() + expires_in_seconds},
+        )
+    )
+    db.commit()
+    return {"ticket": ticket, "expires_in_seconds": expires_in_seconds}
 
 
 @router.post("/logout")

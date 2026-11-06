@@ -1,9 +1,9 @@
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+from backend import models  # noqa: F401
 from backend.config import settings
 from backend.db import Base
-from backend import models  # noqa: F401
 
 if context.is_offline_mode():
     context.configure(url=settings().database_url, target_metadata=Base.metadata, literal_binds=True)

@@ -31,6 +31,10 @@ describe("workspace controls", () => {
     fireEvent.click(toggle);
     expect(change).toHaveBeenCalledWith(false);
   });
+  it("announces pending button actions", () => {
+    render(<Button busy>Saving changes</Button>);
+    expect(screen.getByRole("button", { name: "Saving changes" })).toHaveAttribute("aria-busy", "true");
+  });
   it("renders unknown matching scores without inventing a percentage", () => {
     render(<Score value={null} />);
     expect(

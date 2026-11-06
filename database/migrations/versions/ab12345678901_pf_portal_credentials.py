@@ -1,4 +1,5 @@
 """Add encrypted tenant-scoped PF portal credentials."""
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -14,7 +15,9 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
-        sa.Column("organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "organization_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("portal", sa.String(40), nullable=False),
         sa.Column("username", sa.String(160), nullable=False),
         sa.Column("encrypted_secret", sa.Text(), nullable=False),

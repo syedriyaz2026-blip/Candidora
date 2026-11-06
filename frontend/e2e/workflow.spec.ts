@@ -236,9 +236,14 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   });
   await page.getByRole("button", { name: "Switch to light mode" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => {
+    const sidebar = await page.locator(".sidebar").boundingBox();
+    return !sidebar || sidebar.x + sidebar.width <= 1;
+  }).toBe(true);
   await page.screenshot({
     path: "../.runtime/screenshots/dashboard-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,

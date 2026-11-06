@@ -1,10 +1,19 @@
 """Fail-fast checks for production configuration before deployment."""
+
 import os
 import sys
+
+
 def main() -> int:
     required = [
-        "JWT_SECRET", "ENCRYPTION_KEY", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD",
-        "REDIS_PASSWORD", "S3_BUCKET", "S3_REGION", "ANTIVIRUS_COMMAND",
+        "JWT_SECRET",
+        "ENCRYPTION_KEY",
+        "MYSQL_PASSWORD",
+        "MYSQL_ROOT_PASSWORD",
+        "REDIS_PASSWORD",
+        "S3_BUCKET",
+        "S3_REGION",
+        "ANTIVIRUS_COMMAND",
     ]
     missing = [name for name in required if not os.getenv(name, "").strip()]
     if missing:

@@ -9,7 +9,7 @@ export function EmployeePfProfilePanel({ visible, employees }: { visible: boolea
   const { act } = useAction();
   if (!visible) return null;
   return <Panel title="Employee PF master" subtitle="Maintain employee UAN, PF number, ESI number, and PF eligibility.">
-    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send(`/statutory/pf/employee-profiles/${form.employee_id}`, { uan: form.uan, pf_number: form.pf_number, esi_number: form.esi_number, pf_eligible: form.pf_eligible }); setForm({ employee_id: "", uan: "", pf_number: "", esi_number: "", pf_eligible: true }); profiles.reload(); }, "PF profile saved"); }}>
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); act(async () => { await send(`/statutory/pf/employee-profiles/${form.employee_id}`, { uan: form.uan, pf_number: form.pf_number, esi_number: form.esi_number, pf_eligible: form.pf_eligible }, "PUT"); setForm({ employee_id: "", uan: "", pf_number: "", esi_number: "", pf_eligible: true }); profiles.reload(); }, "PF profile saved"); }}>
       <select required aria-label="PF employee" value={form.employee_id} onChange={(event) => setForm({ ...form, employee_id: event.target.value })}><option value="">Select employee</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_number}</option>)}</select>
       <input aria-label="UAN" placeholder="UAN" value={form.uan} onChange={(event) => setForm({ ...form, uan: event.target.value })} />
       <input aria-label="PF number" placeholder="PF number" value={form.pf_number} onChange={(event) => setForm({ ...form, pf_number: event.target.value })} />

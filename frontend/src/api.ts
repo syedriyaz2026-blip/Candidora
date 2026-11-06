@@ -24,16 +24,16 @@ export async function api<T = any>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const headers = new Headers(options.headers);
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body !== undefined && !isFormData && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (csrf && !headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", csrf);
   const response = await fetch("/api" + path, {
     ...options,
     credentials: "include",
-    headers: {
-      ...(options.body instanceof FormData
-        ? {}
-        : { "Content-Type": "application/json" }),
-      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
-      ...options.headers,
-    },
+    headers,
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -49,10 +49,26 @@ export async function api<T = any>(
       ? result.detail
           .map((e: any) => `${e.loc.slice(1).join(".")}: ${e.msg}`)
           .join("; ")
-      : result.detail;
+      : typeof result.detail === "string"
+        ? result.detail
+        : result.detail?.message;
     throw new Error(detail || `Request failed (${response.status})`);
   }
   return result as T;
+}
+
+export function withQuery(
+  path: string,
+  params?: Record<string, string | number | boolean | null | undefined>,
+) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      query.set(key, String(value));
+    }
+  });
+  const encoded = query.toString();
+  return encoded ? `${path}?${encoded}` : path;
 }
 export function send<T = any>(path: string, body?: unknown, method = "POST") {
   return api<T>(path, {
@@ -108,7 +124,7 @@ export function money(value?: number | null, currency = "INR") {
 
 export const adminApi = {
   listUsers: (params?: { role?: string; organization_id?: string; agency_id?: string; active?: boolean; page?: number; page_size?: number }) =>
-    api(`/admin/users`, { method: "POST", body: JSON.stringify(params) }),
+    api(withQuery("/admin/users", params)),
   getUser: (userId: string) => api(`/admin/users/${userId}`),
   createUser: (data: any) => send("/admin/users", data),
   updateUser: (userId: string, data: any) => api(`/admin/users/${userId}`, { method: "PUT", body: JSON.stringify(data) }),
@@ -116,31 +132,49 @@ export const adminApi = {
   resetPassword: (userId: string, newPassword: string) => send(`/admin/users/${userId}/reset-password`, { new_password: newPassword }),
   addUserRole: (userId: string, data: any) => send(`/admin/users/${userId}/roles`, data),
   removeUserRole: (userId: string, roleName: string, scopeType?: string, scopeId?: string) =>
-    api(`/admin/users/${userId}/roles/${roleName}`, { method: "DELETE", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeId }) }),
+    api(withQuery(`/admin/users/${userId}/roles/${roleName}`, { scope_type: scopeType, scope_id: scopeId }), { method: "DELETE" }),
 
   listOrganizations: (params?: { status?: string; page?: number; page_size?: number }) =>
-    api(`/admin/organizations`, { method: "POST", body: JSON.stringify(params) }),
+    api(withQuery("/admin/organizations", params)),
   getOrganization: (orgId: string) => api(`/admin/organizations/${orgId}`),
   createOrganization: (data: any) => send("/admin/organizations", data),
   updateOrganization: (orgId: string, data: any) => api(`/admin/organizations/${orgId}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteOrganization: (orgId: string) => api(`/admin/organizations/${orgId}`, { method: "DELETE" }),
 
   listAgencies: (params?: { status?: string; page?: number; page_size?: number }) =>
-    api(`/admin/agencies`, { method: "POST", body: JSON.stringify(params) }),
+    api(withQuery("/admin/agencies", params)),
   createAgency: (data: any) => send("/admin/agencies", data),
-  verifyAgency: (agencyId: string, data: any) => send(`/admin/agencies/${agencyId}/verify`, data),
+  verifyAgency: (agencyId: string, data: any) => send(`/admin/agencies/${agencyId}/verify`, data, "PUT"),
 
   getAuditLogs: (params?: { user_id?: string; action?: string; page?: number; page_size?: number }) =>
-    api(`/admin/audit-logs`, { method: "POST", body: JSON.stringify(params) }),
+    api(withQuery("/admin/audit-logs", params)),
 
-  listAdminScopes: (adminUserId?: string) => api(`/admin/admin-scopes`, { method: "POST", body: JSON.stringify({ admin_user_id: adminUserId }) }),
+  listAdminScopes: (adminUserId?: string) => api(withQuery("/admin/admin-scopes", { admin_user_id: adminUserId })),
   assignAdminScope: (data: any) => send("/admin/admin-scopes", data),
   removeAdminScope: (scopeId: string) => api(`/admin/admin-scopes/${scopeId}`, { method: "DELETE" }),
 
   getRbacConfig: () => api("/admin/rbac-config"),
   listRoles: () => api("/admin/roles"),
   listPermissions: () => api("/admin/permissions"),
+  createWorkflow: (data: unknown) => send("/admin/workflows", data),
+  updateWorkflow: (workflowId: string, data: unknown) => send(`/admin/workflows/${workflowId}`, data, "PUT"),
+  decideWorkflow: (workflowId: string, status: "ACTIVATE" | "PAUSE" | "RETIRE") =>
+    send(`/admin/workflows/${workflowId}/decision`, { status }),
 };
+
+export function workflowDefinitionPayload(workflow: {
+  name: string;
+  trigger: string;
+  steps: unknown[];
+  policy: Record<string, unknown>;
+}) {
+  return {
+    name: workflow.name,
+    trigger: workflow.trigger,
+    definition: { steps: workflow.steps },
+    policy: workflow.policy,
+  };
+}
 
 export function hasPermission(user: User | null, permission: string): boolean {
   if (!user) return false;
@@ -197,7 +231,7 @@ export const billingApi = {
   createSubscription: (planId: string, billingCycle?: string) => api("/billing/subscription", { method: "POST", body: JSON.stringify({ plan_id: planId, billing_cycle: billingCycle || "monthly" }) }),
   cancelSubscription: (immediate: boolean = false) => api("/billing/subscription/cancel", { method: "POST", body: JSON.stringify({ immediate }) }),
   changePlan: (planId: string, prorate: boolean = true) => api("/billing/subscription/change-plan", { method: "POST", body: JSON.stringify({ new_plan_id: planId, prorate }) }),
-  listInvoices: (params?: { status?: string; page?: number; page_size?: number }) => api("/billing/invoices", { method: "POST", body: JSON.stringify(params || {}) }),
+  listInvoices: (params?: { status?: string; page?: number; page_size?: number }) => api(withQuery("/billing/invoices", params)),
   getInvoice: (invoiceId: string) => api("/billing/invoices/" + invoiceId),
   payInvoice: (invoiceId: string, data: { amount: number; currency: string; payment_method: string; transaction_id?: string }) => api("/billing/invoices/" + invoiceId + "/pay", { method: "POST", body: JSON.stringify(data) }),
   getUsage: () => api("/billing/usage"),

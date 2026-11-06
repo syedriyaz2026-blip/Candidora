@@ -19,6 +19,7 @@ from backend.api import (
     auth,
     billing,
     company,
+    forms,
     hr_foundation,
     jobs,
     messages,
@@ -28,7 +29,6 @@ from backend.api import (
     people,
     resources,
     statutory,
-    forms,
     vendor_audit,
     webhooks,
 )
@@ -106,7 +106,7 @@ def request_size_limit():
 
 
 async def bounded_body(request: Request, max_bytes: int):
-    received, chunks, too_large, more_body = 0, [], False, True
+    received, chunks, more_body = 0, [], True
     while more_body:
         message = await request._receive()
         if message["type"] == "http.disconnect":
@@ -114,12 +114,12 @@ async def bounded_body(request: Request, max_bytes: int):
         chunk = message.get("body", b"")
         received += len(chunk)
         more_body = message.get("more_body", False)
-        if too_large or received > max_bytes:
-            too_large = True
-            chunks.clear()
-            continue
+        if received > max_bytes:
+            # Return as soon as the streamed cap is crossed. Draining an
+            # unbounded chunked body would let a client hold a worker open.
+            return None
         chunks.append(chunk)
-    return None if too_large else b"".join(chunks)
+    return b"".join(chunks)
 
 
 @app.middleware("http")
@@ -133,7 +133,10 @@ async def guard_and_log(request: Request, call_next):
     length = request.headers.get("content-length")
     if length is not None:
         try:
-            if int(length) > max_bytes:
+            parsed_length = int(length)
+            if parsed_length < 0:
+                return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
+            if parsed_length > max_bytes:
                 return JSONResponse({"detail": "Request is too large"}, status_code=413)
         except ValueError:
             return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)

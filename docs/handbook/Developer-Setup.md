@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Windows PowerShell, Python 3.13 with the repository virtual environment, Node.js 22, npm, and optionally Docker Desktop for the Compose path. Work from `D:\JOB_AGENT`.
+Windows PowerShell, Python 3.12 or newer with the repository virtual environment, Node.js 22, npm, and optionally Docker Desktop for the Compose path. Work from the repository root.
 
 ## Install and configure
 
@@ -17,7 +17,7 @@ Use the existing `.venv` and `frontend\package-lock.json`. Copy configuration th
 .\scripts\start-local.ps1
 ```
 
-The script starts API `127.0.0.1:8177`, frontend `127.0.0.1:5177`, local worker, and scheduler. Open `http://localhost:5177`. Logs are in `.runtime`. Stop only the processes started for the task; do not reset the database.
+The script starts API `127.0.0.1:28777`, frontend `localhost:28778`, local worker, and scheduler. Open `http://localhost:28778`. Logs are in `.runtime`. Stop only the processes started for the task; do not reset the database.
 
 ## Checks
 

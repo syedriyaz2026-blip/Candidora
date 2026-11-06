@@ -13,14 +13,17 @@ jobs:
   static-security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
       - name: Scan repository for secrets
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run Semgrep security rules
-        uses: semgrep/semgrep-action@v1
+      - uses: actions/setup-python@v7.0.0
         with:
-          config: p/python p/secrets p/owasp-top-ten
+          python-version: '3.13'
+      - name: Run Semgrep security rules
+        run: |
+          python -m pip install --disable-pip-version-check semgrep==1.182.0
+          semgrep scan --error --config p/python --config p/secrets --config p/owasp-top-ten .

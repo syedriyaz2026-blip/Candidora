@@ -22,8 +22,7 @@ def validate_leave_request(
     available_calendar_days = (end_date.date() - start_date.date()).days + 1
     if weekend_rule == "EXCLUDE_WEEKENDS":
         available_days = sum(
-            1 for offset in range(available_calendar_days)
-            if (start_date.date() + timedelta(days=offset)).weekday() < 5
+            1 for offset in range(available_calendar_days) if (start_date.date() + timedelta(days=offset)).weekday() < 5
         )
     else:
         available_days = available_calendar_days
