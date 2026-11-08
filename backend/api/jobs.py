@@ -320,6 +320,15 @@ def accessible_application(db, application_id, user):
         return row
     if job and user.account_type == "agency" and job.agency_id:
         agency_membership(db, user, job.agency_id)
+        if job.organization_id and not db.scalar(
+            select(m.ClientContract).where(
+                m.ClientContract.client_organization_id == job.organization_id,
+                m.ClientContract.agency_id == job.agency_id,
+                m.ClientContract.status == "ACTIVE",
+                (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
+            )
+        ):
+            raise HTTPException(404, "Application not found")
         return row
     if job and user.account_type == "company" and job.organization_id == user.organization_id:
         return row

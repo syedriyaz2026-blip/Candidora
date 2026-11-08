@@ -20,7 +20,7 @@ def upgrade():
         ),
         sa.Column("code", sa.String(60), nullable=False),
         sa.Column("name", sa.String(160), nullable=False),
-        sa.Column("description", sa.Text(), nullable=False, server_default=""),
+        sa.Column("description", sa.Text(), nullable=False),
         sa.Column("fields", sa.JSON(), nullable=False),
         sa.Column("validations", sa.JSON(), nullable=False),
         sa.Column("transitions", sa.JSON(), nullable=False),
@@ -41,7 +41,7 @@ def upgrade():
         sa.Column("values", sa.JSON(), nullable=False),
         sa.Column("status", sa.String(40), nullable=False, server_default="SUBMITTED"),
         sa.Column("submitted_by", sa.String(36), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("review_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("review_note", sa.Text(), nullable=False),
     )
     op.create_index("ix_form_submissions_organization_id", "form_submissions", ["organization_id"])
     op.create_index("ix_form_submissions_form_id", "form_submissions", ["form_id"])

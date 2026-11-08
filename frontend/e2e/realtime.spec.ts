@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { io } from "socket.io-client";
+import io from "socket.io-client";
 
 test("real-time transport uses one-time tickets and rejects revoked sessions", async ({ request, baseURL }) => {
   const registration = await request.post("/api/auth/register", {

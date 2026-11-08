@@ -22,7 +22,7 @@ def upgrade():
         sa.Column("policy_id", sa.String(36), sa.ForeignKey("leave_policies.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("grant_year", sa.Integer(), nullable=False),
         sa.Column("days", sa.Float(), nullable=False),
-        sa.Column("reason", sa.Text(), nullable=False, server_default=""),
+        sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     for name, column in (

@@ -24,7 +24,7 @@ from backend.hr_lifecycle import validate_employee_status_transition
 from backend.leave_service import granted_leave_days, remaining_leave_days, validate_leave_request
 from backend.payroll_service import calculate_salary_components, evaluate_payroll_formula
 from backend.performance_service import validate_performance_cycle
-from backend.rbac import user_has_permission, user_has_role
+from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
 from backend.security import audit, current_user, require_permission
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
@@ -828,6 +828,11 @@ def convert_offer_to_employee(
         status="ONBOARDING",
     )
     db.add(employee)
+    # A candidate keeps the same account, but the accepted company offer makes
+    # the employee self-service portal the primary workspace for this login.
+    # The original candidate role remains attached as history/eligibility data
+    # without exposing candidate navigation as the default experience.
+    assign_role_to_user(db, data.user_id, "employee", is_primary=True, assigned_by=user.id)
     audit(
         db,
         user.id,
@@ -4438,6 +4443,45 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
             for entry, run in payslips
         ],
     }
+
+
+@router.get("/self-service/onboarding")
+def self_service_onboarding(user=Depends(current_user), db=Depends(get_db)):
+    """Return the linked employee's pre-onboarding review for self-service completion."""
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    profile = employee.profile or {}
+    return {
+        "employee_id": employee.id,
+        "status": employee.status,
+        "review": profile.get("onboarding_review") or {},
+        "documents": profile.get("onboarding_documents") or [],
+        "editable": employee.status == "ONBOARDING",
+    }
+
+
+@router.put("/self-service/onboarding")
+def save_self_service_onboarding(
+    data: s.OnboardingReviewInput, user=Depends(current_user), db=Depends(get_db)
+):
+    """Save candidate-provided pre-onboarding data without changing HR status."""
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    if employee.status != "ONBOARDING":
+        raise HTTPException(409, "Pre-onboarding details can only be edited before confirmation")
+    values = data.model_dump(mode="json")
+    if values.get("same_as_permanent_address"):
+        values["present_address"] = values.get("permanent_address", "")
+    employee.profile = {**(employee.profile or {}), "onboarding_review": values}
+    audit(db, user.id, "employee.self_service.onboarding.updated", employee.id, fields=list(values.keys()))
+    db.commit()
+    return {"employee_id": employee.id, "status": employee.status, "review": values, "saved": True}
 
 
 @router.get("/self-service/dashboard")

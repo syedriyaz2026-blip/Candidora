@@ -2,30 +2,92 @@ from typing import Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import Integer, func, or_, select
 
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.security import company_user, owned, public
+from backend.security import current_user, public, user_has_role
 
 router = APIRouter(prefix="/api/messages", tags=["Internal Messaging"])
+
+
+def _messageable_ids(db, user):
+    """Return users connected through an application, tenant, agency, or thread."""
+    ids = {user.id}
+    ids.update(db.scalars(select(m.InternalMessage.sender_id).where(m.InternalMessage.recipient_id == user.id)).all())
+    ids.update(db.scalars(select(m.InternalMessage.recipient_id).where(m.InternalMessage.sender_id == user.id)).all())
+
+    agency_ids = set(db.scalars(select(m.AgencyMember.agency_id).where(
+        m.AgencyMember.user_id == user.id, m.AgencyMember.active.is_(True), m.AgencyMember.agency_id.is_not(None)
+    )).all())
+    job_ids = set()
+    if user.account_type == "candidate" or user_has_role(db, user.id, "candidate"):
+        job_ids.update(db.scalars(select(m.Application.job_id).where(m.Application.user_id == user.id)).all())
+    if user.organization_id:
+        job_ids.update(db.scalars(select(m.Job.id).where(m.Job.organization_id == user.organization_id)).all())
+    if agency_ids:
+        job_ids.update(db.scalars(select(m.Job.id).where(m.Job.agency_id.in_(agency_ids))).all())
+
+    if job_ids:
+        ids.update(db.scalars(select(m.Job.user_id).where(m.Job.id.in_(job_ids))).all())
+        app_query = select(m.Application.user_id).where(m.Application.job_id.in_(job_ids))
+        ids.update(db.scalars(app_query).all())
+        org_ids = set(db.scalars(select(m.Job.organization_id).where(
+            m.Job.id.in_(job_ids), m.Job.organization_id.is_not(None)
+        )).all())
+        if org_ids:
+            ids.update(db.scalars(select(m.User.id).where(m.User.organization_id.in_(org_ids), m.User.active.is_(True))).all())
+        linked_agencies = set(db.scalars(select(m.Job.agency_id).where(
+            m.Job.id.in_(job_ids), m.Job.agency_id.is_not(None)
+        )).all()) | agency_ids
+        if linked_agencies:
+            ids.update(db.scalars(select(m.AgencyMember.user_id).where(
+                m.AgencyMember.agency_id.in_(linked_agencies), m.AgencyMember.active.is_(True)
+            )).all())
+
+    # Company and agency colleagues are always valid local collaborators.
+    if user.organization_id:
+        ids.update(db.scalars(select(m.User.id).where(
+            m.User.organization_id == user.organization_id, m.User.active.is_(True)
+        )).all())
+    if agency_ids:
+        ids.update(db.scalars(select(m.AgencyMember.user_id).where(
+            m.AgencyMember.agency_id.in_(agency_ids), m.AgencyMember.active.is_(True)
+        )).all())
+    return ids
+
+
+@router.get("/participants")
+def list_participants(user=Depends(current_user), db=Depends(get_db)):
+    ids = _messageable_ids(db, user) - {user.id}
+    users = db.scalars(select(m.User).where(m.User.id.in_(ids), m.User.active.is_(True)).order_by(m.User.name)).all()
+    return [public(item) for item in users]
 
 
 @router.post("", status_code=201)
 def send_message(
     data: s.InternalMessageCreate,
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     recipient = db.get(m.User, data.recipient_id)
     if not recipient or not recipient.active:
         raise HTTPException(404, "Recipient not found")
+    if data.recipient_id not in _messageable_ids(db, user):
+        raise HTTPException(403, "This recipient is not part of your hiring or employment workspace")
 
     if data.related_job_id:
-        owned(db, m.Job, data.related_job_id, user.id)
+        job = db.get(m.Job, data.related_job_id)
+        if not job or (job.user_id != user.id and job.organization_id != user.organization_id):
+            raise HTTPException(403, "Job is outside your workspace")
     if data.related_application_id:
-        owned(db, m.Application, data.related_application_id, user.id)
+        application = db.get(m.Application, data.related_application_id)
+        if not application:
+            raise HTTPException(404, "Application not found")
+        job = db.get(m.Job, application.job_id)
+        if application.user_id != user.id and (not job or job.organization_id != user.organization_id):
+            raise HTTPException(403, "Application is outside your workspace")
 
     thread_id = data.thread_id
     if thread_id:
@@ -76,7 +138,7 @@ def list_messages(
     unread_only: bool = False,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     query = select(m.InternalMessage).where(
@@ -130,7 +192,7 @@ def list_messages(
 
 @router.get("/threads")
 def list_threads(
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     threads = db.execute(
@@ -140,9 +202,10 @@ def list_threads(
             func.count(m.InternalMessage.id).label("message_count"),
             func.sum(
                 (
-                    m.InternalMessage.recipient_id
-                    == user.id & m.InternalMessage.read.is_(False) & m.InternalMessage.archived_by_recipient.is_(False)
-                ).cast(int)
+                    (m.InternalMessage.recipient_id == user.id)
+                    & (m.InternalMessage.read.is_(False))
+                    & (m.InternalMessage.archived_by_recipient.is_(False))
+                ).cast(Integer)
             ).label("unread_count"),
         )
         .where(
@@ -185,7 +248,7 @@ def list_threads(
 
 @router.get("/unread-count")
 def get_unread_count(
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     count = db.scalar(
@@ -201,7 +264,7 @@ def get_unread_count(
 @router.post("/{message_id}/read")
 def mark_as_read(
     message_id: str,
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     message = db.get(m.InternalMessage, message_id)
@@ -217,7 +280,7 @@ def mark_as_read(
 @router.post("/threads/{thread_id}/read")
 def mark_thread_as_read(
     thread_id: str,
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     messages = db.scalars(
@@ -236,7 +299,7 @@ def mark_thread_as_read(
 @router.post("/{message_id}/archive")
 def archive_message(
     message_id: str,
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     message = db.get(m.InternalMessage, message_id)
@@ -255,7 +318,7 @@ def archive_message(
 @router.post("/threads/{thread_id}/archive")
 def archive_thread(
     thread_id: str,
-    user=Depends(company_user),
+    user=Depends(current_user),
     db=Depends(get_db),
 ):
     messages = db.scalars(

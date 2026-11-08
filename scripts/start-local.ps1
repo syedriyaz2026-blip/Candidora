@@ -2,6 +2,11 @@ param([switch]$Seed)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
+# The Windows local runner uses a direct database worker and does not start a
+# Redis service. Keep Redis for Docker/production, but make local sign-in and
+# rate limiting work without an extra dependency.
+$env:REDIS_URL = 'memory://local'
+$env:RATE_LIMIT_STORAGE_URI = 'memory://local'
 $env:TEMP = Join-Path $projectRoot '.runtime\tmp'
 $env:TMP = $env:TEMP
 $env:npm_config_cache = Join-Path $projectRoot '.cache\npm'

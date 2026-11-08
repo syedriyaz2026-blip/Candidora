@@ -24,10 +24,12 @@ def upgrade():
         ),
         sa.Column("requested_status", sa.String(30), nullable=False),
         sa.Column("requested_hours", sa.Float(), nullable=False, server_default="0"),
-        sa.Column("reason", sa.Text(), nullable=False, server_default=""),
+        # MySQL does not allow defaults on TEXT columns. The ORM supplies the
+        # empty-string default when creating a request.
+        sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("status", sa.String(30), nullable=False, server_default="PENDING"),
         sa.Column("decided_by", sa.String(36), sa.ForeignKey("users.id", ondelete="SET NULL")),
-        sa.Column("decision_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("decision_note", sa.Text(), nullable=False),
     )
     for name, column in (
         ("attendance_id", "attendance_id"),

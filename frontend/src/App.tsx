@@ -75,6 +75,7 @@ const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ defa
 const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ default: m.CompanyDashboard })));
 const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HRWorkspace })));
 const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").then((m) => ({ default: m.EmployeeSelfService })));
+const Messages = lazy(() => import("./pages/Messages").then((m) => ({ default: m.Messages })));
 
 const navigation = [
   {
@@ -84,6 +85,7 @@ const navigation = [
       ["/jobs", "Discover jobs", Search],
       ["/roles", "Job roles", Target],
       ["/applications", "Applications", BriefcaseBusiness],
+      ["/messages", "Messages", Mail],
       ["/automation", "Automation", Workflow],
     ],
   },
@@ -101,7 +103,6 @@ const navigation = [
     section: "MANAGE",
     items: [
       ["/profile", "My profile", UserRound],
-      ["/people/self-service", "My employee workspace", UsersRound],
       ["/connections", "Connections", Link2],
       ["/billing", "Billing & Subscription", CreditCard],
       ["/settings", "Settings", Settings2],
@@ -168,6 +169,13 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               ? "Create your personal job-search workspace."
               : "Your next opportunity is waiting. Let’s get to it."}
           </p>
+          {!recovery && !register && (
+            <div className="login-pills" aria-label="Available portals">
+              <span><UserRound size={15} /> Candidate portal</span>
+              <span><BriefcaseBusiness size={15} /> Agency portal</span>
+              <span><Building2 size={15} /> Company portal</span>
+            </div>
+          )}
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -454,7 +462,7 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     if (r === "company_user") return isCompanyUser(user);
     if (r === "manager") return hasRole(user, "manager");
     if (r === "agency_user") return isAgencyUser(user);
-    if (r === "candidate") return user.account_type === "candidate" || hasRole(user, "candidate");
+    if (r === "candidate") return !hasRole(user, "employee") && (user.account_type === "candidate" || hasRole(user, "candidate"));
     return hasRole(user, r);
   });
   if (!hasAccess) {
@@ -805,11 +813,12 @@ return (
               <Route path="/jobs/:id" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><JobDetail /></RoleGate>} />
               <Route path="/applications" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
               <Route path="/applications/:id" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
+              <Route path="/messages" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "agency_user", "admin", "super_admin"]}><Messages /></RoleGate>} />
               <Route path="/profile" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
               <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Resumes /></RoleGate>} />
               <Route path="/sources" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Sources /></RoleGate>} />
               <Route path="/connections" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Connections /></RoleGate>} />
-              <Route path="/billing" element={<RoleGate user={user} allowed={["company_user", "admin", "super_admin"]}><Billing /></RoleGate>} />
+              <Route path="/billing" element={<RoleGate user={user} allowed={["candidate", "company_user", "admin", "super_admin"]}><Billing /></RoleGate>} />
               <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
               <Route path="/emails" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
               <Route path="/email-templates" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><EmailTemplates /></RoleGate>} />
@@ -826,7 +835,7 @@ return (
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "manager", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
-              <Route path="/people/self-service" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "manager", "admin", "super_admin"]}><EmployeeSelfService /></RoleGate>} />
+              <Route path="/people/self-service" element={<RoleGate user={user} allowed={["employee"]}><EmployeeSelfService /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}

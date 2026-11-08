@@ -76,16 +76,25 @@ def current_agency(db, user, require_approved=False):
 
 def ensure_agency_job_authorized(db, job, agency_id):
     """Enforce client authorization before an agency sees company candidate data."""
-    if job.organization_id and not db.scalar(
+    if not agency_job_has_active_contract(db, job, agency_id):
+        raise HTTPException(403, "An active agency-company authorization is required for this job")
+    return job
+
+
+def agency_job_has_active_contract(db, job, agency_id):
+    """Return whether an agency may currently see a job's company data."""
+    if not job or job.agency_id != agency_id:
+        return False
+    if not job.organization_id:
+        return True
+    return bool(db.scalar(
         select(m.ClientContract).where(
             m.ClientContract.client_organization_id == job.organization_id,
             m.ClientContract.agency_id == agency_id,
             m.ClientContract.status == "ACTIVE",
             (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
         )
-    ):
-        raise HTTPException(403, "An active agency-company authorization is required for this job")
-    return job
+    ))
 
 
 def agency_job_query(agency_id, q="", status=None):
@@ -134,7 +143,7 @@ def public_jobs(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
+    return {"items": [agency_job_view(db, row) for row in rows], "total": len(rows), "page": page, "page_size": page_size}
 
 
 @router.get("/public/jobs/{job_id}")
@@ -294,10 +303,11 @@ def agency_jobs(
 ):
     agency, _ = current_agency(db, user)
     statement = agency_job_query(agency.id, q, status)
-    total = db.scalar(select(func.count()).select_from(statement.subquery()))
-    rows = db.scalars(
-        statement.order_by(m.Job.updated_at.desc(), m.Job.id.desc()).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+    rows = db.scalars(statement.order_by(m.Job.updated_at.desc(), m.Job.id.desc())).all()
+    rows = [row for row in rows if agency_job_has_active_contract(db, row, agency.id)]
+    total = len(rows)
+    start = (page - 1) * page_size
+    rows = rows[start : start + page_size]
     return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
@@ -439,7 +449,11 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         .where(m.Job.agency_id == agency.id)
         .order_by(m.Application.updated_at.desc())
     ).all()
-    rows = [row for row in rows if ensure_agency_job_authorized(db, db.get(m.Job, row.job_id), agency.id)]
+    rows = [
+        row
+        for row in rows
+        if agency_job_has_active_contract(db, db.get(m.Job, row.job_id), agency.id)
+    ]
     result = []
     for row in rows:
         match = db.scalar(

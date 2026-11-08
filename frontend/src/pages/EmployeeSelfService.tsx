@@ -29,10 +29,12 @@ type SelfServiceData = {
     status: string;
   }>;
 };
+type OnboardingData = { editable: boolean; review: Record<string, any>; status: string };
 
 export function EmployeeSelfService() {
   const [data, setData] = useState<SelfServiceData | null>(null);
   const [error, setError] = useState("");
+  const [onboarding, setOnboarding] = useState<OnboardingData | null>(null);
   const [busy, setBusy] = useState(false);
   const [leave, setLeave] = useState({
     policy_id: "",
@@ -52,6 +54,11 @@ export function EmployeeSelfService() {
     try {
       const nextData = await api<SelfServiceData>("/people/self-service");
       setData(nextData);
+      try {
+        setOnboarding(await api<OnboardingData>("/people/self-service/onboarding"));
+      } catch {
+        setOnboarding(null);
+      }
       setError("");
     } catch (loadError) {
       const message = loadError instanceof Error ? loadError.message : "Unable to load your employee workspace";
@@ -102,6 +109,9 @@ export function EmployeeSelfService() {
   return (
     <>
       <PageHeader eyebrow="AFTER JOINING" title="My employee workspace" description="Manage your own attendance, leave, profile details, documents, and payroll history." />
+      {onboarding && <OnboardingPanel data={onboarding} busy={busy} onSave={(values) => action(async () => {
+        await send("/people/self-service/onboarding", values, "PUT");
+      })} />}
       <div className="metric-grid">
         <div className="metric-card">
           <span>Employee number</span>
@@ -261,4 +271,32 @@ export function EmployeeSelfService() {
       </Panel>
     </>
   );
+}
+
+function OnboardingPanel({ data, busy, onSave }: { data: OnboardingData; busy: boolean; onSave: (values: Record<string, unknown>) => Promise<void> }) {
+  const [form, setForm] = useState(() => ({
+    first_name: data.review.first_name || "", last_name: data.review.last_name || "", full_name: data.review.full_name || "",
+    father_name: data.review.father_name || "", mobile: data.review.mobile || "", permanent_address: data.review.permanent_address || "",
+    present_address: data.review.present_address || "", same_as_permanent_address: Boolean(data.review.same_as_permanent_address),
+    joining_date: data.review.joining_date ? String(data.review.joining_date).slice(0, 10) : "", designation: data.review.designation || "",
+    department: data.review.department || "", laptop_required: Boolean(data.review.laptop_required),
+  }));
+  const set = (key: string, value: unknown) => setForm((current) => ({ ...current, [key]: value }));
+  return <Panel title="Pre-onboarding details" subtitle={data.editable ? "Complete your joining information before HR confirmation." : "These details are locked after confirmation."}>
+    <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void onSave({ ...form, joining_date: form.joining_date ? new Date(`${form.joining_date}T00:00:00Z`).toISOString() : null }); }}>
+      <Field label="First name"><input required disabled={!data.editable} value={form.first_name} onChange={(event) => set("first_name", event.target.value)} /></Field>
+      <Field label="Last name"><input disabled={!data.editable} value={form.last_name} onChange={(event) => set("last_name", event.target.value)} /></Field>
+      <Field label="Full name"><input required disabled={!data.editable} value={form.full_name} onChange={(event) => set("full_name", event.target.value)} /></Field>
+      <Field label="Father / parent name"><input disabled={!data.editable} value={form.father_name} onChange={(event) => set("father_name", event.target.value)} /></Field>
+      <Field label="Mobile"><input disabled={!data.editable} value={form.mobile} onChange={(event) => set("mobile", event.target.value)} /></Field>
+      <Field label="Joining date"><input type="date" disabled={!data.editable} value={form.joining_date} onChange={(event) => set("joining_date", event.target.value)} /></Field>
+      <Field label="Designation"><input disabled={!data.editable} value={form.designation} onChange={(event) => set("designation", event.target.value)} /></Field>
+      <Field label="Department"><input disabled={!data.editable} value={form.department} onChange={(event) => set("department", event.target.value)} /></Field>
+      <Field label="Permanent address" full><textarea disabled={!data.editable} rows={2} value={form.permanent_address} onChange={(event) => set("permanent_address", event.target.value)} /></Field>
+      <Field label="Present address" full><textarea disabled={!data.editable || form.same_as_permanent_address} rows={2} value={form.same_as_permanent_address ? form.permanent_address : form.present_address} onChange={(event) => set("present_address", event.target.value)} /></Field>
+      <label className="checkbox-row"><input type="checkbox" disabled={!data.editable} checked={form.same_as_permanent_address} onChange={(event) => set("same_as_permanent_address", event.target.checked)} /> Present address is the same as permanent address</label>
+      <label className="checkbox-row"><input type="checkbox" disabled={!data.editable} checked={form.laptop_required} onChange={(event) => set("laptop_required", event.target.checked)} /> Laptop required for joining</label>
+      {data.editable && <Button busy={busy} type="submit">Save pre-onboarding details</Button>}
+    </form>
+  </Panel>;
 }

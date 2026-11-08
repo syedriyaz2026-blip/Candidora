@@ -26,7 +26,7 @@ def upgrade():
         sa.Column("amount", sa.Float(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(30), nullable=False, server_default="PENDING"),
         sa.Column("decided_by", sa.String(36), sa.ForeignKey("users.id", ondelete="SET NULL")),
-        sa.Column("decision_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("decision_note", sa.Text(), nullable=False),
     )
     for name in ("organization_id", "employee_id", "policy_id", "leave_year", "status"):
         op.create_index(f"ix_leave_encashments_{name}", "leave_encashments", [name])

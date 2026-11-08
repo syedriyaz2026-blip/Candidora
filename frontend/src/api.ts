@@ -12,6 +12,7 @@ export type User = {
   account_type?: "candidate" | "agency" | "company" | "super_admin";
   role?: string;
   primary_role?: string;
+  portal?: "candidate" | "agency" | "company" | "employee" | "admin";
   organization_id?: string;
   permissions?: string[];
 };

@@ -27,7 +27,7 @@ def upgrade():
         sa.Column("content_base64", sa.Text(), nullable=False),
         sa.Column("vouched_amount", sa.Float(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(30), nullable=False, server_default="SUBMITTED"),
-        sa.Column("review_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("review_note", sa.Text(), nullable=False),
     )
     op.create_index("ix_it_proof_documents_organization_id", "it_proof_documents", ["organization_id"])
     op.create_index("ix_it_proof_documents_declaration_id", "it_proof_documents", ["declaration_id"])

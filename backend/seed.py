@@ -16,9 +16,9 @@ from backend.services import create_application, event, import_job, match_job, p
 from scheduler.service import next_occurrence
 
 DEMO_CANDIDATE_EMAIL = "demo@example.com"
-DEMO_CANDIDATE_PASSWORD = "Candidora-Candidate-2026!"
+DEMO_CANDIDATE_PASSWORD = "candidate1234"
 DEMO_AGENCY_EMAIL = "agency@example.com"
-DEMO_AGENCY_PASSWORD = "Candidora-Agency-2026!"
+DEMO_AGENCY_PASSWORD = "agency1234"
 
 
 def seed():

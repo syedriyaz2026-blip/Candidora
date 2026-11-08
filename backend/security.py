@@ -324,6 +324,16 @@ def public(record):
             if role:
                 role_name = role.name
         result["role"] = role_name
+        if role_name == "employee":
+            result["portal"] = "employee"
+        elif role_name in {"agency_user", "agency_admin", "agency_recruiter"}:
+            result["portal"] = "agency"
+        elif role_name in {"company_user", "company_admin", "hr_admin", "manager"}:
+            result["portal"] = "company"
+        elif role_name in {"admin", "super_admin"}:
+            result["portal"] = "admin"
+        else:
+            result["portal"] = "candidate"
     return result
 
 
