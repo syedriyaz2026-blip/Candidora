@@ -168,6 +168,21 @@ def test_employee_assets_projects_and_document_upload_lifecycle(client, db):
     )
     assert bulk.status_code == 201, bulk.text
     assert bulk.json()["count"] == 2
+    infected_archive = io.BytesIO()
+    with zipfile.ZipFile(infected_archive, "w") as bundle:
+        bundle.writestr(
+            "suspicious.txt",
+            b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*",
+        )
+    infected = client.post(
+        f"/api/people/employees/{employee.id}/documents/bulk-upload",
+        json={
+            "document_type": "SUPPORTING",
+            "file_name": "infected.zip",
+            "base64_data": base64.b64encode(infected_archive.getvalue()).decode(),
+        },
+    )
+    assert infected.status_code == 422 and "security scanner" in infected.json()["detail"]
     listed = client.get("/api/people/document-center")
     assert listed.status_code == 200 and len(listed.json()["items"]) == 3
     deleted = client.delete(f"/api/people/documents/{uploaded.json()['id']}")
@@ -251,6 +266,17 @@ def test_self_service_pre_onboarding_profile_and_document_flow(client, db):
     )
     assert uploaded.status_code == 201, uploaded.text
     assert db.scalar(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == employee.id))
+    blocked = client.post(
+        "/api/people/self-service/onboarding/documents",
+        json={
+            "document_type": "IDENTITY",
+            "file_name": "suspicious.txt",
+            "base64_data": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+        },
+    )
+    assert blocked.status_code == 422 and "security scanner" in blocked.json()["detail"]
 
     reimbursement = client.post(
         "/api/people/self-service/reimbursements",

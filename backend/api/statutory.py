@@ -26,6 +26,7 @@ from backend.statutory_service import (
     calculate_pf_working_totals,
     validate_pf_rows,
 )
+from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/statutory", tags=["Statutory compliance"])
 legacy_compliance_router = APIRouter(prefix="/api/Compliance", tags=["Legacy statutory compatibility"])
@@ -2023,6 +2024,8 @@ def upload_statutory_document(data: dict, user=Depends(require_permission("docum
         raise HTTPException(422, "content_base64 is invalid") from None
     if len(content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Document exceeds the configured upload limit")
+    if scan_error := scan_upload(content, file_name):
+        raise HTTPException(422, f"Document rejected by the security scanner: {scan_error}")
     safe_file_name = file_name.replace("/", "_").replace("\\", "_")
     key = f"statutory-{organization_id}-{employee_id}-{uuid4()}-{safe_file_name}"
     storage.put(key, content)

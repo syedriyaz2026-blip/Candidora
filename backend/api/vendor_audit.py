@@ -12,6 +12,7 @@ from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import organization_id_for
 from backend.security import audit, require_permission
+from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/vendor-audits", tags=["Vendor audit"])
 
@@ -51,6 +52,9 @@ def _validated_document(data):
         raise HTTPException(422, "content_base64 is invalid") from None
     if len(content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Vendor document exceeds the configured upload limit")
+    scan_error = scan_upload(content, str(data.get("name") or data.get("file_name") or "document"))
+    if scan_error:
+        raise HTTPException(422, f"Vendor document rejected by the security scanner: {scan_error}")
     return {
         "id": str(uuid4()),
         "name": str(data.get("name") or data.get("file_name") or "document")[:255],

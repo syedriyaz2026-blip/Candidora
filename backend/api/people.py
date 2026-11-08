@@ -30,6 +30,7 @@ from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
 from backend.security import audit, current_user, require_organization_permission, require_permission
 from backend.services import notify
+from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
 LAUNCH_CONTROL_KEYS = {
@@ -5077,6 +5078,8 @@ def upload_self_service_onboarding_document(
         raise HTTPException(422, "base64_data must contain valid base64") from error
     if len(content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Document exceeds the configured upload limit")
+    if scan_error := scan_upload(content, data.file_name):
+        raise HTTPException(422, f"Document rejected by the security scanner: {scan_error}")
     key = f"employee-{employee.id}-{data.file_name}"
     try:
         storage.put(key, content)
@@ -6663,6 +6666,8 @@ def upload_onboarding_document(
     max_bytes = settings().max_upload_mb * 1024 * 1024
     if len(content) > max_bytes:
         raise HTTPException(413, "Document exceeds the configured upload limit")
+    if scan_error := scan_upload(content, data.file_name):
+        raise HTTPException(422, f"Document rejected by the security scanner: {scan_error}")
     key = f"employee-{employee_id}-{data.file_name}"
     try:
         storage.put(key, content)
@@ -6712,12 +6717,17 @@ def upload_employee_documents_bulk(
     if not entries or len(entries) > 50:
         raise HTTPException(422, "ZIP must contain between 1 and 50 files")
     max_bytes = settings().max_upload_mb * 1024 * 1024
-    created = []
+    extracted = []
     for entry in entries:
         file_name = entry.filename.replace("\\", "/").rsplit("/", 1)[-1]
         if not file_name or file_name in {".", ".."} or entry.file_size > max_bytes:
             raise HTTPException(422, "ZIP contains an invalid or oversized file")
         content = zip_file.read(entry)
+        if scan_error := scan_upload(content, file_name):
+            raise HTTPException(422, f"ZIP entry rejected by the security scanner: {scan_error}")
+        extracted.append((file_name, content))
+    created = []
+    for file_name, content in extracted:
         key = f"employee-{employee_id}-bulk-{uuid4().hex}-{file_name}"
         storage.put(key, content)
         doc = m.EmployeeDocument(

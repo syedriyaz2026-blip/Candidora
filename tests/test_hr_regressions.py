@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime
 
 from fastapi.testclient import TestClient
@@ -328,6 +329,17 @@ def test_vendor_documents_are_validated_atomic_and_redacted(client, db):
     assert "content_base64" not in added.json()
     listed_document = client.get("/api/vendor-audits/vendors").json()["items"][0]["documents"][0]
     assert "content_base64" not in listed_document
+    blocked = client.post(
+        f"/api/vendor-audits/vendors/{vendor_id}/documents",
+        json={
+            "name": "suspicious.txt",
+            "document_type": "CERTIFICATE",
+            "content_base64": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+        },
+    )
+    assert blocked.status_code == 422 and "security scanner" in blocked.json()["detail"]
 
 
 def test_statutory_document_validates_logical_path_before_storage(client, db, monkeypatch):
