@@ -455,6 +455,30 @@ def report_catalog(user=Depends(require_permission("reports.read"))):
                 "supports_date_range": True,
             },
             {
+                "id": "LOANS",
+                "name": "Loan statements",
+                "path": "/people/reports/data/LOANS",
+                "supports_date_range": False,
+            },
+            {
+                "id": "ADVANCES",
+                "name": "Advance statements",
+                "path": "/people/reports/data/ADVANCES",
+                "supports_date_range": False,
+            },
+            {
+                "id": "CONFIRMATION",
+                "name": "Employee confirmation",
+                "path": "/people/reports/data/CONFIRMATION",
+                "supports_date_range": False,
+            },
+            {
+                "id": "ATTENDANCE_REGULARIZATIONS",
+                "name": "Attendance regularizations",
+                "path": "/people/reports/data/ATTENDANCE_REGULARIZATIONS",
+                "supports_date_range": False,
+            },
+            {
                 "id": "STATUTORY_CALENDAR",
                 "name": "Statutory calendar",
                 "path": "/statutory/calendar",
@@ -487,6 +511,10 @@ def report_columns_compat(data: dict, user=Depends(require_permission("reports.r
         "NEW_JOINEES": ["employee_number", "joined_at", "status", "employment_type"],
         "HEADCOUNT": ["status", "employment_type", "count"],
         "SALARY_REVISIONS": ["employee_number", "effective_from", "effective_to", "currency", "components", "status"],
+        "LOANS": ["employee_number", "principal", "installments", "interest_rate", "outstanding", "status", "note"],
+        "ADVANCES": ["employee_number", "amount", "installments", "outstanding", "status", "note"],
+        "CONFIRMATION": ["total_employees", "decisions", "letters_released"],
+        "ATTENDANCE_REGULARIZATIONS": ["employee_id", "attendance_id", "requested_status", "requested_hours", "reason", "status", "decision_note"],
     }
     report_id = str(data.get("report_id") or data.get("module") or "").upper()
     if report_id not in columns:
@@ -669,6 +697,75 @@ def dynamic_report_data(
                     "status": salary.status,
                 }
                 for salary, employee_number in rows
+            ],
+        }
+    if report_id.upper() == "LOANS":
+        rows = db.execute(
+            select(m.PayrollLoan, m.Employee.employee_number)
+            .join(m.Employee, m.Employee.id == m.PayrollLoan.employee_id)
+            .where(m.PayrollLoan.organization_id == organization_id)
+            .order_by(m.PayrollLoan.created_at.desc())
+        ).all()
+        return {
+            "report_id": "LOANS",
+            "items": [
+                {
+                    "id": loan.id,
+                    "employee_number": employee_number,
+                    "principal": loan.principal,
+                    "installments": loan.installments,
+                    "interest_rate": loan.interest_rate,
+                    "outstanding": loan.outstanding,
+                    "status": loan.status,
+                    "note": loan.note,
+                }
+                for loan, employee_number in rows
+            ],
+        }
+    if report_id.upper() == "ADVANCES":
+        rows = db.execute(
+            select(m.PayrollAdvance, m.Employee.employee_number)
+            .join(m.Employee, m.Employee.id == m.PayrollAdvance.employee_id)
+            .where(m.PayrollAdvance.organization_id == organization_id)
+            .order_by(m.PayrollAdvance.created_at.desc())
+        ).all()
+        return {
+            "report_id": "ADVANCES",
+            "items": [
+                {
+                    "id": advance.id,
+                    "employee_number": employee_number,
+                    "amount": advance.amount,
+                    "installments": advance.installments,
+                    "outstanding": advance.outstanding,
+                    "status": advance.status,
+                    "note": advance.note,
+                }
+                for advance, employee_number in rows
+            ],
+        }
+    if report_id.upper() == "CONFIRMATION":
+        return {"report_id": "CONFIRMATION", **confirmation_report(user, db)}
+    if report_id.upper() == "ATTENDANCE_REGULARIZATIONS":
+        rows = db.scalars(
+            select(m.AttendanceRegularization)
+            .where(m.AttendanceRegularization.organization_id == organization_id)
+            .order_by(m.AttendanceRegularization.created_at.desc())
+        ).all()
+        return {
+            "report_id": "ATTENDANCE_REGULARIZATIONS",
+            "items": [
+                {
+                    "id": row.id,
+                    "employee_id": row.employee_id,
+                    "attendance_id": row.attendance_id,
+                    "requested_status": row.requested_status,
+                    "requested_hours": row.requested_hours,
+                    "reason": row.reason,
+                    "status": row.status,
+                    "decision_note": row.decision_note,
+                }
+                for row in rows
             ],
         }
     raise HTTPException(404, "Report not found")

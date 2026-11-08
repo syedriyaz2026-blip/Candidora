@@ -1649,7 +1649,7 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     register_company(client, db)
     response = client.get("/api/people/reports/catalog")
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS", "NEW_JOINEES", "HEADCOUNT", "SALARY_REVISIONS"}
+    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS", "NEW_JOINEES", "HEADCOUNT", "SALARY_REVISIONS", "LOANS", "ADVANCES", "CONFIRMATION", "ATTENDANCE_REGULARIZATIONS"}
     modules = client.post("/api/people/reports/modules", json=[])
     assert modules.status_code == 200
     columns = client.post("/api/people/reports/columns", json={"report_id": "ATTENDANCE"})
@@ -1680,6 +1680,14 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     assert headcount.status_code == 200 and headcount.json()["items"] == []
     salary_revisions = client.get("/api/people/reports/data/SALARY_REVISIONS?from_date=2026-01-01&to_date=2026-01-31")
     assert salary_revisions.status_code == 200 and salary_revisions.json()["items"] == []
+    loans = client.get("/api/people/reports/data/LOANS")
+    assert loans.status_code == 200 and loans.json()["items"] == []
+    advances = client.get("/api/people/reports/data/ADVANCES")
+    assert advances.status_code == 200 and advances.json()["items"] == []
+    confirmation = client.get("/api/people/reports/data/CONFIRMATION")
+    assert confirmation.status_code == 200 and confirmation.json()["total_employees"] == 0
+    regularizations = client.get("/api/people/reports/data/ATTENDANCE_REGULARIZATIONS")
+    assert regularizations.status_code == 200 and regularizations.json()["items"] == []
 
 
 def test_vendor_audit_activity_and_comment_workflow_is_local(client, db):

@@ -50,6 +50,7 @@ def public_contract(row):
         "payment_terms": row.payment_terms,
         "candidate_ownership_days": row.candidate_ownership_days,
         "submission_limit": row.submission_limit,
+        "approval_history": row.approval_history or [],
     }
 
 

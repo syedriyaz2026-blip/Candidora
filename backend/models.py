@@ -198,7 +198,7 @@ class EmployeeDocument(Record, Base):
     )
     version: Mapped[int] = mapped_column(Integer, default=1)
     supersedes_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    review_note: Mapped[str] = mapped_column(Text, default="")
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
 
 
 class EmployeeAsset(Record, Base):

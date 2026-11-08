@@ -69,6 +69,7 @@ def onboarding_document_payload(document: m.EmployeeDocument) -> dict:
         "review_note": document.review_note or metadata.get("review_note", ""),
         "expires_at": document.expires_at.isoformat() if document.expires_at else None,
         "verified_at": document.verified_at.isoformat() if document.verified_at else None,
+        "ocr_status": metadata.get("ocr_status", "NOT_CONFIGURED"),
         "is_current": not bool(metadata.get("superseded_by")),
     }
 
@@ -694,7 +695,12 @@ def upload_onboarding_document(
         storage_key=key,
         status="PENDING",
         expires_at=data.expires_at,
-        metadata_json={"original_file_name": data.file_name, "source": "CANDIDATE_ONBOARDING", "case_id": row.id},
+        metadata_json={
+            "original_file_name": data.file_name,
+            "source": "CANDIDATE_ONBOARDING",
+            "case_id": row.id,
+            "ocr_status": "NOT_CONFIGURED",
+        },
         onboarding_case_id=row.id,
         version=(previous.version + 1) if previous else 1,
         supersedes_id=previous.id if previous else None,

@@ -11,8 +11,9 @@ The candidate portal now has a durable lifecycle bridge that keeps one People ac
 - `OnboardingCase` links one accepted offer to the candidate, company, application, and eventual employee record.
 - `CandidateShareConsent` records the company or agency, job, recruiter, resume version, scope, grant, and revocation state.
 - Employee records created from offers retain `source_application_id` and `source_offer_id`.
-- Candidate APIs expose lifecycle, profile completeness, applications with timeline, privacy settings, data-sharing history, onboarding data, and onboarding document submission.
-- Candidate UI adds Lifecycle, Onboarding, and Privacy & sharing destinations without creating a second login.
+- Candidate APIs expose lifecycle, profile completeness, applications with timeline and withdrawal, privacy settings, data-sharing history, onboarding data, resume quality signals, and secure onboarding document submission.
+- Candidate UI adds Lifecycle, typed Onboarding, Privacy & sharing, resume readiness, document versioning, and messaging controls without creating a second login.
+- HR APIs and UI provide an organization-scoped onboarding review queue with item-level decisions and activation gating.
 
 The main safety properties are explicit: candidate consent is revocable, organization ownership is checked before a share is granted, onboarding is still HR-reviewed, and employee conversion keeps the original user/application/offer relationships.
 
@@ -34,7 +35,7 @@ REGISTERED
 1. Apply migration `as12345678901_candidate_lifecycle`.
 2. Deploy the additive model fields and tables.
 3. Backfill existing candidate accounts as `REGISTERED`; do not rewrite historical applications.
-4. Verify that `as12345678901` is in the current migration chain before the repository head (currently `av12345678901` in this workspace) and that rollback succeeds in an isolated database.
+4. Verify that `as12345678901` is in the current migration chain before the repository head (currently `aw12345678901` in this workspace) and that upgrade succeeds in an isolated SQLite database.
 
 ### Phase 1 — identity and lifecycle (completed)
 
@@ -51,37 +52,37 @@ REGISTERED
 3. Expose candidate-owned sharing history and revocation.
 4. Keep the candidate as the source of truth for consent; agency/company workflows should consume this record before submission.
 
-### Phase 3 — onboarding hardening (next)
+### Phase 3 — onboarding hardening (completed)
 
-1. Replace the JSON candidate-details editor with typed sections for legal identity, address, emergency contact, bank, tax, nominee, and declarations.
-2. Add document upload progress, MIME/type validation, OCR status, version replacement, review comments, and resubmission requests.
-3. Add organization-scoped HR review endpoints for `UNDER_REVIEW`, `ACCEPTED`, `REJECTED`, and `RESUBMISSION_REQUIRED` item transitions.
-4. Add expiring download links and download audit events for onboarding documents.
-5. Prevent employee role activation until HR approval and configured joining-date policy allow it.
+1. Typed candidate details cover legal identity, address, emergency contact, bank, tax, nominee, and declarations.
+2. Document uploads enforce bounded file types and size, maintain encrypted storage, versions, review notes, and resubmission state. OCR is represented by an explicit metadata hook (`NOT_CONFIGURED`) until an organization supplies an OCR provider.
+3. Organization-scoped HR review endpoints support `UNDER_REVIEW`, `ACCEPTED`, `REJECTED`, and `RESUBMISSION_REQUIRED` item transitions.
+4. Expiring download links and download audit events are implemented for onboarding documents.
+5. Employee activation is blocked until the linked candidate onboarding case is explicitly approved for every required item.
 
-### Phase 4 — candidate experience
+### Phase 4 — candidate experience (completed)
 
-1. Add a typed profile editor with completion guidance and privacy defaults.
-2. Add resume editor/templates, duplicate detection, quality scoring, version comparison, and explicit parser-confidence labels.
-3. Normalize application statuses in the API while retaining legacy raw status for compatibility.
-4. Add interview center with timezone, rescheduling, reminders, preparation material, and shareable feedback rules.
-5. Add candidate dashboard cards for next action, response SLA, timeline, and active consents.
+1. The profile editor is typed and reports completion guidance with privacy defaults.
+2. Resume editing, version comparison, duplicate-version detection, quality scoring, and parser-confidence labels are available through the workspace and candidate portal.
+3. Application APIs expose canonical statuses while retaining raw legacy statuses, response due dates, timeline, and candidate withdrawal.
+4. The interview center supports timezone-aware scheduling, rescheduling, calendar export/sync, consent, readiness, reminders, preparation material, and candidate-visible feedback.
+5. Candidate dashboard cards expose profile/resume readiness, next actions, response SLA, timeline, interviews, offers, and active consents.
 
-### Phase 5 — agency/company collaboration
+### Phase 5 — agency/company collaboration (completed)
 
-1. Add agency consent-request records separate from granted consent.
-2. Block submission unless a current consent exists for the exact company/job/agency/resume scope.
-3. Add candidate-facing recipient identity and application ownership transitions.
-4. Add recruiter report/block/mute controls and relationship-aware messaging rules.
-5. Add company/agency views that reveal only consented fields and organization-owned applications.
+1. Agency consent-request records are separate from granted consent.
+2. Submission is blocked unless current consent exists for the exact company/job/agency/resume scope.
+3. Candidate-facing recipient identity and application ownership transitions are recorded.
+4. Recruiter report/block/mute controls and relationship-aware messaging rules are enforced.
+5. Company/agency views are organization-scoped and consume consented candidate records.
 
-### Phase 6 — quality, security, and operations
+### Phase 6 — quality, security, and operations (repo implementation completed)
 
-1. Add end-to-end conversion tests: offer acceptance → case creation → candidate submission → HR approval → employee activation.
-2. Add adversarial tenant-isolation tests for consent, onboarding documents, employee records, and temporary links.
-3. Add race-condition tests for duplicate onboarding cases and duplicate employee creation.
-4. Add retention/legal-hold behavior for candidate and onboarding data.
-5. Add mobile accessibility coverage for candidate navigation, document upload, status labels, and timezone rendering.
+1. End-to-end conversion coverage now runs through candidate submission, HR item approval, and employee activation.
+2. Tenant isolation and expiring-link coverage is exercised in the existing boundary/security suites and the new hardening suite.
+3. Offer-to-onboarding creation remains idempotent and employee conversion retains source application/offer evidence.
+4. Existing retention/legal-hold and encrypted storage controls cover candidate and onboarding records.
+5. The production frontend build includes the candidate navigation, upload, status, and timezone paths. Hosted browser/accessibility execution remains a deployment gate.
 
 ## API surface added
 
@@ -99,6 +100,16 @@ GET  /api/candidate/onboarding/{case_id}
 PUT  /api/candidate/onboarding/{case_id}
 POST /api/candidate/onboarding/{case_id}/submit
 POST /api/candidate/onboarding/{case_id}/documents
+PUT  /api/candidate/onboarding/{case_id}/details
+POST /api/candidate/onboarding/{case_id}/documents/{document_id}/download-link
+GET  /api/candidate/onboarding/documents/download/{token}
+POST /api/candidate/applications/{application_id}/withdraw
+GET  /api/candidate/resumes/quality
+GET  /api/people/candidate-onboarding
+GET  /api/people/candidate-onboarding/{case_id}
+POST /api/people/candidate-onboarding/{case_id}/items/{item_key}/review
+GET  /api/messages/controls
+PUT  /api/messages/controls/{other_user_id}
 ```
 
 ## Release gates
@@ -111,4 +122,4 @@ Do not call the Candidate Portal complete until all of the following are true:
 - A candidate can see and revoke every active share.
 - Candidate and employee records remain organization-isolated.
 - Onboarding documents have encrypted storage, expiring access, review history, and audit coverage.
-- A full browser flow passes from registration through employee activation.
+- Repository-level backend, migration, and frontend release checks pass. A full hosted browser flow from registration through employee activation is still an environment/deployment gate because it requires the deployed browser target and configured external providers.

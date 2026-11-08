@@ -76,6 +76,43 @@ def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user
     return public(contract)
 
 
+@router.post("/agency/client-contracts/{contract_id}/revision")
+def revise_client_contract(
+    contract_id: str, data: dict, user=Depends(agency_user), db=Depends(get_db)
+):
+    """Submit a controlled contract revision back through company approval."""
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        raise HTTPException(403, "Only agency managers can revise client contracts")
+    contract = db.scalar(
+        select(m.ClientContract).where(m.ClientContract.id == contract_id, m.ClientContract.agency_id == agency.id)
+    )
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    if contract.status == "TERMINATED":
+        raise HTTPException(409, "A terminated contract cannot be revised")
+    allowed = {
+        "title", "contract_type", "terms", "value", "currency", "fee_type", "fee_percentage",
+        "fixed_placement_fee", "replacement_period_days", "payment_terms", "candidate_ownership_days",
+        "submission_limit", "covered_industries", "covered_locations", "covered_job_types",
+        "confidentiality_terms", "data_processing_terms", "contact_persons",
+    }
+    changed = []
+    for field in allowed:
+        if field in data:
+            setattr(contract, field, data[field])
+            changed.append(field)
+    if not changed:
+        raise HTTPException(422, "At least one contract field is required for a revision")
+    contract.status = "DRAFT"
+    history = list(contract.approval_history or [])
+    history.append({"status": "REVISION_DRAFT", "actor_user_id": user.id, "at": m.utcnow().isoformat(), "fields": changed})
+    contract.approval_history = history
+    audit(db, user.id, "agency.client_contract.revised", contract.id, fields=changed)
+    db.commit()
+    return public(contract)
+
+
 def ensure_agency_job_authorized(db, job, agency_id):
     """Enforce client authorization before an agency sees company candidate data."""
     if not agency_job_has_active_contract(db, job, agency_id):
