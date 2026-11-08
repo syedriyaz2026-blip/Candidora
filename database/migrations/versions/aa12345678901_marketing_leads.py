@@ -21,6 +21,7 @@ def upgrade():
         sa.Column("consent", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     op.create_index("ix_marketing_leads_email", "marketing_leads", ["email"])
+    op.create_index("ix_marketing_leads_created_at", "marketing_leads", ["created_at"])
 
 
 def downgrade():
