@@ -1196,6 +1196,12 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
     if not application or not job or not job.agency_id:
         raise HTTPException(404, "Interview session not found")
     agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
+    if data.conflict_declared:
+        raise HTTPException(409, "A reviewer with a declared conflict cannot submit an interview decision")
+    required_scorecard = (round_row.config or {}).get("scorecard", []) if (round_row := db.get(m.InterviewRound, session.round_id)) else []
+    missing_scorecard = [str(item) for item in required_scorecard if str(item) not in data.scorecard]
+    if missing_scorecard:
+        raise HTTPException(422, "Complete the interview scorecard: " + ", ".join(missing_scorecard))
     if data.decision == "RETRY":
         session.status = "FAILED"
         report = build_report(db, session, application)
@@ -1207,6 +1213,8 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
                 reason=data.reason,
                 feedback=data.feedback,
                 score=data.score,
+                scorecard=data.scorecard,
+                conflict_declared=data.conflict_declared,
             )
         )
         add_event(db, session, "RETRY_REQUESTED", user.id, {"reason": data.reason})
@@ -1227,6 +1235,8 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
             reason=data.reason,
             feedback=data.feedback,
             score=data.score,
+            scorecard=data.scorecard,
+            conflict_declared=data.conflict_declared,
         )
     )
     next_session = advance_after_review(db, session, application, user.id, data.decision == "PASS", data.reason)

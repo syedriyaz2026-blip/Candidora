@@ -32,6 +32,7 @@ from backend.rbac import (
     get_user_permissions,
     user_has_permission,
     user_has_role,
+    user_has_scoped_permission,
 )
 
 password_hasher = PasswordHash.recommended()
@@ -346,6 +347,19 @@ def require_agency_access(agency_id: str):
     def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
         if not can_access_agency(db, user.id, agency_id):
             raise HTTPException(403, "Access denied to this agency")
+        return user
+
+    return dependency
+
+
+def require_organization_permission(permission: str):
+    """Require a permission together with an organization-scoped assignment."""
+
+    def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
+        if not user.organization_id:
+            raise HTTPException(403, "Organization access is required")
+        if not user_has_scoped_permission(db, user.id, permission, "organization", user.organization_id):
+            raise HTTPException(403, f"Organization-scoped permission required: {permission}")
         return user
 
     return dependency

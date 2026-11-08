@@ -1248,6 +1248,8 @@ class InterviewReview(Record, Base):
     reason: Mapped[str] = mapped_column(Text)
     feedback: Mapped[str] = mapped_column(Text, default="")
     score: Mapped[float | None] = mapped_column(Float)
+    scorecard: Mapped[dict] = mapped_column(JSON, default=dict)
+    conflict_declared: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Answer(Owned, Base):

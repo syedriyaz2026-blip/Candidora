@@ -3,7 +3,6 @@
 import sqlalchemy as sa
 from alembic import op
 
-
 revision = "ay12345678901"
 down_revision = "ax12345678901"
 branch_labels = None
@@ -17,7 +16,7 @@ JSON_LIST_COLUMNS = {
 }
 JSON_OBJECT_COLUMNS = {
     "agency_candidate_submissions": ("company_visibility", "fee_terms"),
-    "agency_consent_requests": ("scope",),
+    "agency_consent_requests": ("scope", "consent_types"),
     "agency_placements": ("handover_checklist",),
     "candidate_share_consents": ("consent_types",),
 }
@@ -69,6 +68,7 @@ INDEXES = (
     ("ix_security_events_resolution_status", "security_events", ("resolution_status",)),
     ("ix_security_events_severity", "security_events", ("severity",)),
     ("ix_usage_events_created_at", "usage_events", ("created_at",)),
+    ("ix_offer_approvals_created_at", "offer_approvals", ("created_at",)),
 )
 
 
@@ -82,6 +82,47 @@ def _set_json_defaults():
 
 
 def upgrade():
+    with op.batch_alter_table("interview_reviews") as batch:
+        batch.add_column(sa.Column("scorecard", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("conflict_declared", sa.Boolean(), nullable=False, server_default=sa.false()))
+    op.execute(sa.text("UPDATE interview_reviews SET scorecard = '{}' WHERE scorecard IS NULL"))
+    with op.batch_alter_table("interview_reviews") as batch:
+        batch.alter_column("scorecard", existing_type=sa.JSON(), nullable=False)
+    with op.batch_alter_table("application_offers") as batch:
+        batch.add_column(sa.Column("approval_status", sa.String(length=30), nullable=False, server_default="APPROVED"))
+        batch.add_column(sa.Column("approval_history", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("sent_at", sa.DateTime(), nullable=True))
+        batch.create_index("ix_application_offers_approval_status", ["approval_status"], unique=False)
+    op.execute(sa.text("UPDATE application_offers SET approval_history = '[]' WHERE approval_history IS NULL"))
+    with op.batch_alter_table("application_offers") as batch:
+        batch.alter_column("approval_history", existing_type=sa.JSON(), nullable=False)
+    op.create_table(
+        "offer_approvals",
+        sa.Column("id", sa.String(length=36), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("offer_id", sa.String(length=36), nullable=False),
+        sa.Column("organization_id", sa.String(length=36), nullable=False),
+        sa.Column("stage", sa.String(length=40), nullable=False),
+        sa.Column("status", sa.String(length=30), nullable=False, server_default="PENDING"),
+        sa.Column("requested_by", sa.String(length=36), nullable=False),
+        sa.Column("approver_user_id", sa.String(length=36), nullable=True),
+        sa.Column("note", sa.Text(), nullable=False),
+        sa.Column("decided_at", sa.DateTime(), nullable=True),
+        sa.ForeignKeyConstraint(["offer_id"], ["application_offers.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["requested_by"], ["users.id"], ondelete="RESTRICT"),
+        sa.ForeignKeyConstraint(["approver_user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("offer_id", "stage"),
+    )
+    op.create_index("ix_offer_approvals_offer_id", "offer_approvals", ["offer_id"], unique=False)
+    op.create_index("ix_offer_approvals_organization_id", "offer_approvals", ["organization_id"], unique=False)
+    op.create_index("ix_offer_approvals_stage", "offer_approvals", ["stage"], unique=False)
+    op.create_index("ix_offer_approvals_status", "offer_approvals", ["status"], unique=False)
+    op.create_index("ix_offer_approvals_requested_by", "offer_approvals", ["requested_by"], unique=False)
+    op.create_index("ix_offer_approvals_approver_user_id", "offer_approvals", ["approver_user_id"], unique=False)
+    op.create_index("ix_offer_approvals_org_status", "offer_approvals", ["organization_id", "status"], unique=False)
     _set_json_defaults()
     for table, columns in JSON_LIST_COLUMNS.items():
         with op.batch_alter_table(table) as batch:
@@ -106,3 +147,12 @@ def downgrade():
         with op.batch_alter_table(table) as batch:
             for column in columns:
                 batch.alter_column(column, existing_type=sa.JSON(), nullable=True)
+    op.drop_table("offer_approvals")
+    with op.batch_alter_table("application_offers") as batch:
+        batch.drop_index("ix_application_offers_approval_status")
+        batch.drop_column("sent_at")
+        batch.drop_column("approval_history")
+        batch.drop_column("approval_status")
+    with op.batch_alter_table("interview_reviews") as batch:
+        batch.drop_column("conflict_declared")
+        batch.drop_column("scorecard")

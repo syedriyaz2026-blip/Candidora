@@ -605,6 +605,8 @@ def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(c
     offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application.id))
     if not offer or offer.status != "SENT":
         raise HTTPException(409, "There is no offer awaiting your response")
+    if offer.agency_id is None and offer.approval_status != "APPROVED":
+        raise HTTPException(409, "Offer approvals are not complete")
     if offer.expires_at and offer.expires_at <= m.utcnow():
         raise HTTPException(409, "This offer has expired")
     job = db.get(m.Job, application.job_id)

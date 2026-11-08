@@ -1177,6 +1177,8 @@ class InterviewReviewInput(Input):
     reason: str = Field(min_length=3, max_length=2000)
     feedback: str = Field(default="", max_length=10000)
     score: float | None = Field(default=None, ge=0, le=100)
+    scorecard: dict[str, float | str | bool] = Field(default_factory=dict)
+    conflict_declared: bool = False
 
 
 class WorkflowDefinitionInput(Input):

@@ -14,7 +14,7 @@ Exit criteria:
 - Every sensitive Company/HR endpoint maps to a role, action, and scope.
 - No policy decision is hidden in a generic dictionary or frontend-only rule.
 
-## Phase 1 — hiring boundary (implemented slice plus hardening)
+## Phase 1 — hiring boundary (implemented)
 
 Completed in this change:
 
@@ -24,12 +24,17 @@ Completed in this change:
 - Candidate consent grant/revoke.
 - Agency candidate submission with source, ownership, duplicate, deadline, and limit rules.
 
-Next hardening:
+Completed hardening in the current branch:
+
+- Formal agency submission envelopes, consent request/decision records, placement and fee records.
+- Contract-bound access checks on every agency read/write.
+- Company-side offer approval surface and agency/company lifecycle links.
+
+Remaining hardening:
 
 - Add concurrency tests around share acceptance, max-submission limits, and duplicate application creation.
-- Add agency removal and contract-expiry revocation jobs.
-- Add fee/placement records keyed to the first valid source of introduction.
-- Add a dedicated Company “Agency Partners” UI and agency “Assigned Jobs” UI.
+- Add scheduled agency removal and contract-expiry revocation jobs.
+- Finish dedicated Company “Agency Partners” and agency “Assigned Jobs” screens.
 
 ## Phase 2 — typed company identity and authorization
 
@@ -46,25 +51,25 @@ Exit criteria:
 - A finance user cannot change candidate pipeline decisions unless explicitly granted.
 - Cross-organization reads and writes fail closed at both route and query layers.
 
-## Phase 3 — recruitment, interviews, and offers
+## Phase 3 — recruitment, interviews, and offers (core workflow implemented)
 
 Deliverables:
 
 - Typed job requirements and versioned job snapshots.
 - Pipeline stage owners, SLAs, reminders, rejection reasons, rollback permissions, and notifications.
-- Structured scorecards with independent feedback, conflict declarations, and configurable recommendation rules.
-- Offer draft, manager approval, finance compensation approval, HR approval, send, acceptance, decline, correction, and expiry states.
+- Structured scorecards, conflict declarations, and configurable recommendation rules.
+- Offer draft, recruiter approval, manager approval, finance compensation approval, HR approval, send, acceptance, decline, correction, and expiry states.
 
 Exit criteria:
 
 - An offer cannot be sent without all required approvals.
 - Every candidate-stage, interview, and offer mutation has an actor, reason, timestamp, and tenant.
 
-## Phase 4 — onboarding and employee lifecycle
+## Phase 4 — onboarding and employee lifecycle (core workflow implemented)
 
 Deliverables:
 
-- Mandatory onboarding case creation after offer acceptance.
+- Mandatory onboarding case creation after offer acceptance and an approved-case gate before employee creation.
 - Candidate invitations, document checklist, upload/review/correction states, HR approval, and employee conversion.
 - Same-user identity continuity and duplicate conversion protection.
 - Payroll, attendance, leave, benefits, and employee self-service activation only after onboarding approval.
@@ -74,12 +79,12 @@ Exit criteria:
 - No employee is created from an offer without a completed onboarding case.
 - Candidate, resume, interview, consent, source, and offer history remain linked.
 
-## Phase 5 — workforce, payroll, statutory, and analytics completion
+## Phase 5 — workforce, payroll, statutory, and analytics completion (core payroll controls implemented)
 
 Deliverables:
 
 - Unified workforce calendar and complete leave/attendance state model.
-- Payroll state machine, validation gate, approval snapshots, lock/reopen authorization, and recalculation audit.
+- Payroll state machine, validation gate, immutable input snapshots, approval history, authorized reopen, and recalculation audit.
 - Statutory filing lifecycle, immutable snapshots, reconciliation, restricted credentials, and correction workflow.
 - Modular Company/HR navigation and a unified KPI dashboard.
 

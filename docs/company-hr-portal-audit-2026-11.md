@@ -10,7 +10,7 @@ That boundary is now implemented in this change set. The remaining gaps are reco
 
 - `backend/models.py`, `backend/schemas.py`
 - `backend/api/company.py`, `backend/api/agency.py`, `backend/api/jobs.py`, `backend/api/people.py`
-- `backend/rbac.py`, `backend/hr_access.py`, `backend/hr_approvals.py`, `backend/security.py`
+- `backend/rbac.py`, `backend/hr_access.py`, `backend/hr_approvals.py`, `backend/offer_workflow.py`, `backend/security.py`
 - recruitment, HR, security, frontend, migration, and verification documents under `docs/`
 - existing backend and frontend test suites
 
@@ -27,16 +27,16 @@ Local baseline observed during this audit:
 | Requirement area | Status | Repository evidence / gap |
 |---|---|---|
 | Company identity | Partial | Organization/company profiles, units, positions, members, approvals, and public/internal metadata protections exist. Legal identity, tax, statutory, banking, and employer-branding fields are not yet normalized into separate domains. |
-| Company roles and scopes | Partial | RBAC has roles, permissions, `UserRole` scopes, and organization checks. Company routes still rely heavily on the broad `company_user` gate; recruiter, hiring-manager, finance, and compliance resource scopes are not fully encoded. |
+| Company roles and scopes | Implemented baseline / hardening ongoing | RBAC has roles, permissions, `UserRole` scopes, organization access helpers, and an `/api/hr/access-matrix` contract. Resource-specific unit/position/job scope enforcement remains a rollout task for legacy endpoints. |
 | Job creation and lifecycle | Partial/strong | Company jobs, requirements, approval, expiry, publication, and lifecycle routes exist. Several recommended fields remain inside `details` or `requirements` dictionaries rather than typed columns. |
 | Direct/agency hiring | Implemented in this change | Added `Job.hiring_mode`, `AgencyJobShare`, contract-bound sharing, agency acceptance, revocation, submission limits, deadlines, and mode enforcement. |
 | Candidate consent/handover | Implemented in this change | Added candidate grant/revoke endpoints and an agency submission endpoint requiring a granted consent record. The company remains the application owner after handover. |
 | Candidate pipeline | Partial/strong | Configurable recruitment stages and application decisions exist. The company application projection now exposes source, owner, consent, and agency identity, but the richer pipeline UI and SLA/scorecard reporting remain. |
-| Interviews/evaluation | Partial | Interview sessions, reports, reviews, scheduling, and completion exist. Independent interviewer scorecards, conflict declarations, and blind feedback are not complete. |
-| Offers | Partial | Offers, candidate decisions, expiry, correction, and conversion exist. A strict recruiter → manager → finance → HR approval gate is not yet enforced. |
-| Onboarding/conversion | Partial | `OnboardingCase`, employee source links, duplicate checks, and same-user conversion exist. Conversion still creates the employee directly; a complete case/document/review/approval workflow is still required. |
+| Interviews/evaluation | Implemented baseline / hardening ongoing | Interview sessions, reports, scheduling, completion, structured scorecards, and conflict-declaration rejection are present. Blind feedback and independent panel assignment remain. |
+| Offers | Implemented | Company-owned offers now enter a recruiter → hiring manager → finance → HR approval chain before candidate delivery; candidate decision and expiry remain enforced. |
+| Onboarding/conversion | Implemented | Accepted offers require an approved onboarding case and completed checklist before conversion; source links, duplicate checks, documents, and same-user continuity remain linked. |
 | Employee management | Strong/partial | Employee directory, domains, documents, reporting lines, benefits, salary, leave, attendance, assets, transfers, and exits are present. Sensitive-domain field-level policy needs further role-matrix verification. |
-| Payroll | Partial/strong | Payroll runs, entries, salary structures, adjustments, advances, loans, payslips, PF, tax, and exports exist. The requested full monthly state machine and reopen/recalculate approval history are not uniformly enforced. |
+| Payroll | Implemented baseline / hardening ongoing | Payroll runs now record immutable input snapshots, state history, approval decisions, paid state, and authorized reopen actions. MySQL locking and worker execution still require production validation. |
 | Leave/attendance | Strong/partial | Policies, requests, balances, shifts, attendance, regularization, imports, and payroll inputs exist. Unified workforce calendar and all requested operational states remain a product/UI completion item. |
 | HR forms | Strong/partial | Dynamic definitions, submissions, validation, transitions, and self-service exist. Versioned form contracts and complete SLA/escalation coverage need consolidation. |
 | Statutory compliance | Strong/partial | PF, tax, statutory configuration, locations, holidays, documents, dashboards, exports, and validation exist. Immutable filing snapshots, credential rotation, and a universal filing state machine remain. |
@@ -68,14 +68,12 @@ The company job form now captures the hiring mode so the business rule is visibl
 
 ## Highest-priority remaining gaps
 
-1. Encode a resource/action/scope matrix for company owner, HR administrator, recruiter, hiring manager, finance/payroll, compliance, and department manager roles.
+1. Roll the resource/action/scope matrix out to every legacy endpoint, including unit, position, assigned-job, and assigned-employee query filters.
 2. Add typed job and company profile domains instead of relying on flexible JSON for sensitive fields.
-3. Enforce formal offer approvals and persist approval history before sending offers.
-4. Turn `OnboardingCase` into the mandatory bridge between offer acceptance and employee creation.
-5. Complete interview scorecards with independent feedback and conflict declarations.
-6. Implement payroll state transitions, locking, reopen authorization, recalculation, and audit snapshots.
-7. Normalize company dashboard metrics and add the modular Company/HR frontend navigation.
-8. Run the complete cross-tenant, cross-role, agency-removal, contract-expiry, and document-redaction matrix on MySQL as well as SQLite.
+3. Add independent interviewer assignment, blind feedback, and panel-level scorecard aggregation.
+4. Add MySQL row-locking/concurrency tests around payroll and agency submission limits.
+5. Normalize company dashboard metrics and complete dedicated agency-share/offer approval screens.
+6. Run the complete cross-tenant, cross-role, agency-removal, contract-expiry, and document-redaction matrix on MySQL as well as SQLite.
 
 ## Release boundary
 

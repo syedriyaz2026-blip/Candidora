@@ -2,6 +2,7 @@ import base64
 import binascii
 import copy
 import csv
+import hashlib
 import io
 import json
 import xml.etree.ElementTree as ET
@@ -43,6 +44,18 @@ PROFILE_CARD_SECTIONS = {"bank", "education", "passport", "personal", "family", 
 
 
 org_id = organization_id_for
+
+
+def _payroll_state_history(run: m.PayrollRun) -> list:
+    return list((run.totals or {}).get("state_history") or [])
+
+
+def _record_payroll_state(run: m.PayrollRun, status: str, actor_id: str, note: str = "") -> None:
+    totals = dict(run.totals or {})
+    history = _payroll_state_history(run)
+    history.append({"status": status, "actor_user_id": actor_id, "note": note, "at": m.utcnow().isoformat()})
+    totals["state_history"] = history
+    run.totals = totals
 
 
 def cancel_pending_approvals(db, target_type: str, target_id: str, actor_id: str, note: str) -> None:
@@ -1569,6 +1582,24 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
     linked_user = db.get(m.User, data.user_id)
     if not linked_user or linked_user.organization_id != org_id(user):
         raise HTTPException(422, "Employee user must belong to this organization")
+    accepted_offer = db.execute(
+        select(m.Offer, m.Application, m.Job)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(
+            m.Application.user_id == data.user_id,
+            m.Job.organization_id == org_id(user),
+            m.Offer.status == "ACCEPTED",
+        )
+        .order_by(m.Offer.created_at.desc())
+    ).first()
+    if accepted_offer:
+        offer, application, job = accepted_offer
+        case = db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.offer_id == offer.id))
+        if not case or case.status not in {"APPROVED", "COMPLETED"} or not onboarding_review_complete(case):
+            raise HTTPException(409, "Accepted offers must complete the approved onboarding case before employee creation")
+        if case.employee_id:
+            raise HTTPException(409, "The approved onboarding case is already linked to an employee")
     if db.scalar(
         select(m.Employee.id).where(
             m.Employee.organization_id == org_id(user), m.Employee.employee_number == data.employee_number
@@ -1594,7 +1625,21 @@ def create_employee(data: s.EmployeeInput, user=Depends(require_permission("empl
     ):
         raise HTTPException(422, "Employee manager does not belong to this organization")
     row = m.Employee(organization_id=org_id(user), status="ONBOARDING", **data.model_dump())
+    if accepted_offer:
+        offer, application, _job = accepted_offer
+        row.source_application_id = application.id
+        row.source_offer_id = offer.id
+        row.profile = {
+            **(row.profile or {}),
+            "source_application_id": application.id,
+            "source_offer_id": offer.id,
+            "offer_title": offer.title,
+        }
     db.add(row)
+    if accepted_offer:
+        accepted_offer[0].status = "ACCEPTED"
+        case.employee_id = row.id
+        case.status = "IN_PROGRESS"
     audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number)
     db.commit()
     db.refresh(row)
@@ -4700,8 +4745,8 @@ def delete_payroll_run(run_id: str, user=Depends(require_permission("payroll.man
     run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
     if not run:
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"DRAFT", "REJECTED"}:
-        raise HTTPException(409, "Only draft or rejected payroll runs can be deleted")
+    if run.status not in {"DRAFT", "REJECTED", "REOPENED"}:
+        raise HTTPException(409, "Only draft, rejected, or reopened payroll runs can be deleted")
     db.delete(run)
     audit(db, user.id, "payroll.run.deleted", run_id)
     db.commit()
@@ -4715,6 +4760,8 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         raise HTTPException(404, "Payroll run not found")
     if run.status in {"APPROVED", "PAID"}:
         raise HTTPException(409, "Approved or paid payroll cannot be recalculated")
+    if run.status not in {"DRAFT", "REJECTED", "REOPENED", "CALCULATED"}:
+        raise HTTPException(409, "Payroll run is not in a calculable state")
     employee_rows = db.scalars(
         select(m.Employee).where(
             m.Employee.organization_id == org_id(user), m.Employee.status.in_(["ACTIVE", "ONBOARDING"])
@@ -4789,12 +4836,19 @@ def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.mana
         gross_total += gross
         net_total += net
     run.status = "CALCULATED"
+    snapshot = [
+        {"employee_id": entry.employee_id, "gross": entry.gross, "deductions": entry.deductions, "net": entry.net}
+        for entry in entries
+    ]
     run.totals = {
         "employees": len(entries),
         "gross": gross_total,
         "deductions": gross_total - net_total,
         "net": net_total,
+        "input_snapshot": snapshot,
+        "input_snapshot_hash": hashlib.sha256(json.dumps(snapshot, sort_keys=True, default=str).encode()).hexdigest(),
     }
+    _record_payroll_state(run, "CALCULATED", user.id, "Payroll inputs calculated and snapshot recorded.")
     db.flush()
     queue_approval(
         db,
@@ -7500,6 +7554,14 @@ def decide_payroll(
         )
     ):
         raise HTTPException(403, "The payroll requester cannot decide their own run")
+    pending_approval = db.scalar(
+        select(m.ApprovalRequest).where(
+            m.ApprovalRequest.target_type == "PAYROLL_RUN",
+            m.ApprovalRequest.target_id == run.id,
+            m.ApprovalRequest.organization_id == org_id(user),
+            m.ApprovalRequest.status == "PENDING",
+        )
+    )
     if data.decision == "PAID":
         if run.status != "APPROVED":
             raise HTTPException(409, "Only approved payroll can be marked paid")
@@ -7510,7 +7572,43 @@ def decide_payroll(
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
     run.status = data.decision
+    if pending_approval:
+        pending_approval.status = data.decision
+        pending_approval.approver_id = user.id
+        pending_approval.decision_note = data.note
+        pending_approval.decided_at = m.utcnow()
+    _record_payroll_state(run, data.decision, user.id, data.note)
     audit(db, user.id, "payroll.run.decided", run.id, decision=data.decision, note=data.note)
+    db.commit()
+    return {"id": run.id, "status": run.status, "totals": run.totals}
+
+
+@router.post("/payroll/runs/{run_id}/reopen")
+def reopen_payroll(
+    run_id: str,
+    data: dict,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
+    """Reopen an approved payroll only through an explicitly authorized HR/finance action."""
+    run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
+    if not run:
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(409, "Only approved or rejected payroll can be reopened")
+    if run.status == "APPROVED" and not any(
+        user_has_role(db, user.id, role) for role in {"company_admin", "hr_admin", "admin", "super_admin"}
+    ):
+        raise HTTPException(403, "Only HR or company administrators can reopen approved payroll")
+    note = str(data.get("note") or "").strip()
+    if len(note) < 5:
+        raise HTTPException(422, "A reopen reason is required")
+    _record_payroll_state(run, "REOPENED", user.id, note)
+    run.status = "REOPENED"
+    totals = dict(run.totals or {})
+    totals["reopen_count"] = int(totals.get("reopen_count") or 0) + 1
+    run.totals = totals
+    audit(db, user.id, "payroll.run.reopened", run.id, note=note, reopen_count=totals["reopen_count"])
     db.commit()
     return {"id": run.id, "status": run.status, "totals": run.totals}
 

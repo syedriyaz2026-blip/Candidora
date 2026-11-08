@@ -41,6 +41,12 @@ The existing application fields are authoritative for the handover projection:
 
 `CandidateShareConsent` is append/evidence-oriented per candidate, application, target type, and target ID. A submission is valid only when the matching agency consent is `GRANTED`.
 
+### Offer approval and payroll evidence
+
+Company-owned offers use four ordered approval stages: `RECRUITER`, `HIRING_MANAGER`, `FINANCE`, and `HR`. Each stage is organization-scoped and records the requester, approver, decision note, and timestamp. The candidate receives the offer only after all four stages are approved.
+
+Payroll runs use `DRAFT → CALCULATED → APPROVED → PAID` with `REJECTED` and authorized `REOPENED` branches. Calculation stores an input snapshot and hash in the run totals; every transition appends actor, timestamp, and reason to the state history. Reopening an approved run requires an HR/company administrator and a reason.
+
 ## API contract
 
 ### Company
@@ -74,6 +80,7 @@ Consent is specific to one job and agency. Revocation withdraws a pre-handover a
 - Candidate consent is required before agency handover; agency assertion alone is insufficient.
 - Public job projections exclude internal, confidential, and agency-only jobs.
 - Internal salary, statutory, payroll, banking, vendor, and employee data never enters public job or candidate projections.
+- Payroll approval, reopen, and paid transitions are organization-scoped and cannot be decided by the requester.
 - Every share, consent, handover, revocation, and rejection is audit logged.
 
 ## State transitions

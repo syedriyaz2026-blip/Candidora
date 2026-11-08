@@ -6,6 +6,8 @@ from backend import schemas as s
 from backend.db import get_db
 from backend.organization_profile import profile_metadata, replace_profile_metadata
 from backend.rbac import (
+    PERMISSIONS,
+    ROLE_PERMISSIONS,
     assign_role_to_user,
     get_user_permissions,
     get_user_primary_role,
@@ -22,6 +24,29 @@ def organization_for(user):
     if not user.organization_id:
         raise HTTPException(403, "This account is not linked to an organization")
     return user.organization_id
+
+
+@router.get("/access-matrix")
+def access_matrix(user=Depends(require_permission("organization.manage"))):
+    """Publish the effective resource/action policy for the organization workspace."""
+    return {
+        "scope_model": {
+            "organization": "Organization membership or an organization-scoped role assignment",
+            "unit": "Department/team assignment where the resource carries unit_id",
+            "position": "Position assignment where the resource carries position_id",
+            "employee": "Linked employee or manager relationship for self-service resources",
+            "job": "Company-owned job or active agency job share",
+        },
+        "roles": {
+            role: {
+                "permissions": permissions,
+                "resources": sorted({PERMISSIONS[item]["module"] for item in permissions if item in PERMISSIONS}),
+            }
+            for role, permissions in ROLE_PERMISSIONS.items()
+            if role in {"company_user", "company_admin", "hr_admin", "manager", "employee", "agency_admin", "agency_recruiter"}
+        },
+        "current_user": {"id": user.id, "organization_id": user.organization_id},
+    }
 
 
 @router.get("/organization")
