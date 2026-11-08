@@ -67,6 +67,7 @@ class Organization(Record, Base):
     industry: Mapped[str] = mapped_column(String(100), default="")
     location: Mapped[str] = mapped_column(String(160), default="")
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     contact_email: Mapped[str] = mapped_column(String(254), default="")
     contact_phone: Mapped[str] = mapped_column(String(40), default="")
     website: Mapped[str] = mapped_column(String(500), default="")
@@ -112,7 +113,45 @@ class Employee(Record, Base):
     employment_type: Mapped[str] = mapped_column(String(30), default="FULL_TIME")
     joined_at: Mapped[datetime | None] = mapped_column(Timestamp)
     confirmed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    source_application_id: Mapped[str | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), index=True
+    )
+    source_offer_id: Mapped[str | None] = mapped_column(ForeignKey("application_offers.id", ondelete="SET NULL"), index=True)
     profile: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class OnboardingCase(Record, Base):
+    """The auditable bridge between an accepted offer and an employee record."""
+
+    __tablename__ = "candidate_onboarding_cases"
+    __table_args__ = (UniqueConstraint("offer_id"), Index("ix_onboarding_cases_org_status", "organization_id", "status"))
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    offer_id: Mapped[str] = mapped_column(ForeignKey("application_offers.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="INVITED", index=True)
+    required_items: Mapped[list] = mapped_column(JSON, default=list)
+    item_status: Mapped[dict] = mapped_column(JSON, default=dict)
+    candidate_data: Mapped[dict] = mapped_column(JSON, default=dict)
+    submitted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    reviewed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class CandidateLifecycleEvent(Record, Base):
+    """Append-only lifecycle evidence for a candidate account."""
+
+    __tablename__ = "candidate_lifecycle_events"
+    __table_args__ = (Index("ix_candidate_lifecycle_user_created", "user_id", "created_at"),)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    application_id: Mapped[str | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"), index=True)
+    offer_id: Mapped[str | None] = mapped_column(ForeignKey("application_offers.id", ondelete="SET NULL"), index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class ApprovalRequest(Record, Base):
@@ -540,11 +579,20 @@ class User(Record, Base):
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))
     account_type: Mapped[str] = mapped_column(String(20), default="candidate")
+    account_status: Mapped[str] = mapped_column(String(40), default="REGISTERED", index=True)
+    account_status_reason: Mapped[str] = mapped_column(String(500), default="")
+    candidate_status: Mapped[str] = mapped_column(String(40), default="REGISTERED", index=True)
+    employee_status: Mapped[str] = mapped_column(String(30), default="NOT_EMPLOYEE", index=True)
     agency_status: Mapped[str] = mapped_column(String(30), default="NOT_APPLICABLE")
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     primary_role_id: Mapped[str | None] = mapped_column(ForeignKey("system_roles.id", ondelete="SET NULL"), index=True)
     organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    login_failure_count: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    consent_status: Mapped[str] = mapped_column(String(30), default="PENDING")
+    retention_status: Mapped[str] = mapped_column(String(30), default="ACTIVE")
 
 
 class Agency(Record, Base):
@@ -554,6 +602,9 @@ class Agency(Record, Base):
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    review_reason: Mapped[str] = mapped_column(String(500), default="")
+    next_review_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
     contact_email: Mapped[str] = mapped_column(String(254), default="")
     contact_phone: Mapped[str] = mapped_column(String(40), default="")
     website: Mapped[str] = mapped_column(String(500), default="")
@@ -573,6 +624,8 @@ class AgencyMember(Record, Base):
     role_id: Mapped[str | None] = mapped_column(
         ForeignKey("system_roles.id", ondelete="SET NULL"), index=True, nullable=True
     )
+    scope_type: Mapped[str] = mapped_column(String(30), default="AGENCY", server_default="AGENCY")
+    scope_ids: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -693,6 +746,13 @@ class Job(Owned, Base):
     agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True)
     organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
     lifecycle_status: Mapped[str] = mapped_column(String(30), default="DRAFT", server_default="DRAFT", index=True)
+    # Company-owned jobs explicitly declare whether sourcing may come from the
+    # company, an agency, or both.  Agency-created jobs retain the same field
+    # for a consistent public projection, but company/agency sharing enforces
+    # this value at the boundary.
+    hiring_mode: Mapped[str] = mapped_column(
+        String(30), default="DIRECT_AND_AGENCY", server_default="DIRECT_AND_AGENCY", index=True
+    )
     responsibilities: Mapped[str] = mapped_column(Text, default="")
     required_qualifications: Mapped[str] = mapped_column(Text, default="")
     mandatory_skills: Mapped[list] = mapped_column(JSON, default=list)
@@ -715,6 +775,29 @@ class Job(Owned, Base):
     expiry_notified: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class AgencyJobShare(Record, Base):
+    """An explicit, revocable company authorization for one agency and job."""
+
+    __tablename__ = "agency_job_shares"
+    __table_args__ = (
+        UniqueConstraint("job_id", "agency_id"),
+        Index("ix_agency_job_shares_agency_status", "agency_id", "status"),
+        Index("ix_agency_job_shares_job_status", "job_id", "status"),
+    )
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    contract_id: Mapped[str] = mapped_column(ForeignKey("client_contracts.id", ondelete="RESTRICT"), index=True)
+    shared_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    accepted_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", server_default="PENDING", index=True)
+    permissions: Mapped[dict] = mapped_column(JSON, default=dict)
+    max_submissions: Mapped[int | None] = mapped_column(Integer)
+    submission_deadline: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
 class JobSource(Owned, Base):
     __tablename__ = "job_source_mappings"
     __table_args__ = (UniqueConstraint("source_id", "external_id"),)
@@ -732,6 +815,7 @@ class RecruitmentStage(Record, Base):
     key: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(160))
     stage_type: Mapped[str] = mapped_column(String(30), default="CUSTOM")
+    visibility: Mapped[str] = mapped_column(String(30), default="COMPANY", server_default="COMPANY")
     config: Mapped[dict] = mapped_column(JSON, default=dict)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
@@ -777,6 +861,10 @@ class Application(Owned, Base):
     matched_job_version: Mapped[int | None] = mapped_column(Integer)
     review_due_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
     applied_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    source_type: Mapped[str] = mapped_column(String(20), default="DIRECT", index=True)
+    submitted_by: Mapped[str] = mapped_column(String(30), default="candidate")
+    current_owner: Mapped[str] = mapped_column(String(20), default="candidate", index=True)
+    candidate_consent: Mapped[str] = mapped_column(String(20), default="NOT_REQUIRED")
 
 
 class ApplicationEvent(Owned, Base):
@@ -784,6 +872,34 @@ class ApplicationEvent(Owned, Base):
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(40))
     note: Mapped[str] = mapped_column(Text)
+
+
+class CandidateShareConsent(Record, Base):
+    """Explicit candidate authorization for an agency/company share."""
+
+    __tablename__ = "candidate_share_consents"
+    __table_args__ = (
+        UniqueConstraint("candidate_user_id", "application_id", "target_type", "target_id"),
+        Index("ix_candidate_share_candidate_status", "candidate_user_id", "status"),
+    )
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    target_type: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[str] = mapped_column(String(36))
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    recruiter_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    resume_id: Mapped[str | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="GRANTED", index=True)
+    scope: Mapped[dict] = mapped_column(JSON, default=dict)
+    consent_types: Mapped[list] = mapped_column(JSON, default=list)
+    consent_method: Mapped[str] = mapped_column(String(40), default="candidate_portal")
+    consent_version: Mapped[str] = mapped_column(String(30), default="v1")
+    expires_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    granted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class ApplicationDecision(Record, Base):
@@ -866,6 +982,130 @@ class ClientContract(Record, Base):
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     terms: Mapped[str] = mapped_column(Text, default="")
     storage_key: Mapped[str | None] = mapped_column(String(64))
+    contract_number: Mapped[str] = mapped_column(String(80), default="")
+    fee_type: Mapped[str] = mapped_column(String(30), default="PERCENTAGE")
+    fee_percentage: Mapped[float | None] = mapped_column(Float)
+    fixed_placement_fee: Mapped[float | None] = mapped_column(Float)
+    replacement_period_days: Mapped[int] = mapped_column(Integer, default=90)
+    payment_terms: Mapped[str] = mapped_column(String(120), default="30 days")
+    candidate_ownership_days: Mapped[int] = mapped_column(Integer, default=180)
+    submission_limit: Mapped[int | None] = mapped_column(Integer)
+    covered_industries: Mapped[list] = mapped_column(JSON, default=list)
+    covered_locations: Mapped[list] = mapped_column(JSON, default=list)
+    covered_job_types: Mapped[list] = mapped_column(JSON, default=list)
+    confidentiality_terms: Mapped[str] = mapped_column(Text, default="")
+    data_processing_terms: Mapped[str] = mapped_column(Text, default="")
+    contact_persons: Mapped[list] = mapped_column(JSON, default=list)
+    approval_history: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class AgencyCandidate(Record, Base):
+    """Agency-owned sourcing record, separate from a company application."""
+
+    __tablename__ = "agency_candidates"
+    __table_args__ = (
+        UniqueConstraint("agency_id", "candidate_user_id"),
+        Index("ix_agency_candidates_agency_stage", "agency_id", "stage"),
+    )
+    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    recruiter_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    source_type: Mapped[str] = mapped_column(String(40), default="REFERRAL")
+    source_detail: Mapped[str] = mapped_column(String(500), default="")
+    stage: Mapped[str] = mapped_column(String(40), default="PROSPECT", index=True)
+    interest_status: Mapped[str] = mapped_column(String(30), default="UNKNOWN")
+    consent_status: Mapped[str] = mapped_column(String(30), default="NOT_REQUESTED")
+    discovered_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    contacted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    contact_method: Mapped[str] = mapped_column(String(40), default="PLATFORM")
+    jobs_discussed: Mapped[list] = mapped_column(JSON, default=list)
+    resume_id: Mapped[str | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), index=True)
+    skills: Mapped[list] = mapped_column(JSON, default=list)
+    availability: Mapped[str] = mapped_column(String(120), default="")
+    salary_expectation: Mapped[float | None] = mapped_column(Float)
+    notice_period: Mapped[str] = mapped_column(String(80), default="")
+    location: Mapped[str] = mapped_column(String(160), default="")
+    work_authorization: Mapped[str] = mapped_column(String(120), default="")
+    communication_history: Mapped[list] = mapped_column(JSON, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class AgencyConsentRequest(Record, Base):
+    """A candidate-facing request to authorize agency representation for one job."""
+
+    __tablename__ = "agency_consent_requests"
+    __table_args__ = (Index("ix_agency_consent_requests_candidate_status", "candidate_user_id", "status"),)
+    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    recruiter_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    company_organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    role_id: Mapped[str] = mapped_column(ForeignKey("job_roles.id", ondelete="CASCADE"), index=True)
+    resume_id: Mapped[str | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="REQUESTED", index=True)
+    requested_message: Mapped[str] = mapped_column(Text, default="")
+    response_note: Mapped[str] = mapped_column(Text, default="")
+    consent_types: Mapped[list] = mapped_column(JSON, default=list)
+    scope: Mapped[dict] = mapped_column(JSON, default=dict)
+    consent_id: Mapped[str | None] = mapped_column(ForeignKey("candidate_share_consents.id", ondelete="SET NULL"))
+    responded_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class AgencyCandidateSubmission(Record, Base):
+    """Formal, immutable-ish submission envelope around an application."""
+
+    __tablename__ = "agency_candidate_submissions"
+    __table_args__ = (
+        UniqueConstraint("application_id"),
+        Index("ix_agency_submissions_agency_status", "agency_id", "status"),
+    )
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    recruiter_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    company_organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    resume_id: Mapped[str | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), index=True)
+    consent_id: Mapped[str | None] = mapped_column(ForeignKey("candidate_share_consents.id", ondelete="SET NULL"))
+    candidate_summary: Mapped[str] = mapped_column(Text, default="")
+    salary_expectation: Mapped[float | None] = mapped_column(Float)
+    notice_period: Mapped[str] = mapped_column(String(80), default="")
+    availability: Mapped[str] = mapped_column(String(120), default="")
+    recruiter_notes: Mapped[str] = mapped_column(Text, default="")
+    company_visibility: Mapped[dict] = mapped_column(JSON, default=dict)
+    fee_terms: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(40), default="SUBMITTED", index=True)
+    duplicate_status: Mapped[str] = mapped_column(String(40), default="NEW_CANDIDATE")
+    duplicate_note: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    company_received_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    company_decision_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    handover_state: Mapped[str] = mapped_column(String(40), default="CANDIDATE_SUBMITTED", index=True)
+
+
+class AgencyPlacement(Record, Base):
+    """Placement, handover, fee, replacement-period and dispute record."""
+
+    __tablename__ = "agency_placements"
+    __table_args__ = (UniqueConstraint("submission_id"), Index("ix_agency_placements_agency_status", "agency_id", "status"))
+    submission_id: Mapped[str] = mapped_column(ForeignKey("agency_candidate_submissions.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    company_organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(40), default="HANDOVER_PENDING", index=True)
+    joining_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    placement_confirmed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    replacement_period_days: Mapped[int] = mapped_column(Integer, default=90)
+    replacement_period_end: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    fee_status: Mapped[str] = mapped_column(String(30), default="NOT_ELIGIBLE", index=True)
+    fee_amount: Mapped[float | None] = mapped_column(Float)
+    fee_currency: Mapped[str] = mapped_column(String(3), default="INR")
+    invoice_status: Mapped[str] = mapped_column(String(30), default="NOT_INVOICED")
+    dispute_status: Mapped[str] = mapped_column(String(30), default="NONE")
+    dispute_note: Mapped[str] = mapped_column(Text, default="")
+    credit_amount: Mapped[float | None] = mapped_column(Float)
+    handover_checklist: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class ClientContact(Record, Base):
@@ -1058,6 +1298,12 @@ class Task(Owned, Base):
     available_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
     lease_until: Mapped[datetime | None] = mapped_column(Timestamp)
     error: Mapped[str | None] = mapped_column(String(400))
+    job_type: Mapped[str | None] = mapped_column(String(80), index=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(180), index=True)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
 
 
 class StorageCleanup(Record, Base):
@@ -1247,9 +1493,61 @@ class RetentionPolicy(Record, Base):
 
 class Audit(Owned, Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_action_created", "action", "created_at"),)
     action: Mapped[str] = mapped_column(String(100))
     target_id: Mapped[str] = mapped_column(String(100))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    request_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    approval_reference: Mapped[str | None] = mapped_column(String(120))
+    previous_value: Mapped[dict | None] = mapped_column(JSON)
+    new_value: Mapped[dict | None] = mapped_column(JSON)
+    previous_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    event_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+
+
+class SecurityEvent(Record, Base):
+    """Structured security operations event; rows are append-only evidence."""
+
+    __tablename__ = "security_events"
+    __table_args__ = (
+        Index("ix_security_events_severity_created", "severity", "created_at"),
+        Index("ix_security_events_status_created", "resolution_status", "created_at"),
+        Index("ix_security_events_org_created", "organization_id", "created_at"),
+    )
+    event_type: Mapped[str] = mapped_column(String(80), index=True)
+    severity: Mapped[str] = mapped_column(String(20), default="INFO", index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    target_type: Mapped[str | None] = mapped_column(String(40))
+    target_id: Mapped[str | None] = mapped_column(String(100), index=True)
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    request_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    action_taken: Mapped[str] = mapped_column(String(500), default="")
+    resolution_status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True)
+    investigation_notes: Mapped[str] = mapped_column(Text, default="")
+    resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolved_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    previous_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    event_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+
+
+class SecurityEventResolution(Record, Base):
+    """Append-only investigation updates for a security event."""
+
+    __tablename__ = "security_event_resolutions"
+    __table_args__ = (Index("ix_security_event_resolutions_event_created", "event_id", "created_at"),)
+    event_id: Mapped[str] = mapped_column(ForeignKey("security_events.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    action_taken: Mapped[str] = mapped_column(String(500), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
 
 
 class ConsentRecord(Owned, Base):
@@ -1427,6 +1725,24 @@ class UsageRecord(Record, Base):
     period: Mapped[str] = mapped_column(String(20))  # YYYY-MM for monthly
     used: Mapped[int] = mapped_column(Integer, default=0)
     limit: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class UsageEvent(Record, Base):
+    """Immutable usage fact used to make retries and webhook replays harmless."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        UniqueConstraint("subscriber_type", "subscriber_id", "idempotency_key"),
+        Index("ix_usage_events_subscriber_period", "subscriber_type", "subscriber_id", "period"),
+    )
+    subscription_id: Mapped[str | None] = mapped_column(ForeignKey("subscriptions.id", ondelete="SET NULL"), index=True)
+    subscriber_type: Mapped[str] = mapped_column(String(20), index=True)
+    subscriber_id: Mapped[str] = mapped_column(String(36), index=True)
+    feature: Mapped[str] = mapped_column(String(80), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    period: Mapped[str] = mapped_column(String(20), index=True)
+    source_action: Mapped[str] = mapped_column(String(120), default="")
+    idempotency_key: Mapped[str] = mapped_column(String(180))
 
 
 class TenantBranding(Record, Base):

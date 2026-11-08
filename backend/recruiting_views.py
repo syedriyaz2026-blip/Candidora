@@ -58,4 +58,5 @@ def job_values(data: s.AgencyJobInput):
             "preferred_skill_proficiency": data.preferred_skill_proficiency,
             "round1_mode": data.round1_mode,
         },
+        "hiring_mode": data.hiring_mode,
     }

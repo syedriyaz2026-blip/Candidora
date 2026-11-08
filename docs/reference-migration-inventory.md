@@ -12,7 +12,7 @@ The reference is a multi-project ASP.NET Core HRMS/payroll platform. It contains
 | Agency recruitment and company collaboration | `backend/api/agency.py`, `frontend/src/pages/Agency.tsx` | Adapted and active |
 | Interview workflows and candidate sessions | `backend/interviews.py`, `backend/api/jobs.py`, agency/company APIs | Adapted; candidate flow under verification |
 | Offers and offer decisions | `backend/api/people.py`, jobs/agency APIs | Adapted and active |
-| Pre-onboarding candidate data, family/nominee/career details, documents | onboarding endpoints in `backend/api/people.py`; no complete candidate-facing form flow | First migration slice |
+| Pre-onboarding candidate data, family/nominee/career details, documents | `backend/api/people.py` self-service onboarding/profile-section endpoints and `frontend/src/pages/EmployeeSelfService.tsx` | Candidate data/documents/profile sections adapted; official career transactions remain HR-controlled |
 | HR employee master and onboarding queue | `backend/api/hr_foundation.py`, `backend/api/people.py`, `frontend/src/pages/HR.tsx` | Adapted and active |
 | Employee self-service | `backend/api/people.py`, `frontend/src/pages/EmployeeSelfService.tsx` | Adapted and active |
 | Attendance, shifts, regularization | HR APIs and employee components | Adapted and active |

@@ -303,9 +303,16 @@ def relevant(job, role):
     return any(contains(job.title + " " + job.description, term) for term in terms)
 
 
-def create_application(db, user_id, job_id, role_id):
+def create_application(db, user_id, job_id, role_id, *, allow_agency_only=False):
     job = db.get(m.Job, job_id)
     now = m.utcnow()
+    if (
+        job
+        and job.posting_type == "COMPANY"
+        and job.hiring_mode in {"AGENCY_ONLY", "INTERNAL_REFERRAL", "CONFIDENTIAL"}
+        and not allow_agency_only
+    ):
+        raise HTTPException(409, "This company job is not accepting direct public applications")
     if not job or not (
         job.user_id == user_id
         or (

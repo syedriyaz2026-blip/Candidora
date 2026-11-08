@@ -1,0 +1,184 @@
+"""Add platform administration governance primitives."""
+
+import sqlalchemy as sa
+from alembic import op
+
+
+revision = "au12345678901"
+down_revision = "at12345678901"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    with op.batch_alter_table("organizations") as batch:
+        batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
+        batch.create_foreign_key("fk_organizations_owner_user_id", "users", ["owner_user_id"], ["id"], ondelete="SET NULL")
+        batch.create_index("ix_organizations_owner_user_id", ["owner_user_id"], unique=False)
+
+    with op.batch_alter_table("users") as batch:
+        batch.add_column(sa.Column("account_status", sa.String(40), nullable=False, server_default="REGISTERED"))
+        batch.add_column(sa.Column("account_status_reason", sa.String(500), nullable=False, server_default=""))
+        batch.add_column(sa.Column("last_login_at", sa.DateTime(), nullable=True))
+        batch.add_column(sa.Column("login_failure_count", sa.Integer(), nullable=False, server_default="0"))
+        batch.add_column(sa.Column("locked_until", sa.DateTime(), nullable=True))
+        batch.add_column(sa.Column("consent_status", sa.String(30), nullable=False, server_default="PENDING"))
+        batch.add_column(sa.Column("retention_status", sa.String(30), nullable=False, server_default="ACTIVE"))
+        batch.create_index("ix_users_account_status", ["account_status"], unique=False)
+        batch.create_index("ix_users_last_login_at", ["last_login_at"], unique=False)
+        batch.create_index("ix_users_locked_until", ["locked_until"], unique=False)
+
+    with op.batch_alter_table("agencies") as batch:
+        batch.add_column(sa.Column("reviewed_by", sa.String(36), nullable=True))
+        batch.add_column(sa.Column("review_reason", sa.String(500), nullable=False, server_default=""))
+        batch.add_column(sa.Column("next_review_at", sa.DateTime(), nullable=True))
+        batch.create_foreign_key("fk_agencies_reviewed_by", "users", ["reviewed_by"], ["id"], ondelete="SET NULL")
+        batch.create_index("ix_agencies_reviewed_by", ["reviewed_by"], unique=False)
+        batch.create_index("ix_agencies_next_review_at", ["next_review_at"], unique=False)
+
+    with op.batch_alter_table("worker_jobs") as batch:
+        batch.add_column(sa.Column("job_type", sa.String(80), nullable=True))
+        batch.add_column(sa.Column("correlation_id", sa.String(80), nullable=True))
+        batch.add_column(sa.Column("idempotency_key", sa.String(180), nullable=True))
+        batch.add_column(sa.Column("started_at", sa.DateTime(), nullable=True))
+        batch.add_column(sa.Column("completed_at", sa.DateTime(), nullable=True))
+        batch.add_column(sa.Column("last_heartbeat_at", sa.DateTime(), nullable=True))
+        batch.create_index("ix_worker_jobs_job_type", ["job_type"], unique=False)
+        batch.create_index("ix_worker_jobs_correlation_id", ["correlation_id"], unique=False)
+        batch.create_index("ix_worker_jobs_idempotency_key", ["idempotency_key"], unique=False)
+        batch.create_index("ix_worker_jobs_last_heartbeat_at", ["last_heartbeat_at"], unique=False)
+
+    with op.batch_alter_table("audit_logs") as batch:
+        batch.add_column(sa.Column("organization_id", sa.String(36), nullable=True))
+        batch.add_column(sa.Column("agency_id", sa.String(36), nullable=True))
+        batch.add_column(sa.Column("ip_address", sa.String(64), nullable=True))
+        batch.add_column(sa.Column("user_agent", sa.String(300), nullable=True))
+        batch.add_column(sa.Column("request_id", sa.String(80), nullable=True))
+        batch.add_column(sa.Column("reason", sa.String(500), nullable=True))
+        batch.add_column(sa.Column("approval_reference", sa.String(120), nullable=True))
+        batch.add_column(sa.Column("previous_value", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("new_value", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("previous_hash", sa.String(64), nullable=True))
+        batch.add_column(sa.Column("event_hash", sa.String(64), nullable=True))
+        batch.create_foreign_key("fk_audit_logs_organization_id", "organizations", ["organization_id"], ["id"], ondelete="SET NULL")
+        batch.create_foreign_key("fk_audit_logs_agency_id", "agencies", ["agency_id"], ["id"], ondelete="SET NULL")
+        batch.create_index("ix_audit_logs_action_created", ["action", "created_at"], unique=False)
+        batch.create_index("ix_audit_logs_organization_id", ["organization_id"], unique=False)
+        batch.create_index("ix_audit_logs_agency_id", ["agency_id"], unique=False)
+        batch.create_index("ix_audit_logs_request_id", ["request_id"], unique=False)
+        batch.create_index("ix_audit_logs_previous_hash", ["previous_hash"], unique=False)
+        batch.create_index("ix_audit_logs_event_hash", ["event_hash"], unique=True)
+
+    op.create_table(
+        "security_events",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("event_type", sa.String(80), nullable=False),
+        sa.Column("severity", sa.String(20), nullable=False, server_default="INFO"),
+        sa.Column("actor_user_id", sa.String(36), nullable=True),
+        sa.Column("target_type", sa.String(40), nullable=True),
+        sa.Column("target_id", sa.String(100), nullable=True),
+        sa.Column("organization_id", sa.String(36), nullable=True),
+        sa.Column("agency_id", sa.String(36), nullable=True),
+        sa.Column("ip_address", sa.String(64), nullable=True),
+        sa.Column("user_agent", sa.String(300), nullable=True),
+        sa.Column("request_id", sa.String(80), nullable=True),
+        sa.Column("action_taken", sa.String(500), nullable=False, server_default=""),
+        sa.Column("resolution_status", sa.String(30), nullable=False, server_default="OPEN"),
+        sa.Column("investigation_notes", sa.Text(), nullable=False),
+        sa.Column("resolved_by", sa.String(36), nullable=True),
+        sa.Column("resolved_at", sa.DateTime(), nullable=True),
+        sa.Column("previous_hash", sa.String(64), nullable=True),
+        sa.Column("event_hash", sa.String(64), nullable=True),
+        sa.ForeignKeyConstraint(["actor_user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["agency_id"], ["agencies.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["resolved_by"], ["users.id"], ondelete="SET NULL"),
+        sa.UniqueConstraint("event_hash"),
+    )
+    op.create_index("ix_security_events_event_type", "security_events", ["event_type"], unique=False)
+    op.create_index("ix_security_events_severity_created", "security_events", ["severity", "created_at"], unique=False)
+    op.create_index("ix_security_events_status_created", "security_events", ["resolution_status", "created_at"], unique=False)
+    op.create_index("ix_security_events_org_created", "security_events", ["organization_id", "created_at"], unique=False)
+    op.create_index("ix_security_events_actor_user_id", "security_events", ["actor_user_id"], unique=False)
+    op.create_index("ix_security_events_target_id", "security_events", ["target_id"], unique=False)
+    op.create_index("ix_security_events_agency_id", "security_events", ["agency_id"], unique=False)
+    op.create_index("ix_security_events_request_id", "security_events", ["request_id"], unique=False)
+    op.create_index("ix_security_events_previous_hash", "security_events", ["previous_hash"], unique=False)
+    op.create_index("ix_security_events_event_hash", "security_events", ["event_hash"], unique=True)
+
+    op.create_table(
+        "security_event_resolutions",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("event_id", sa.String(36), nullable=False),
+        sa.Column("actor_user_id", sa.String(36), nullable=False),
+        sa.Column("status", sa.String(30), nullable=False),
+        sa.Column("action_taken", sa.String(500), nullable=False, server_default=""),
+        sa.Column("notes", sa.Text(), nullable=False),
+        sa.ForeignKeyConstraint(["event_id"], ["security_events.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["actor_user_id"], ["users.id"], ondelete="RESTRICT"),
+    )
+    op.create_index("ix_security_event_resolutions_event_id", "security_event_resolutions", ["event_id"], unique=False)
+    op.create_index("ix_security_event_resolutions_actor_user_id", "security_event_resolutions", ["actor_user_id"], unique=False)
+    op.create_index("ix_security_event_resolutions_status", "security_event_resolutions", ["status"], unique=False)
+    op.create_index("ix_security_event_resolutions_event_created", "security_event_resolutions", ["event_id", "created_at"], unique=False)
+
+    op.create_table(
+        "usage_events",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("subscription_id", sa.String(36), nullable=True),
+        sa.Column("subscriber_type", sa.String(20), nullable=False),
+        sa.Column("subscriber_id", sa.String(36), nullable=False),
+        sa.Column("feature", sa.String(80), nullable=False),
+        sa.Column("quantity", sa.Integer(), nullable=False),
+        sa.Column("period", sa.String(20), nullable=False),
+        sa.Column("source_action", sa.String(120), nullable=False, server_default=""),
+        sa.Column("idempotency_key", sa.String(180), nullable=False),
+        sa.ForeignKeyConstraint(["subscription_id"], ["subscriptions.id"], ondelete="SET NULL"),
+        sa.UniqueConstraint("subscriber_type", "subscriber_id", "idempotency_key"),
+    )
+    op.create_index("ix_usage_events_subscription_id", "usage_events", ["subscription_id"], unique=False)
+    op.create_index("ix_usage_events_subscriber_type", "usage_events", ["subscriber_type"], unique=False)
+    op.create_index("ix_usage_events_subscriber_id", "usage_events", ["subscriber_id"], unique=False)
+    op.create_index("ix_usage_events_feature", "usage_events", ["feature"], unique=False)
+    op.create_index("ix_usage_events_period", "usage_events", ["period"], unique=False)
+    op.create_index("ix_usage_events_subscriber_period", "usage_events", ["subscriber_type", "subscriber_id", "period"], unique=False)
+
+
+def downgrade():
+    op.drop_table("usage_events")
+    op.drop_table("security_event_resolutions")
+    op.drop_table("security_events")
+    with op.batch_alter_table("audit_logs") as batch:
+        for name in ("ix_audit_logs_event_hash", "ix_audit_logs_previous_hash", "ix_audit_logs_request_id", "ix_audit_logs_agency_id", "ix_audit_logs_organization_id", "ix_audit_logs_action_created"):
+            batch.drop_index(name)
+        batch.drop_constraint("fk_audit_logs_agency_id", type_="foreignkey")
+        batch.drop_constraint("fk_audit_logs_organization_id", type_="foreignkey")
+        for name in ("event_hash", "previous_hash", "new_value", "previous_value", "approval_reference", "reason", "request_id", "user_agent", "ip_address", "agency_id", "organization_id"):
+            batch.drop_column(name)
+    with op.batch_alter_table("worker_jobs") as batch:
+        for name in ("ix_worker_jobs_last_heartbeat_at", "ix_worker_jobs_idempotency_key", "ix_worker_jobs_correlation_id", "ix_worker_jobs_job_type"):
+            batch.drop_index(name)
+        for name in ("last_heartbeat_at", "completed_at", "started_at", "idempotency_key", "correlation_id", "job_type"):
+            batch.drop_column(name)
+    with op.batch_alter_table("agencies") as batch:
+        batch.drop_index("ix_agencies_next_review_at")
+        batch.drop_index("ix_agencies_reviewed_by")
+        batch.drop_constraint("fk_agencies_reviewed_by", type_="foreignkey")
+        batch.drop_column("next_review_at")
+        batch.drop_column("review_reason")
+        batch.drop_column("reviewed_by")
+    with op.batch_alter_table("users") as batch:
+        for name in ("ix_users_locked_until", "ix_users_last_login_at", "ix_users_account_status"):
+            batch.drop_index(name)
+        for name in ("retention_status", "consent_status", "locked_until", "login_failure_count", "last_login_at", "account_status_reason", "account_status"):
+            batch.drop_column(name)
+    with op.batch_alter_table("organizations") as batch:
+        batch.drop_index("ix_organizations_owner_user_id")
+        batch.drop_constraint("fk_organizations_owner_user_id", type_="foreignkey")
+        batch.drop_column("owner_user_id")

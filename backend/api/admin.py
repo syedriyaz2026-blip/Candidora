@@ -46,7 +46,15 @@ from backend.services import notify
 
 router = APIRouter(prefix="/api/admin", tags=["Administration"])
 
-PRIVILEGED_ROLES = {"super_admin", "admin"}
+PRIVILEGED_ROLES = {
+    "super_admin",
+    "admin",
+    "platform_operations_admin",
+    "security_admin",
+    "billing_admin",
+    "support_admin",
+}
+PLATFORM_ADMIN_ROLES = PRIVILEGED_ROLES
 COMPANY_ROLES = {"company_admin", "hr_admin", "manager", "employee", "company_user"}
 AGENCY_ROLES = {"agency_admin", "agency_recruiter", "agency_user"}
 
@@ -57,7 +65,7 @@ def _is_super_admin(db, user) -> bool:
 
 def _accessible_organization_ids(db, user) -> set[str]:
     organization_ids = {user.organization_id} if user.organization_id else set()
-    if user_has_role(db, user.id, "admin"):
+    if any(user_has_role(db, user.id, role) for role in PLATFORM_ADMIN_ROLES):
         organization_ids.update(
             scope.scope_id for scope in get_admin_scopes(db, user.id) if scope.scope_type == "organization"
         )
@@ -76,7 +84,7 @@ def _accessible_agency_ids(db, user) -> set[str]:
         )
         if agency_id
     }
-    if user_has_role(db, user.id, "admin"):
+    if any(user_has_role(db, user.id, role) for role in PLATFORM_ADMIN_ROLES):
         agency_ids.update(scope.scope_id for scope in get_admin_scopes(db, user.id) if scope.scope_type == "agency")
     return agency_ids
 
@@ -108,7 +116,7 @@ def _require_role_assignment(db, actor, role: str, scope_type: str | None = None
         raise HTTPException(422, "Agency roles can only use agency scopes")
     if _is_super_admin(db, actor):
         return
-    if role in PRIVILEGED_ROLES:
+    if role in PLATFORM_ADMIN_ROLES:
         raise HTTPException(403, "Only a super administrator can assign platform administrator roles")
     if scope_type == "organization" and (not scope_id or not can_access_organization(db, actor.id, scope_id)):
         raise HTTPException(403, "Cannot assign a role for this organization")
@@ -466,6 +474,8 @@ def create_user(
         if data.role in {"agency_admin", "agency_recruiter", "agency_user"}
         else "company"
         if data.role in {"company_admin", "hr_admin", "manager", "employee", "company_user"}
+        else "company"
+        if data.role in PLATFORM_ADMIN_ROLES - {"super_admin", "admin"}
         else "candidate",
         organization_id=data.organization_id,
         active=data.active,

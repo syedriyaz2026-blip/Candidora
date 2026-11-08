@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, date, send } from "../api";
 import { Badge, Button, Empty, Field, PageHeader, Panel } from "../ui";
+import { ItDeclarationSelfServicePanel } from "../components/ItDeclarationSelfServicePanel";
 
 type SelfServiceData = {
   employee: {
@@ -35,6 +36,8 @@ export function EmployeeSelfService() {
   const [data, setData] = useState<SelfServiceData | null>(null);
   const [error, setError] = useState("");
   const [onboarding, setOnboarding] = useState<OnboardingData | null>(null);
+  const [documentType, setDocumentType] = useState("IDENTITY");
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [leave, setLeave] = useState({
     policy_id: "",
@@ -112,6 +115,22 @@ export function EmployeeSelfService() {
       {onboarding && <OnboardingPanel data={onboarding} busy={busy} onSave={(values) => action(async () => {
         await send("/people/self-service/onboarding", values, "PUT");
       })} />}
+      {onboarding && <SelfServiceProfileCards busy={busy} onSave={(section, values) => action(async () => {
+        await send(`/people/self-service/profile-sections/${section}`, values, "PUT");
+      })} />}
+      <ItDeclarationSelfServicePanel visible={true} />
+      <ReimbursementSelfServicePanel busy={busy} onSave={(values) => action(async () => { await send("/people/self-service/reimbursements", values); })} />
+      {onboarding?.editable && <Panel title="Pre-onboarding documents" subtitle="Submit documents securely for HR review before confirmation.">
+        <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); if (!documentFile) return; void action(async () => {
+          const base64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1] || ""); reader.onerror = () => reject(new Error("Unable to read the selected document")); reader.readAsDataURL(documentFile); });
+          await send("/people/self-service/onboarding/documents", { document_type: documentType, file_name: documentFile.name, base64_data: base64 });
+          setDocumentFile(null);
+        }); }}>
+          <Field label="Document type"><select value={documentType} onChange={(event) => setDocumentType(event.target.value)}><option>IDENTITY</option><option>ADDRESS</option><option>EDUCATION</option><option>BANK</option><option>OTHER</option></select></Field>
+          <Field label="File"><input required type="file" onChange={(event) => setDocumentFile(event.target.files?.[0] || null)} /></Field>
+          <Button busy={busy} type="submit" disabled={!documentFile}>Upload for review</Button>
+        </form>
+      </Panel>}
       <div className="metric-grid">
         <div className="metric-card">
           <span>Employee number</span>
@@ -271,6 +290,31 @@ export function EmployeeSelfService() {
       </Panel>
     </>
   );
+}
+
+function SelfServiceProfileCards({ busy, onSave }: { busy: boolean; onSave: (section: string, values: Record<string, unknown>) => Promise<void> }) {
+  const [section, setSection] = useState("personal");
+  const [raw, setRaw] = useState("{}");
+  useEffect(() => { void api<{ data: Record<string, unknown> }>(`/people/self-service/profile-sections/${section}`).then((result) => setRaw(JSON.stringify(result.data || {}, null, 2))).catch(() => setRaw("{}")); }, [section]);
+  return <Panel title="Personal profile sections" subtitle="Maintain family, nomination, bank, address, education, and identity details for HR records.">
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); try { void onSave(section, JSON.parse(raw)); } catch { setRaw("Invalid JSON — enter an object such as {\"name\":\"...\"}"); } }}>
+      <Field label="Section"><select value={section} onChange={(event) => setSection(event.target.value)}>{["personal", "address", "family", "nomination", "bank", "education", "passport", "language", "career"].map((item) => <option key={item}>{item}</option>)}</select></Field>
+      <Field label="Details (JSON)" full><textarea rows={4} aria-label="Personal profile section details" value={raw} onChange={(event) => setRaw(event.target.value)} /></Field>
+      <Button busy={busy} type="submit">Save {section} details</Button>
+    </form>
+  </Panel>;
+}
+
+function ReimbursementSelfServicePanel({ busy, onSave }: { busy: boolean; onSave: (values: Record<string, unknown>) => Promise<void> }) {
+  const [form, setForm] = useState({ amount: "", period_year: String(new Date().getFullYear()), period_month: String(new Date().getMonth() + 1), note: "" });
+  return <Panel title="Reimbursement request" subtitle="Submit a reimbursement request for HR/payroll approval.">
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); void onSave({ amount: Number(form.amount), period_year: Number(form.period_year), period_month: Number(form.period_month), note: form.note }).then(() => setForm({ ...form, amount: "", note: "" })); }}>
+      <Field label="Amount"><input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} /></Field>
+      <Field label="Period"><input required type="month" value={`${form.period_year}-${String(form.period_month).padStart(2, "0")}`} onChange={(event) => { const [year, month] = event.target.value.split("-"); setForm({ ...form, period_year: year, period_month: month }); }} /></Field>
+      <Field label="Reason" full><textarea required minLength={2} rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Describe the business expense and supporting details" /></Field>
+      <Button busy={busy} type="submit">Submit reimbursement</Button>
+    </form>
+  </Panel>;
 }
 
 function OnboardingPanel({ data, busy, onSave }: { data: OnboardingData; busy: boolean; onSave: (values: Record<string, unknown>) => Promise<void> }) {

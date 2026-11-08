@@ -6,10 +6,11 @@ from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from backend import models as m
 from backend import schemas as s
+from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.interviews import add_event, advance_after_review, build_report
 from backend.matching import analyze_job_description
@@ -25,7 +26,7 @@ from backend.security import (
     super_admin_user,
     verified_agency_user,
 )
-from backend.services import notify, record_application_decision, rematch_candidate, rescore_job_applications
+from backend.services import event, notify, record_application_decision, rematch_candidate, rescore_job_applications
 from backend.workflow_engine import validate_definition
 
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
@@ -53,6 +54,21 @@ def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user
         value=data.value,
         currency=data.currency,
         terms=data.terms,
+        contract_number=data.contract_number,
+        fee_type=data.fee_type,
+        fee_percentage=data.fee_percentage,
+        fixed_placement_fee=data.fixed_placement_fee,
+        replacement_period_days=data.replacement_period_days,
+        payment_terms=data.payment_terms,
+        candidate_ownership_days=data.candidate_ownership_days,
+        submission_limit=data.submission_limit,
+        covered_industries=data.covered_industries,
+        covered_locations=data.covered_locations,
+        covered_job_types=data.covered_job_types,
+        confidentiality_terms=data.confidentiality_terms,
+        data_processing_terms=data.data_processing_terms,
+        contact_persons=data.contact_persons,
+        approval_history=[{"status": "DRAFT", "actor_user_id": user.id, "at": m.utcnow().isoformat()}],
     )
     db.add(contract)
     audit(db, user.id, "agency.client_contract.created", contract.id, organization_id=organization.id)
@@ -83,8 +99,29 @@ def ensure_agency_job_authorized(db, job, agency_id):
 
 def agency_job_has_active_contract(db, job, agency_id):
     """Return whether an agency may currently see a job's company data."""
-    if not job or job.agency_id != agency_id:
+    if not job:
         return False
+    if job.agency_id != agency_id:
+        share = db.scalar(
+            select(m.AgencyJobShare).where(
+                m.AgencyJobShare.job_id == job.id,
+                m.AgencyJobShare.agency_id == agency_id,
+                m.AgencyJobShare.status == "ACTIVE",
+            )
+        )
+        if not share:
+            return False
+        return bool(
+            db.scalar(
+                select(m.ClientContract).where(
+                    m.ClientContract.id == share.contract_id,
+                    m.ClientContract.client_organization_id == job.organization_id,
+                    m.ClientContract.agency_id == agency_id,
+                    m.ClientContract.status == "ACTIVE",
+                    (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
+                )
+            )
+        )
     if not job.organization_id:
         return True
     return bool(db.scalar(
@@ -98,7 +135,19 @@ def agency_job_has_active_contract(db, job, agency_id):
 
 
 def agency_job_query(agency_id, q="", status=None):
-    statement = select(m.Job).where(m.Job.agency_id == agency_id, m.Job.posting_type == "AGENCY")
+    statement = (
+        select(m.Job)
+        .outerjoin(
+            m.AgencyJobShare,
+            (m.AgencyJobShare.job_id == m.Job.id) & (m.AgencyJobShare.agency_id == agency_id),
+        )
+        .where(
+            or_(
+                and_(m.Job.agency_id == agency_id, m.Job.posting_type == "AGENCY"),
+                and_(m.Job.posting_type == "COMPANY", m.AgencyJobShare.status == "ACTIVE"),
+            )
+        )
+    )
     if status:
         statement = statement.where(m.Job.lifecycle_status == status)
     if q:
@@ -121,6 +170,7 @@ def public_jobs(
 ):
     statement = select(m.Job).where(
         m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
+        m.Job.hiring_mode.in_(["DIRECT_ONLY", "DIRECT_AND_AGENCY"]),
         m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
         m.Job.approval_status == "APPROVED",
         m.Job.ignored.is_(False),
@@ -143,7 +193,7 @@ def public_jobs(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return {"items": [agency_job_view(db, row) for row in rows], "total": len(rows), "page": page, "page_size": page_size}
+    return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
 @router.get("/public/jobs/{job_id}")
@@ -152,6 +202,7 @@ def public_job(job_id: str, db=Depends(get_db)):
         select(m.Job).where(
             m.Job.id == job_id,
             m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
+            m.Job.hiring_mode.in_(["DIRECT_ONLY", "DIRECT_AND_AGENCY"]),
             m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
             m.Job.approval_status == "APPROVED",
             m.Job.ignored.is_(False),
@@ -311,6 +362,225 @@ def agency_jobs(
     return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
+@router.get("/agency/job-shares")
+def agency_job_shares(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    rows = db.scalars(
+        select(m.AgencyJobShare)
+        .where(m.AgencyJobShare.agency_id == agency.id, m.AgencyJobShare.status.in_(["PENDING", "ACTIVE"]))
+        .order_by(m.AgencyJobShare.created_at.desc())
+    ).all()
+    result = []
+    for share in rows:
+        job = db.get(m.Job, share.job_id)
+        if not job or not agency_job_has_active_contract(db, job, agency.id):
+            continue
+        result.append(
+            {
+                "id": share.id,
+                "job_id": job.id,
+                "job_title": job.title,
+                "organization_id": share.organization_id,
+                "agency_id": share.agency_id,
+                "contract_id": share.contract_id,
+                "status": share.status,
+                "permissions": share.permissions or {},
+                "max_submissions": share.max_submissions,
+                "submission_deadline": share.submission_deadline,
+            }
+        )
+    return {"items": result}
+
+
+@router.post("/agency/job-shares/{share_id}/accept")
+def accept_agency_job_share(share_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER", "RECRUITER"}:
+        raise HTTPException(403, "You cannot accept agency job assignments")
+    share = db.scalar(
+        select(m.AgencyJobShare).where(m.AgencyJobShare.id == share_id, m.AgencyJobShare.agency_id == agency.id)
+    )
+    job = db.get(m.Job, share.job_id) if share else None
+    contract = (
+        db.scalar(
+            select(m.ClientContract).where(
+                m.ClientContract.id == share.contract_id,
+                m.ClientContract.client_organization_id == share.organization_id,
+                m.ClientContract.agency_id == agency.id,
+                m.ClientContract.status == "ACTIVE",
+                (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
+            )
+        )
+        if share
+        else None
+    )
+    if not share or not job or not contract:
+        raise HTTPException(404, "Agency job share not found or no longer authorized")
+    if share.status != "PENDING":
+        raise HTTPException(409, "Only pending agency job shares can be accepted")
+    share.status = "ACTIVE"
+    share.accepted_by_user_id = user.id
+    share.accepted_at = m.utcnow()
+    audit(db, user.id, "agency.job_share.accepted", share.id, job_id=job.id, organization_id=share.organization_id)
+    db.commit()
+    return {"id": share.id, "job_id": share.job_id, "agency_id": share.agency_id, "status": share.status}
+
+
+@router.post("/agency/jobs/{job_id}/candidate-submissions", status_code=201)
+def submit_company_job_candidate(
+    job_id: str,
+    data: s.AgencyCandidateSubmissionInput,
+    user=Depends(agency_user),
+    db=Depends(get_db),
+):
+    """Hand a consented candidate to a company through an active job share."""
+    agency, membership = current_agency(db, user)
+    if membership.role not in {"OWNER", "MANAGER", "RECRUITER"}:
+        raise HTTPException(403, "You cannot submit candidates")
+    job = db.scalar(select(m.Job).where(m.Job.id == job_id, m.Job.posting_type == "COMPANY"))
+    if not job:
+        raise HTTPException(404, "Company job not found")
+    if job.hiring_mode not in {"AGENCY_ONLY", "DIRECT_AND_AGENCY"}:
+        raise HTTPException(409, "This job does not allow agency sourcing")
+    if not agency_job_has_active_contract(db, job, agency.id):
+        raise HTTPException(403, "An active agency job share and contract are required")
+    share = db.scalar(
+        select(m.AgencyJobShare).where(
+            m.AgencyJobShare.job_id == job.id,
+            m.AgencyJobShare.agency_id == agency.id,
+            m.AgencyJobShare.status == "ACTIVE",
+        )
+    )
+    if share.submission_deadline and share.submission_deadline <= m.utcnow():
+        raise HTTPException(409, "The agency submission deadline has passed")
+    candidate = db.get(m.User, data.candidate_user_id)
+    if not candidate or candidate.account_type != "candidate" or not candidate.active:
+        raise HTTPException(404, "Candidate not found")
+    role = db.scalar(select(m.Role).where(m.Role.id == data.role_id, m.Role.user_id == candidate.id, m.Role.enabled.is_(True)))
+    if not role:
+        raise HTTPException(422, "Candidate role not found or disabled")
+    application = db.scalar(
+        select(m.Application).where(m.Application.user_id == candidate.id, m.Application.job_id == job.id)
+    )
+    if not application:
+        raise HTTPException(409, "Candidate consent must be granted before agency submission")
+    consent = db.scalar(
+        select(m.CandidateShareConsent).where(
+            m.CandidateShareConsent.application_id == application.id,
+            m.CandidateShareConsent.candidate_user_id == candidate.id,
+            m.CandidateShareConsent.agency_id == agency.id,
+            m.CandidateShareConsent.status == "GRANTED",
+            (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
+        )
+    )
+    if not consent or application.candidate_consent != "GRANTED":
+        raise HTTPException(409, "Candidate consent must be granted before agency submission")
+    other_submission = db.scalar(
+        select(m.AgencyCandidateSubmission).where(
+            m.AgencyCandidateSubmission.application_id == application.id,
+            m.AgencyCandidateSubmission.agency_id != agency.id,
+        )
+    )
+    if other_submission:
+        raise HTTPException(409, "This candidate was already submitted by another agency")
+    if application.source_type == "AGENCY" and application.current_owner == "company":
+        raise HTTPException(409, "This candidate has already been submitted for the job")
+    if application.applied_at and application.source_type == "DIRECT":
+        raise HTTPException(409, "This candidate already submitted a direct application for the job")
+    submissions = db.scalar(
+        select(func.count(m.Application.id))
+        .join(m.CandidateShareConsent, m.CandidateShareConsent.application_id == m.Application.id)
+        .where(
+            m.Application.job_id == job.id,
+            m.Application.source_type == "AGENCY",
+            m.Application.submitted_by == "agency",
+            m.CandidateShareConsent.agency_id == agency.id,
+            m.CandidateShareConsent.status == "GRANTED",
+        )
+    ) or 0
+    if share.max_submissions is not None and submissions >= share.max_submissions:
+        raise HTTPException(409, "The agency submission limit for this job has been reached")
+    previous = application.status
+    application.source_type = "AGENCY"
+    application.submitted_by = "agency"
+    application.current_owner = "company"
+    application.candidate_consent = "GRANTED"
+    application.applied_at = application.applied_at or m.utcnow()
+    event(db, application, "SUBMITTED", data.note or "Candidate submitted by an authorized agency.")
+    submission = db.scalar(
+        select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application.id)
+    )
+    if submission:
+        raise HTTPException(409, "This candidate has already been submitted for the job")
+    submission = m.AgencyCandidateSubmission(
+        application_id=application.id,
+        candidate_user_id=candidate.id,
+        agency_id=agency.id,
+        recruiter_user_id=user.id,
+        company_organization_id=job.organization_id,
+        job_id=job.id,
+        resume_id=application.resume_id,
+        consent_id=consent.id,
+        candidate_summary=data.candidate_summary,
+        salary_expectation=data.salary_expectation,
+        notice_period=data.notice_period,
+        availability=data.availability,
+        recruiter_notes=data.note,
+        company_visibility=data.company_visibility or {"resume": True, "skills": True, "contact_details": False},
+        fee_terms={"contract_id": share.contract_id},
+        status="SUBMITTED",
+        duplicate_status="NEW_CANDIDATE",
+        submitted_at=m.utcnow(),
+        company_received_at=m.utcnow(),
+        handover_state="CANDIDATE_SUBMITTED",
+    )
+    db.add(submission)
+    sourced = db.scalar(
+        select(m.AgencyCandidate).where(
+            m.AgencyCandidate.agency_id == agency.id,
+            m.AgencyCandidate.candidate_user_id == candidate.id,
+        )
+    )
+    if sourced:
+        sourced.stage = "SUBMITTED"
+        sourced.consent_status = "GRANTED"
+    db.add(
+        m.ApplicationDecision(
+            application_id=application.id,
+            actor_user_id=user.id,
+            from_status=previous,
+            to_status="SUBMITTED",
+            reason=data.note or "Agency candidate submission",
+        )
+    )
+    org_members = db.scalars(
+        select(m.User).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))
+    ).all()
+    for member in org_members:
+        notify(
+            db,
+            member.id,
+            "Agency candidate submitted",
+            f"{candidate.name} was submitted for {job.title}.",
+            "/company",
+            "application",
+        )
+    audit(db, user.id, "agency.candidate_submitted_to_company", application.id, job_id=job.id, agency_id=agency.id)
+    db.commit()
+    return {
+        "id": application.id,
+        "job_id": job.id,
+        "candidate_user_id": candidate.id,
+        "agency_id": agency.id,
+        "status": application.status,
+        "source_type": application.source_type,
+        "current_owner": application.current_owner,
+        "candidate_consent": application.candidate_consent,
+        "submission_id": submission.id,
+        "submission_status": submission.status,
+    }
+
+
 @router.post("/agency/jobs", status_code=201)
 def create_agency_job(data: s.AgencyJobInput, user=Depends(agency_user), db=Depends(get_db)):
     agency, membership = current_agency(db, user)
@@ -446,7 +716,12 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
     rows = db.scalars(
         select(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.agency_id == agency.id)
+        .outerjoin(
+            m.AgencyJobShare,
+            (m.AgencyJobShare.job_id == m.Job.id) & (m.AgencyJobShare.agency_id == agency.id),
+        )
+        .where(or_(m.Job.agency_id == agency.id, m.AgencyJobShare.agency_id == agency.id))
+        .distinct()
         .order_by(m.Application.updated_at.desc())
     ).all()
     rows = [
@@ -501,7 +776,22 @@ def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
     """Return an ATS-style, stage-grouped view of candidates for one agency job."""
     agency, _ = current_agency(db, user)
     job = db.scalar(
-        select(m.Job).where(m.Job.id == job_id, m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY")
+        select(m.Job).where(
+            m.Job.id == job_id,
+            or_(
+                and_(m.Job.agency_id == agency.id, m.Job.posting_type == "AGENCY"),
+                and_(
+                    m.Job.posting_type == "COMPANY",
+                    m.Job.id.in_(
+                        select(m.AgencyJobShare.job_id).where(
+                            m.AgencyJobShare.job_id == job_id,
+                            m.AgencyJobShare.agency_id == agency.id,
+                            m.AgencyJobShare.status == "ACTIVE",
+                        )
+                    ),
+                ),
+            ),
+        )
     )
     if not job:
         raise HTTPException(404, "Job not found")
@@ -509,6 +799,21 @@ def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
     applications = db.scalars(
         select(m.Application).where(m.Application.job_id == job.id).order_by(m.Application.updated_at.desc())
     ).all()
+    if job.posting_type == "COMPANY":
+        applications = [
+            row
+            for row in applications
+            if row.source_type == "AGENCY"
+            and db.scalar(
+                select(m.CandidateShareConsent.id).where(
+                    m.CandidateShareConsent.application_id == row.id,
+                    m.CandidateShareConsent.agency_id == agency.id,
+                    m.CandidateShareConsent.target_type == "AGENCY",
+                    m.CandidateShareConsent.status == "GRANTED",
+                    (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
+                )
+            )
+        ]
     stages = {
         "SUBMITTED": [],
         "SHORTLISTED": [],
@@ -589,7 +894,12 @@ def configure_recruitment_workflow(
     for item in data.stages:
         stage = by_key.get(item.key.casefold()) or m.RecruitmentStage(job_id=job.id, key=item.key)
         stage.position, stage.key, stage.name = item.position, item.key, item.name
-        stage.stage_type, stage.config, stage.active = item.stage_type, item.config, True
+        stage.stage_type, stage.visibility, stage.config, stage.active = (
+            item.stage_type,
+            item.visibility,
+            item.config,
+            True,
+        )
         db.add(stage)
         active.append(stage)
     db.flush()
@@ -711,6 +1021,18 @@ def create_application_offer(application_id: str, data: s.OfferInput, user=Depen
     )
     db.add(offer)
     db.flush()
+    candidate = db.get(m.User, application.user_id)
+    if candidate and candidate.candidate_status != "EMPLOYEE":
+        record_candidate_status(
+            db,
+            candidate,
+            "OFFERED",
+            actor_id=user.id,
+            note="Agency issued an offer on behalf of the hiring company.",
+            application_id=application.id,
+            offer_id=offer.id,
+            validate=False,
+        )
     notify(
         db,
         application.user_id,

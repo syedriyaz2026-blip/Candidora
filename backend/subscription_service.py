@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend import models as m
 from backend.events import BillingEvents, create_event
+from backend.platform_governance import record_usage_event
 
 
 class PaymentProviderUnavailable(ValueError):
@@ -303,8 +304,8 @@ class SubscriptionService:
 
         # Check allotment
         allotment = subscription.allotments.get(metric, 0)
-        if allotment <= 0:
-            return False  # No limit or unlimited
+        if allotment == 0:
+            return False  # Zero means the feature is not included.
 
         # Check current usage
         period = datetime.utcnow().strftime("%Y-%m")
@@ -317,7 +318,68 @@ class SubscriptionService:
         )
         current_used = usage.used if usage else 0
 
-        return (current_used + amount) <= allotment
+        return allotment < 0 or (current_used + amount) <= allotment
+
+    @staticmethod
+    def consume_allotment_idempotent(
+        db: Session,
+        subscriber_type: str,
+        subscriber_id: str,
+        metric: str,
+        amount: int,
+        idempotency_key: str,
+        source_action: str = "",
+    ) -> dict:
+        """Consume a metered entitlement exactly once for an idempotency key."""
+        event, duplicate = record_usage_event(
+            db,
+            subscriber_type=subscriber_type,
+            subscriber_id=subscriber_id,
+            feature=metric,
+            quantity=amount,
+            idempotency_key=idempotency_key,
+            source_action=source_action,
+        )
+        if duplicate:
+            return {"ok": True, "duplicate": True, "event_id": event.id, "consumed": 0}
+        subscription = db.scalar(
+            select(m.Subscription).where(
+                m.Subscription.subscriber_type == subscriber_type,
+                m.Subscription.subscriber_id == subscriber_id,
+                m.Subscription.status.in_(["ACTIVE", "TRIAL"]),
+            )
+        )
+        if not subscription or not SubscriptionService.check_allotment(db, subscriber_type, subscriber_id, metric, amount):
+            db.delete(event)
+            db.commit()
+            return {"ok": False, "duplicate": False, "event_id": None, "consumed": 0}
+        event.subscription_id = subscription.id
+        period = datetime.utcnow().strftime("%Y-%m")
+        usage = db.scalar(
+            select(m.UsageRecord).where(
+                m.UsageRecord.subscription_id == subscription.id,
+                m.UsageRecord.metric == metric,
+                m.UsageRecord.period == period,
+            )
+        )
+        if usage:
+            usage.used += amount
+        else:
+            plan = db.get(m.SubscriptionPlan, subscription.plan_id)
+            limit = plan.limits.get(metric, 0) if plan else 0
+            db.add(
+                m.UsageRecord(
+                    subscription_id=subscription.id,
+                    subscriber_type=subscriber_type,
+                    subscriber_id=subscriber_id,
+                    metric=metric,
+                    period=period,
+                    used=amount,
+                    limit=limit,
+                )
+            )
+        db.commit()
+        return {"ok": True, "duplicate": False, "event_id": event.id, "consumed": amount}
 
     @staticmethod
     def consume_allotment(

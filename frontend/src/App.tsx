@@ -24,6 +24,7 @@ import {
   CreditCard,
   Download,
   FileText,
+  FileCheck2,
   Globe2,
   LayoutDashboard,
   Link2,
@@ -76,6 +77,7 @@ const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ def
 const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HRWorkspace })));
 const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").then((m) => ({ default: m.EmployeeSelfService })));
 const Messages = lazy(() => import("./pages/Messages").then((m) => ({ default: m.Messages })));
+const CandidatePortal = lazy(() => import("./pages/CandidatePortal").then((m) => ({ default: m.CandidatePortal })));
 
 const navigation = [
   {
@@ -107,6 +109,18 @@ const navigation = [
       ["/billing", "Billing & Subscription", CreditCard],
       ["/settings", "Settings", Settings2],
     ],
+  },
+] as const;
+
+const candidateNavigation = [
+  ...navigation,
+  {
+    section: "CANDIDATE JOURNEY",
+    items: [
+      ["/candidate", "Lifecycle", CheckCircle2],
+      ["/candidate/onboarding", "Onboarding", FileCheck2],
+      ["/candidate/privacy", "Privacy & sharing", ShieldCheck],
+    ] as const,
   },
 ] as const;
 
@@ -462,7 +476,7 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     if (r === "company_user") return isCompanyUser(user);
     if (r === "manager") return hasRole(user, "manager");
     if (r === "agency_user") return isAgencyUser(user);
-    if (r === "candidate") return !hasRole(user, "employee") && (user.account_type === "candidate" || hasRole(user, "candidate"));
+    if (r === "candidate") return user.account_type === "candidate" || hasRole(user, "candidate");
     return hasRole(user, r);
   });
   if (!hasAccess) {
@@ -592,7 +606,7 @@ export default function App() {
   const isAdminUser = isAdmin(user);
   const isCompany = isCompanyUser(user);
   const isAgency = isAgencyUser(user);
-  const isEmployeeAccount = hasRole(user, "employee");
+  const isEmployeeAccount = hasRole(user, "employee") && user.candidate_status === "EMPLOYEE";
 
   const visibleNavigation = isSuperAdminUser
     ? [
@@ -610,10 +624,10 @@ export default function App() {
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
     : isEmployeeAccount
-    ? [{ section: "EMPLOYEE", items: [["/people/self-service", "My employee workspace", UsersRound], ["/profile", "My profile", UserRound], ["/notifications", "Notifications", Bell]] as const }]
+    ? [{ section: "EMPLOYEE", items: [["/people/self-service", "My employee workspace", UsersRound], ["/profile", "My profile", UserRound], ["/notifications", "Notifications", Bell]] as const }, { section: "CANDIDATE JOURNEY", items: [["/candidate", "Candidate history", CheckCircle2], ["/candidate/privacy", "Privacy & sharing", ShieldCheck]] as const }]
     : isCompany
     ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound], ["/hr", "HR command center", UsersRound]] as const }, ...navigation]
-    : navigation;
+    : hasRole(user, "employee") ? [...candidateNavigation, { section: "EMPLOYEE", items: [["/people/self-service", "Onboarding workspace", UsersRound]] as const }] : candidateNavigation;
 
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
   const title = allNav.reduce(
@@ -806,6 +820,9 @@ return (
                 element={<Navigate to="/dashboard" replace />}
               />
               <Route path="/dashboard" element={<RoleGate user={user} allowed={["candidate", "company_user", "admin", "super_admin"]}><Dashboard /></RoleGate>} />
+              <Route path="/candidate" element={<RoleGate user={user} allowed={["candidate"]}><CandidatePortal /></RoleGate>} />
+              <Route path="/candidate/onboarding" element={<RoleGate user={user} allowed={["candidate"]}><CandidatePortal section="onboarding" /></RoleGate>} />
+              <Route path="/candidate/privacy" element={<RoleGate user={user} allowed={["candidate"]}><CandidatePortal section="privacy" /></RoleGate>} />
               <Route path="/roles" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Roles /></RoleGate>} />
               <Route path="/roles/new" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />
               <Route path="/roles/:id" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><RoleEditor /></RoleGate>} />

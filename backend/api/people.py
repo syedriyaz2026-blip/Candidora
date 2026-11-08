@@ -16,6 +16,7 @@ from backend import models as m
 from backend import schemas as s
 from backend import storage, storage_cleanup
 from backend.benefits_service import benefits_from_profile, merge_benefits
+from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import employee_for, organization_id_for
@@ -36,7 +37,7 @@ LAUNCH_CONTROL_KEYS = {
     "external_penetration_test",
     "backup_restore_rehearsal",
 }
-PROFILE_CARD_SECTIONS = {"bank", "education", "passport", "personal", "family", "address", "language", "nomination"}
+PROFILE_CARD_SECTIONS = {"bank", "education", "passport", "personal", "family", "address", "language", "nomination", "career"}
 
 
 org_id = organization_id_for
@@ -815,6 +816,7 @@ def convert_offer_to_employee(
         "offer_salary": offer.salary,
         "offer_currency": offer.currency,
     }
+    onboarding = ensure_onboarding_case(db, offer, application, job)
     employee = m.Employee(
         organization_id=org_id(user),
         user_id=data.user_id,
@@ -824,10 +826,29 @@ def convert_offer_to_employee(
         manager_id=data.manager_id,
         employment_type=data.employment_type,
         joined_at=data.joined_at or offer.start_date,
+        source_application_id=application.id,
+        source_offer_id=offer.id,
         profile=profile,
         status="ONBOARDING",
     )
     db.add(employee)
+    db.flush()
+    onboarding.employee_id = employee.id
+    onboarding.status = "IN_PROGRESS"
+    candidate = db.get(m.User, data.user_id)
+    if candidate:
+        candidate.employee_status = "ONBOARDING"
+        if candidate.candidate_status != "ONBOARDING":
+            record_candidate_status(
+                db,
+                candidate,
+                "ONBOARDING",
+                actor_id=user.id,
+                note="Company started the onboarding case.",
+                application_id=application.id,
+                offer_id=offer.id,
+                validate=False,
+            )
     # A candidate keeps the same account, but the accepted company offer makes
     # the employee self-service portal the primary workspace for this login.
     # The original candidate role remains attached as history/eligibility data
@@ -840,6 +861,7 @@ def convert_offer_to_employee(
         offer.id,
         employee_number=data.employee_number,
         application_id=application.id,
+        onboarding_case_id=onboarding.id,
     )
     db.commit()
     db.refresh(employee)
@@ -849,6 +871,7 @@ def convert_offer_to_employee(
         "status": employee.status,
         "offer_id": offer.id,
         "application_id": application.id,
+        "onboarding_case_id": onboarding.id,
     }
 
 
@@ -1825,6 +1848,65 @@ def submit_it_declaration(data: s.ItDeclarationInput, user=Depends(current_user)
     }
 
 
+@router.get("/self-service/reimbursements")
+def self_service_reimbursements(user=Depends(current_user), db=Depends(get_db)):
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    rows = db.scalars(
+        select(m.PayrollAdjustment)
+        .where(
+            m.PayrollAdjustment.organization_id == org_id(user),
+            m.PayrollAdjustment.employee_id == employee.id,
+            m.PayrollAdjustment.adjustment_type == "REIMBURSEMENT",
+        )
+        .order_by(m.PayrollAdjustment.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "amount": row.amount,
+                "period_year": row.period_year,
+                "period_month": row.period_month,
+                "status": row.status,
+                "note": row.note,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/self-service/reimbursements", status_code=201)
+def submit_self_service_reimbursement(
+    data: s.SelfServiceReimbursementInput, user=Depends(current_user), db=Depends(get_db)
+):
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    if employee.status not in {"ONBOARDING", "ACTIVE"}:
+        raise HTTPException(409, "Reimbursements are unavailable for this employee status")
+    row = m.PayrollAdjustment(
+        organization_id=org_id(user),
+        employee_id=employee.id,
+        adjustment_type="REIMBURSEMENT",
+        amount=data.amount,
+        period_year=data.period_year,
+        period_month=data.period_month,
+        note=data.note,
+        status="PENDING",
+    )
+    db.add(row)
+    audit(db, user.id, "payroll.reimbursement.submitted", row.id, employee_id=employee.id, amount=data.amount)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "amount": row.amount, "status": row.status, "note": row.note}
+
+
 @router.get("/self-service/it-declarations")
 def self_service_it_declarations(user=Depends(current_user), db=Depends(get_db)):
     employee = db.scalar(
@@ -2266,6 +2348,26 @@ def complete_onboarding(
         raise HTTPException(409, "Employee is not awaiting onboarding completion")
     row.status = "ACTIVE"
     row.profile = {**(row.profile or {}), "onboarding_checklist": data.checklist, "onboarding_note": data.note}
+    candidate = db.get(m.User, row.user_id)
+    if candidate:
+        candidate.employee_status = "ACTIVE"
+        if candidate.candidate_status != "EMPLOYEE":
+            record_candidate_status(
+                db,
+                candidate,
+                "EMPLOYEE",
+                actor_id=user.id,
+                note="HR approved onboarding and activated the employee record.",
+                application_id=row.source_application_id,
+                offer_id=row.source_offer_id,
+                validate=False,
+            )
+    case = db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.employee_id == row.id))
+    if case:
+        case.status = "COMPLETED"
+        case.completed_at = m.utcnow()
+        case.reviewed_at = m.utcnow()
+        case.reviewed_by = user.id
     audit(db, user.id, "employee.onboarding.completed", row.id, checklist=data.checklist)
     db.commit()
     return {"id": row.id, "status": row.status, "profile": row.profile}
@@ -4482,6 +4584,79 @@ def save_self_service_onboarding(
     audit(db, user.id, "employee.self_service.onboarding.updated", employee.id, fields=list(values.keys()))
     db.commit()
     return {"employee_id": employee.id, "status": employee.status, "review": values, "saved": True}
+
+
+@router.post("/self-service/onboarding/documents", status_code=201)
+def upload_self_service_onboarding_document(
+    data: s.OnboardingDocumentUploadInput, user=Depends(current_user), db=Depends(get_db)
+):
+    """Allow an onboarding employee to submit a document for HR review."""
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    if employee.status != "ONBOARDING":
+        raise HTTPException(409, "Onboarding documents can only be submitted before confirmation")
+    try:
+        content = base64.b64decode(data.base64_data, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise HTTPException(422, "base64_data must contain valid base64") from error
+    if len(content) > settings().max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "Document exceeds the configured upload limit")
+    key = f"employee-{employee.id}-{data.file_name}"
+    try:
+        storage.put(key, content)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid document file name") from error
+    doc = m.EmployeeDocument(
+        employee_id=employee.id,
+        organization_id=org_id(user),
+        document_type=data.document_type,
+        storage_key=key,
+        expires_at=data.expires_at,
+        metadata_json={"original_file_name": data.file_name, "source": "SELF_SERVICE_ONBOARDING"},
+    )
+    db.add(doc)
+    audit(db, user.id, "employee.self_service.onboarding.document_uploaded", doc.id, employee_id=employee.id)
+    db.commit()
+    db.refresh(doc)
+    return {"id": doc.id, "status": doc.status, "document_type": doc.document_type}
+
+
+@router.get("/self-service/profile-sections/{section}")
+def self_service_profile_section(section: str, user=Depends(current_user), db=Depends(get_db)):
+    if section not in PROFILE_CARD_SECTIONS:
+        raise HTTPException(404, "Profile section not found")
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    return {"section": section, "data": (employee.profile or {}).get(section, {})}
+
+
+@router.put("/self-service/profile-sections/{section}")
+def save_self_service_profile_section(
+    section: str, data: dict, user=Depends(current_user), db=Depends(get_db)
+):
+    if section not in PROFILE_CARD_SECTIONS:
+        raise HTTPException(404, "Profile section not found")
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Profile section data must be an object")
+    employee = db.scalar(
+        select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
+    )
+    if not employee:
+        raise HTTPException(404, "Employee profile not found")
+    if employee.status not in {"ONBOARDING", "ACTIVE"}:
+        raise HTTPException(409, "Profile details cannot be edited for this employee status")
+    profile = dict(employee.profile or {})
+    profile[section] = data
+    employee.profile = profile
+    audit(db, user.id, "employee.self_service.profile_section.updated", employee.id, section=section)
+    db.commit()
+    return {"section": section, "data": data, "saved": True}
 
 
 @router.get("/self-service/dashboard")

@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from backend import models as m
 from backend import schemas as s
 from backend import storage
+from backend.candidate_lifecycle import profile_completeness, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
 from backend.resume_parser import PARSER_VERSION, parse_resume
@@ -58,7 +59,15 @@ def get_profile(user=Depends(workspace_user), db=Depends(get_db)):
 @router.put("/profile")
 def save_profile(data: s.ProfileInput, user=Depends(workspace_user), db=Depends(get_db)):
     row = db.scalar(select(m.Profile).where(m.Profile.user_id == user.id))
-    row.data = data.model_dump(mode="json")
+    values = data.model_dump(mode="json")
+    if row.data and row.data.get("privacy"):
+        values["privacy"] = row.data["privacy"]
+    row.data = values
+    if user.account_type == "candidate":
+        completeness = profile_completeness(row.data)
+        target_status = "PROFILE_READY" if completeness["score"] >= 75 else "PROFILE_INCOMPLETE"
+        if user.candidate_status in {"REGISTERED", "PROFILE_INCOMPLETE", "PROFILE_READY"} and user.candidate_status != target_status:
+            record_candidate_status(db, user, target_status, note="Candidate profile updated.")
     audit(db, user.id, "profile.updated", row.id)
     rematch_candidate(db, user.id)
     db.commit()

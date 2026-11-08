@@ -207,6 +207,69 @@ def test_employee_profile_card_sections_are_scoped_and_lifecycle_managed(client,
     assert removed_transaction.status_code == 200 and removed_transaction.json()["status"] == "DELETED"
 
 
+def test_self_service_pre_onboarding_profile_and_document_flow(client, db):
+    user = register_company(client, db)
+    employee = m.Employee(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        employee_number="SELF-ONBOARDING",
+        status="ONBOARDING",
+    )
+    db.add(employee)
+    db.commit()
+
+    saved = client.put(
+        "/api/people/self-service/onboarding",
+        json={
+            "first_name": "Riya",
+            "last_name": "Shah",
+            "full_name": "Riya Shah",
+            "permanent_address": "Bengaluru",
+            "same_as_permanent_address": True,
+            "joining_date": "2026-12-01T00:00:00+05:30",
+            "laptop_required": True,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["review"]["present_address"] == "Bengaluru"
+
+    section = client.put(
+        "/api/people/self-service/profile-sections/family",
+        json={"members": [{"name": "Parent", "relationship": "PARENT"}]},
+    )
+    assert section.status_code == 200, section.text
+    loaded = client.get("/api/people/self-service/profile-sections/family")
+    assert loaded.status_code == 200 and loaded.json()["data"]["members"][0]["relationship"] == "PARENT"
+
+    uploaded = client.post(
+        "/api/people/self-service/onboarding/documents",
+        json={
+            "document_type": "IDENTITY",
+            "file_name": "identity.txt",
+            "base64_data": base64.b64encode(b"identity-document").decode(),
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    assert db.scalar(select(m.EmployeeDocument).where(m.EmployeeDocument.employee_id == employee.id))
+
+    reimbursement = client.post(
+        "/api/people/self-service/reimbursements",
+        json={"amount": 1250, "period_year": 2026, "period_month": 12, "note": "Joining travel expense"},
+    )
+    assert reimbursement.status_code == 201, reimbursement.text
+    assert reimbursement.json()["status"] == "PENDING"
+    reimbursement_list = client.get("/api/people/self-service/reimbursements")
+    assert reimbursement_list.status_code == 200 and len(reimbursement_list.json()["items"]) == 1
+
+    employee.status = "ACTIVE"
+    db.commit()
+    locked = client.put(
+        "/api/people/self-service/onboarding",
+        json={"first_name": "Updated", "full_name": "Updated Name"},
+    )
+    assert locked.status_code == 409
+
+
 def test_organization_member_role_assignment_is_scoped_and_audited(client, db):
     user = register_company(client, db)
     members = client.get("/api/hr/members")

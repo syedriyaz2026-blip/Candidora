@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from backend import models as m
 from backend import schemas as s
+from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
 from backend.db import get_db
 from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
 from backend.rbac import user_has_role
@@ -136,6 +137,7 @@ def jobs(
         public_statement = select(m.Job).where(
             m.Job.user_id != user.id,
             m.Job.posting_type.in_(["AGENCY", "COMPANY"]),
+            m.Job.hiring_mode.in_(["DIRECT_ONLY", "DIRECT_AND_AGENCY"]),
             m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES),
             m.Job.approval_status == "APPROVED",
             m.Job.ignored.is_(False),
@@ -230,6 +232,7 @@ def similar_jobs(job_id: str, user=Depends(company_user), db=Depends(get_db)):
         (m.Job.user_id == user.id)
         | (
             (m.Job.posting_type.in_(["AGENCY", "COMPANY"]))
+            & (m.Job.hiring_mode.in_(["DIRECT_ONLY", "DIRECT_AND_AGENCY"]))
             & (m.Job.lifecycle_status.in_(PUBLIC_JOB_STATES))
             & (m.Job.approval_status == "APPROVED")
             & (m.Job.expires_at.is_(None) | (m.Job.expires_at > m.utcnow()))
@@ -330,6 +333,27 @@ def accessible_application(db, application_id, user):
         ):
             raise HTTPException(404, "Application not found")
         return row
+    if job and user.account_type == "agency" and not job.agency_id:
+        share = db.scalar(
+            select(m.AgencyJobShare).where(
+                m.AgencyJobShare.job_id == job.id,
+                m.AgencyJobShare.status == "ACTIVE",
+            )
+        )
+        if not share:
+            raise HTTPException(404, "Application not found")
+        agency_membership(db, user, share.agency_id)
+        if not db.scalar(
+            select(m.ClientContract).where(
+                m.ClientContract.id == share.contract_id,
+                m.ClientContract.client_organization_id == job.organization_id,
+                m.ClientContract.agency_id == share.agency_id,
+                m.ClientContract.status == "ACTIVE",
+                (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
+            )
+        ):
+            raise HTTPException(404, "Application not found")
+        return row
     if job and user.account_type == "company" and job.organization_id == user.organization_id:
         return row
     if job and user.account_type == "agency" and job.user_id == user.id:
@@ -350,8 +374,136 @@ def applications(role_id: str | None = None, status: str | None = None, user=Dep
 @router.post("/applications", status_code=201)
 def shortlist(data: s.ApplicationInput, user=Depends(company_user), db=Depends(get_db)):
     row = create_application(db, user.id, data.job_id, data.role_id)
+    if user.account_type == "candidate" and user.candidate_status not in {"EMPLOYEE", "ONBOARDING"}:
+        record_candidate_status(
+            db,
+            user,
+            "APPLICANT",
+            note="Candidate added an opportunity to the application workflow.",
+            application_id=row.id,
+            validate=False,
+        )
     db.commit()
     return application_view(db, row, True)
+
+
+@router.post("/jobs/{job_id}/agency-consent", status_code=201)
+def grant_agency_consent(
+    job_id: str,
+    data: s.AgencyConsentInput,
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    """Let a candidate authorize one accepted agency to represent one application."""
+    if user.account_type != "candidate" and not user_has_role(db, user.id, "candidate"):
+        raise HTTPException(403, "Only candidate accounts can grant agency representation consent")
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.posting_type == "COMPANY",
+            m.Job.hiring_mode.in_(["AGENCY_ONLY", "DIRECT_AND_AGENCY"]),
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Company job not found")
+    share = db.scalar(
+        select(m.AgencyJobShare).where(
+            m.AgencyJobShare.job_id == job.id,
+            m.AgencyJobShare.agency_id == data.agency_id,
+            m.AgencyJobShare.status == "ACTIVE",
+        )
+    )
+    if not share or (share.submission_deadline and share.submission_deadline <= m.utcnow()):
+        raise HTTPException(404, "This agency is not currently accepting candidates for the job")
+    application = create_application(db, user.id, job.id, data.role_id, allow_agency_only=True)
+    if application.applied_at and application.source_type != "AGENCY":
+        raise HTTPException(409, "A direct application was already submitted for this job")
+    application.source_type = "AGENCY"
+    application.submitted_by = "candidate"
+    application.current_owner = "candidate"
+    application.candidate_consent = "GRANTED"
+    consent = db.scalar(
+        select(m.CandidateShareConsent).where(
+            m.CandidateShareConsent.candidate_user_id == user.id,
+            m.CandidateShareConsent.application_id == application.id,
+            m.CandidateShareConsent.target_type == "AGENCY",
+            m.CandidateShareConsent.target_id == data.agency_id,
+        )
+    )
+    if not consent:
+        consent = m.CandidateShareConsent(
+            candidate_user_id=user.id,
+            application_id=application.id,
+            job_id=job.id,
+            target_type="AGENCY",
+            target_id=data.agency_id,
+            organization_id=job.organization_id,
+            agency_id=data.agency_id,
+            resume_id=application.resume_id,
+        )
+    consent.status = "GRANTED"
+    consent.scope = data.scope
+    consent.granted_at = m.utcnow()
+    consent.revoked_at = None
+    consent.revoked_by = None
+    db.add(consent)
+    audit(db, user.id, "candidate.agency_representation.granted", consent.id, job_id=job.id, agency_id=data.agency_id)
+    db.commit()
+    db.refresh(consent)
+    return {
+        "id": consent.id,
+        "application_id": application.id,
+        "job_id": job.id,
+        "agency_id": data.agency_id,
+        "status": consent.status,
+        "scope": consent.scope,
+    }
+
+
+@router.delete("/jobs/{job_id}/agency-consent/{agency_id}")
+def revoke_agency_consent(
+    job_id: str,
+    agency_id: str,
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    if user.account_type != "candidate" and not user_has_role(db, user.id, "candidate"):
+        raise HTTPException(403, "Only candidate accounts can revoke agency representation consent")
+    consent = db.scalar(
+        select(m.CandidateShareConsent)
+        .join(m.Application, m.Application.id == m.CandidateShareConsent.application_id)
+        .where(
+            m.CandidateShareConsent.candidate_user_id == user.id,
+            m.CandidateShareConsent.job_id == job_id,
+            m.CandidateShareConsent.agency_id == agency_id,
+            m.CandidateShareConsent.status == "GRANTED",
+        )
+    )
+    if not consent:
+        raise HTTPException(404, "Agency consent not found")
+    application = db.get(m.Application, consent.application_id)
+    if application and application.status not in {"SHORTLISTED", "SUBMITTED", "ON_HOLD"}:
+        raise HTTPException(409, "Agency consent cannot be revoked after this application advances")
+    consent.status = "REVOKED"
+    consent.revoked_at = m.utcnow()
+    consent.revoked_by = user.id
+    if application:
+        previous = application.status
+        application.candidate_consent = "REVOKED"
+        if application.source_type == "AGENCY" and application.status in {"SHORTLISTED", "SUBMITTED", "ON_HOLD"}:
+            event(db, application, "WITHDRAWN", "Candidate revoked agency representation consent.")
+            db.add(
+                m.ApplicationDecision(
+                    application_id=application.id,
+                    actor_user_id=user.id,
+                    from_status=previous,
+                    to_status="WITHDRAWN",
+                    reason="Candidate revoked agency representation consent.",
+                )
+            )
+    audit(db, user.id, "candidate.agency_representation.revoked", consent.id, job_id=job_id, agency_id=agency_id)
+    db.commit()
+    return {"id": consent.id, "status": consent.status, "application_id": consent.application_id}
 
 
 @router.post("/applications/{application_id}/submit")
@@ -449,6 +601,31 @@ def decide_offer(application_id: str, data: s.OfferDecisionInput, user=Depends(c
     record_application_decision(db, application, user, target_status, data.note)
     offer.status = "ACCEPTED" if data.decision == "ACCEPT" else "DECLINED"
     offer.response_note = data.note
+    if data.decision == "ACCEPT":
+        job = job or db.get(m.Job, application.job_id)
+        if job and job.organization_id:
+            ensure_onboarding_case(db, offer, application, job)
+            for hr_user in db.scalars(
+                select(m.User).where(m.User.organization_id == job.organization_id, m.User.id != user.id)
+            ).all():
+                notify(
+                    db,
+                    hr_user.id,
+                    "Offer accepted",
+                    f"The candidate accepted the offer for {job.title}. Start onboarding when ready.",
+                    "/hr",
+                    "onboarding",
+                )
+        if user.account_type == "candidate" and user.candidate_status != "EMPLOYEE":
+            record_candidate_status(
+                db,
+                user,
+                "OFFER_ACCEPTED",
+                note="Candidate accepted an offer.",
+                application_id=application.id,
+                offer_id=offer.id,
+                validate=False,
+            )
     if job and job.agency_id:
         notify(
             db,

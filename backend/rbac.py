@@ -17,6 +17,26 @@ SYSTEM_ROLES = {
         "description": "Scoped administrator managing assigned organizations/agencies",
         "is_system": True,
     },
+    "platform_operations_admin": {
+        "display_name": "Platform Operations Administrator",
+        "description": "Support, moderation, workflow, and operational monitoring without security or billing control",
+        "is_system": True,
+    },
+    "security_admin": {
+        "display_name": "Security Administrator",
+        "description": "Security events, sessions, audit evidence, privacy holds, and retention controls",
+        "is_system": True,
+    },
+    "billing_admin": {
+        "display_name": "Billing Administrator",
+        "description": "Plans, subscriptions, invoices, entitlements, and usage without user-security control",
+        "is_system": True,
+    },
+    "support_admin": {
+        "display_name": "Support Administrator",
+        "description": "Limited account lookup and recovery without payroll or sensitive-document access",
+        "is_system": True,
+    },
     "company_user": {
         "display_name": "Company User",
         "description": "End user belonging to an organization",
@@ -119,6 +139,23 @@ PERMISSIONS = {
     "performance.manage": {"display_name": "Manage Performance", "module": "performance", "action": "manage"},
     "exit.manage": {"display_name": "Manage Exits", "module": "exit", "action": "manage"},
     "approvals.manage": {"display_name": "Manage Approvals", "module": "approvals", "action": "manage"},
+    "security.read": {"display_name": "View Security Events", "module": "security", "action": "read"},
+    "security.manage": {"display_name": "Manage Security Events", "module": "security", "action": "manage"},
+    "sessions.manage": {"display_name": "Revoke Sessions", "module": "sessions", "action": "manage"},
+    "privacy.read": {"display_name": "View Privacy Governance", "module": "privacy", "action": "read"},
+    "privacy.manage": {"display_name": "Manage Privacy Governance", "module": "privacy", "action": "manage"},
+    "retention.read": {"display_name": "View Retention", "module": "retention", "action": "read"},
+    "retention.manage": {"display_name": "Manage Retention", "module": "retention", "action": "manage"},
+    "billing.read": {"display_name": "View Billing", "module": "billing", "action": "read"},
+    "billing.manage": {"display_name": "Manage Billing", "module": "billing", "action": "manage"},
+    "usage.read": {"display_name": "View Usage", "module": "usage", "action": "read"},
+    "usage.manage": {"display_name": "Manage Usage", "module": "usage", "action": "manage"},
+    "workflows.read": {"display_name": "View Workflows", "module": "workflows", "action": "read"},
+    "workflows.manage": {"display_name": "Manage Workflows", "module": "workflows", "action": "manage"},
+    "operations.read": {"display_name": "View Operations", "module": "operations", "action": "read"},
+    "operations.manage": {"display_name": "Manage Operations", "module": "operations", "action": "manage"},
+    "storage.read": {"display_name": "View Storage Operations", "module": "storage", "action": "read"},
+    "webhooks.manage": {"display_name": "Manage Webhooks", "module": "webhooks", "action": "manage"},
 }
 
 ROLE_PERMISSIONS = {
@@ -163,6 +200,33 @@ ROLE_PERMISSIONS = {
         "performance.manage",
         "exit.manage",
         "approvals.manage",
+        "security.read",
+        "privacy.read",
+        "retention.read",
+        "usage.read",
+        "operations.read",
+        "storage.read",
+        "workflows.read",
+    ],
+    "platform_operations_admin": [
+        "users.read", "users.update", "organizations.read", "organizations.update",
+        "agencies.read", "agencies.update", "agencies.verify", "jobs.read", "jobs.update",
+        "applications.read", "applications.update", "notifications.read", "notifications.manage",
+        "workflows.read", "workflows.manage", "operations.read", "operations.manage", "audit.read",
+        "profile.read", "profile.update",
+    ],
+    "security_admin": [
+        "users.read", "users.update", "audit.read", "audit.export", "security.read", "security.manage",
+        "sessions.manage", "privacy.read", "privacy.manage", "retention.read", "retention.manage",
+        "storage.read", "operations.read", "profile.read", "profile.update",
+    ],
+    "billing_admin": [
+        "billing.read", "billing.manage", "usage.read", "usage.manage", "audit.read", "operations.read",
+        "profile.read", "profile.update",
+    ],
+    "support_admin": [
+        "users.read", "users.update", "users.reset_password", "audit.read", "notifications.read",
+        "profile.read", "profile.update",
     ],
     "company_user": [
         "uploads.create",
@@ -341,6 +405,10 @@ def init_rbac(db: Session) -> None:
         if not existing:
             role = m.SystemRole(name=role_name, **role_data)
             db.add(role)
+        else:
+            existing.display_name = role_data["display_name"]
+            existing.description = role_data["description"]
+            existing.is_system = role_data["is_system"]
     db.flush()
 
     for perm_name, perm_data in PERMISSIONS.items():
@@ -401,6 +469,38 @@ def user_has_permission(db: Session, user_id: str, permission: str) -> bool:
 def user_has_any_permission(db: Session, user_id: str, permissions: list[str]) -> bool:
     perms = get_user_permissions(db, user_id)
     return any(p in perms for p in permissions)
+
+
+def user_has_scoped_permission(
+    db: Session,
+    user_id: str,
+    permission: str,
+    scope_type: Optional[str] = None,
+    scope_id: Optional[str] = None,
+) -> bool:
+    """Check a permission and, when supplied, the exact assignment scope.
+
+    Legacy callers can continue using ``user_has_permission``. New platform
+    administration endpoints use this function so a role assignment cannot be
+    mistaken for global access merely because the role has the permission.
+    """
+    user = db.get(m.User, user_id)
+    if not user or not user.active:
+        return False
+    if user_has_role(db, user_id, "super_admin"):
+        return True
+    role_rows = db.scalars(select(m.UserRole).where(m.UserRole.user_id == user_id)).all()
+    for assignment in role_rows:
+        if assignment.scope_type and (assignment.scope_type != scope_type or assignment.scope_id != scope_id):
+            continue
+        role_permission = db.scalar(
+            select(m.RolePermission)
+            .join(m.Permission, m.Permission.id == m.RolePermission.permission_id)
+            .where(m.RolePermission.role_id == assignment.role_id, m.Permission.name == permission)
+        )
+        if role_permission:
+            return True
+    return False
 
 
 def user_has_role(db: Session, user_id: str, role_name: str) -> bool:
@@ -580,7 +680,10 @@ def can_access_organization(db: Session, user_id: str, organization_id: str) -> 
     if user.organization_id == organization_id:
         return True
 
-    if user_has_role(db, user_id, "admin"):
+    if any(
+        user_has_role(db, user_id, role)
+        for role in {"admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"}
+    ):
         scopes = get_admin_scopes(db, user_id)
         for scope in scopes:
             if scope.scope_type == "organization" and scope.scope_id == organization_id:
@@ -609,7 +712,10 @@ def can_access_agency(db: Session, user_id: str, agency_id: str) -> bool:
     if membership:
         return True
 
-    if user_has_role(db, user_id, "admin"):
+    if any(
+        user_has_role(db, user_id, role)
+        for role in {"admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"}
+    ):
         scopes = get_admin_scopes(db, user_id)
         for scope in scopes:
             if scope.scope_type == "agency" and scope.scope_id == agency_id:

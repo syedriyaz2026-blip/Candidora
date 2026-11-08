@@ -56,7 +56,51 @@ def decrypt(value: str) -> bytes:
 
 
 def audit(db, user_id, action, target_id, **detail):
-    db.add(Audit(user_id=user_id, action=action, target_id=str(target_id), detail=detail))
+    """Append an audit event with a tamper-evident hash link.
+
+    Existing callers can continue passing arbitrary JSON detail. Governance
+    fields are promoted to first-class columns so audit search and evidence
+    export do not need to interpret unstructured payloads.
+    """
+    column_fields = {
+        "organization_id",
+        "agency_id",
+        "ip_address",
+        "user_agent",
+        "request_id",
+        "reason",
+        "approval_reference",
+        "previous_value",
+        "new_value",
+    }
+    promoted = {key: detail.pop(key) for key in list(detail) if key in column_fields}
+    previous = db.scalar(select(Audit).where(Audit.event_hash.is_not(None)).order_by(Audit.created_at.desc(), Audit.id.desc()))
+    previous_hash = previous.event_hash if previous else None
+    created_at = utcnow()
+    stored_detail = {**detail}
+    if promoted:
+        stored_detail["_audit_context"] = promoted
+    payload = {
+        "created_at": created_at.isoformat(),
+        "user_id": str(user_id),
+        "action": action,
+        "target_id": str(target_id),
+        "detail": stored_detail,
+        "previous_hash": previous_hash,
+    }
+    event_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    db.add(
+        Audit(
+            user_id=user_id,
+            action=action,
+            target_id=str(target_id),
+            detail=stored_detail,
+            created_at=created_at,
+            previous_hash=previous_hash,
+            event_hash=event_hash,
+            **promoted,
+        )
+    )
 
 
 def check_auth_rate(db, request):
@@ -136,6 +180,10 @@ def require_permission(permission: str):
     def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
         if not user_has_permission(db, user.id, permission):
             raise HTTPException(403, f"Permission required: {permission}")
+        if settings().require_admin_mfa and (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+            mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+            if not mfa_setting or not mfa_setting.value.get("enabled"):
+                raise HTTPException(403, "MFA must be enabled for administrator access")
         return user
 
     return dependency
@@ -297,6 +345,7 @@ def owned(db, model, object_id, user_id):
 def public(record):
     hidden = {
         "password_hash",
+        "is_admin",
         "encrypted_secret",
         "encrypted_verifier",
         "state_hash",
@@ -305,6 +354,10 @@ def public(record):
         "user_id",
         "owner_user_id",
         "agency_id",
+        "secret",
+        "token_hash",
+        "access_token",
+        "refresh_token",
         "secret",
         "headers",
         "payment_method_id",

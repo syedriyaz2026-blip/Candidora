@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.matching import analyze_job_description
 from backend.recruiting_views import agency_job_view, clean_url, job_values
@@ -43,6 +44,27 @@ def public_contract(row):
     }
 
 
+def public_agency_share(db, row):
+    agency = db.get(m.Agency, row.agency_id)
+    contract = db.get(m.ClientContract, row.contract_id)
+    return {
+        "id": row.id,
+        "job_id": row.job_id,
+        "organization_id": row.organization_id,
+        "agency_id": row.agency_id,
+        "agency_name": agency.name if agency else None,
+        "contract_id": row.contract_id,
+        "contract_title": contract.title if contract else None,
+        "status": row.status,
+        "permissions": row.permissions or {},
+        "max_submissions": row.max_submissions,
+        "submission_deadline": row.submission_deadline,
+        "accepted_by_user_id": row.accepted_by_user_id,
+        "accepted_at": row.accepted_at,
+        "revoked_at": row.revoked_at,
+    }
+
+
 @router.post("/client-contracts/{contract_id}/approve")
 def approve_client_contract(contract_id: str, user=Depends(company_user), db=Depends(get_db)):
     current_company(db, user)
@@ -59,6 +81,124 @@ def approve_client_contract(contract_id: str, user=Depends(company_user), db=Dep
     audit(db, user.id, "company.client_contract.approved", contract.id)
     db.commit()
     return public_contract(contract)
+
+
+@router.post("/jobs/{job_id}/agency-shares", status_code=201)
+def share_company_job_with_agency(
+    job_id: str,
+    data: s.CompanyAgencyShareInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    """Create a revocable, contract-bound agency assignment for a company job."""
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job.hiring_mode not in {"AGENCY_ONLY", "DIRECT_AND_AGENCY"}:
+        raise HTTPException(409, "This job does not allow agency sourcing")
+    agency = db.get(m.Agency, data.agency_id)
+    if not agency or agency.status not in {"APPROVED", "VERIFIED"}:
+        raise HTTPException(422, "An approved agency is required")
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == data.contract_id,
+            m.ClientContract.client_organization_id == organization.id,
+            m.ClientContract.agency_id == agency.id,
+            m.ClientContract.status == "ACTIVE",
+        )
+    )
+    if not contract or (contract.end_date and contract.end_date <= m.utcnow()):
+        raise HTTPException(409, "An active, non-expired agency contract is required")
+    deadline = data.submission_deadline
+    if deadline:
+        deadline = deadline.astimezone(timezone.utc).replace(tzinfo=None)
+        if deadline <= m.utcnow():
+            raise HTTPException(422, "Submission deadline must be in the future")
+    permissions = {
+        "view_salary": False,
+        "view_hiring_manager": False,
+        "contact_candidate": True,
+        "schedule_interviews": False,
+        "view_company_feedback": False,
+    }
+    permissions.update(data.permissions)
+    share = db.scalar(
+        select(m.AgencyJobShare).where(m.AgencyJobShare.job_id == job.id, m.AgencyJobShare.agency_id == agency.id)
+    )
+    if share and share.status not in {"REVOKED", "EXPIRED"}:
+        raise HTTPException(409, "This job is already shared with the agency")
+    if not share:
+        share = m.AgencyJobShare(job_id=job.id, organization_id=organization.id, agency_id=agency.id)
+    share.contract_id = contract.id
+    share.shared_by_user_id = user.id
+    share.status = "PENDING"
+    share.permissions = permissions
+    share.max_submissions = data.max_submissions
+    share.submission_deadline = deadline
+    share.accepted_by_user_id = None
+    share.accepted_at = None
+    share.revoked_at = None
+    db.add(share)
+    audit(
+        db,
+        user.id,
+        "company.agency_job_share.created",
+        share.id,
+        organization_id=organization.id,
+        job_id=job.id,
+        agency_id=agency.id,
+        contract_id=contract.id,
+    )
+    db.commit()
+    db.refresh(share)
+    return public_agency_share(db, share)
+
+
+@router.get("/jobs/{job_id}/agency-shares")
+def list_company_job_agency_shares(job_id: str, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    rows = db.scalars(
+        select(m.AgencyJobShare)
+        .where(m.AgencyJobShare.job_id == job.id, m.AgencyJobShare.organization_id == organization.id)
+        .order_by(m.AgencyJobShare.created_at.desc())
+    ).all()
+    return {"items": [public_agency_share(db, row) for row in rows]}
+
+
+@router.post("/agency-shares/{share_id}/revoke")
+def revoke_company_agency_share(share_id: str, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    share = db.scalar(
+        select(m.AgencyJobShare).where(
+            m.AgencyJobShare.id == share_id,
+            m.AgencyJobShare.organization_id == organization.id,
+        )
+    )
+    if not share:
+        raise HTTPException(404, "Agency job share not found")
+    if share.status in {"REVOKED", "EXPIRED"}:
+        raise HTTPException(409, "Agency job share is already inactive")
+    share.status = "REVOKED"
+    share.revoked_at = m.utcnow()
+    audit(db, user.id, "company.agency_job_share.revoked", share.id, organization_id=organization.id)
+    db.commit()
+    return public_agency_share(db, share)
 
 
 def current_company(db, user):
@@ -223,6 +363,21 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
             "candidate_user_id": row.user_id,
             "status": row.status,
             "applied_at": row.applied_at,
+            "source_type": row.source_type,
+            "submitted_by": row.submitted_by,
+            "current_owner": row.current_owner,
+            "candidate_consent": row.candidate_consent,
+            "agency_id": (
+                db.scalar(
+                    select(m.CandidateShareConsent.agency_id).where(
+                        m.CandidateShareConsent.application_id == row.id,
+                        m.CandidateShareConsent.status == "GRANTED",
+                        m.CandidateShareConsent.target_type == "AGENCY",
+                    )
+                )
+                if row.source_type == "AGENCY"
+                else None
+            ),
         }
         for row in rows
     ]
@@ -282,8 +437,21 @@ def company_application_offer(
         setattr(offer, key, value)
     offer.status = "SENT"
     db.add(offer)
+    db.flush()
     if application.status != "OFFER":
         record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
+    candidate = db.get(m.User, application.user_id)
+    if candidate and candidate.candidate_status != "EMPLOYEE":
+        record_candidate_status(
+            db,
+            candidate,
+            "OFFERED",
+            actor_id=user.id,
+            note="Company issued an offer.",
+            application_id=application.id,
+            offer_id=offer.id,
+            validate=False,
+        )
     notify(
         db,
         application.user_id,
@@ -321,7 +489,12 @@ def configure_company_recruitment_workflow(
     for item in data.stages:
         stage = by_key.get(item.key.casefold()) or m.RecruitmentStage(job_id=job.id, key=item.key)
         stage.position, stage.key, stage.name = item.position, item.key, item.name
-        stage.stage_type, stage.config, stage.active = item.stage_type, item.config, True
+        stage.stage_type, stage.visibility, stage.config, stage.active = (
+            item.stage_type,
+            item.visibility,
+            item.config,
+            True,
+        )
         db.add(stage)
         active.append(stage)
     db.flush()

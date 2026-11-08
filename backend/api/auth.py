@@ -140,6 +140,8 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     valid = password_hasher.verify(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not valid or not user.active:
         raise HTTPException(401, "Email or password is incorrect")
+    user.last_login_at = m.utcnow()
+    user.login_failure_count = 0
     mfa_setting = db.scalar(
         select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")
     )

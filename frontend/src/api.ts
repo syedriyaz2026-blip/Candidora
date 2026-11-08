@@ -10,6 +10,8 @@ export type User = {
   email: string;
   is_admin: boolean;
   account_type?: "candidate" | "agency" | "company" | "super_admin";
+  candidate_status?: string;
+  employee_status?: string;
   role?: string;
   primary_role?: string;
   portal?: "candidate" | "agency" | "company" | "employee" | "admin";

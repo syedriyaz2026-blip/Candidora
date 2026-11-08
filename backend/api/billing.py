@@ -424,9 +424,20 @@ def admin_consume_allotment(
 ):
     if not _can_access_subscriber(user, db, data.subscriber_type, data.subscriber_id):
         raise HTTPException(404, "Subscriber not found")
-    success = SubscriptionService.consume_allotment(
-        db, data.subscriber_type, data.subscriber_id, data.metric, data.amount
-    )
+    if data.idempotency_key:
+        result = SubscriptionService.consume_allotment_idempotent(
+            db,
+            data.subscriber_type,
+            data.subscriber_id,
+            data.metric,
+            data.amount,
+            data.idempotency_key,
+            data.source_action,
+        )
+        if not result["ok"]:
+            raise HTTPException(400, "Insufficient allotment or subscriber not found")
+        return result
+    success = SubscriptionService.consume_allotment(db, data.subscriber_type, data.subscriber_id, data.metric, data.amount)
     if not success:
         raise HTTPException(400, "Insufficient allotment or subscriber not found")
     return {"ok": True, "consumed": data.amount}
