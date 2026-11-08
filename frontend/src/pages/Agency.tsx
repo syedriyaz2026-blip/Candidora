@@ -15,6 +15,7 @@ export function AgencyDashboard() {
   const consentRequests = useQuery<{ items: Row[] }>("/agency/consent-requests");
   const submissions = useQuery<{ items: Row[] }>("/agency/submissions");
   const placements = useQuery<{ items: Row[] }>("/agency/placements");
+  const contracts = useQuery<{ items: Row[] }>("/agency/client-contracts");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [workflowDraft, setWorkflowDraft] = useState<Array<{ key: string; name: string; stage_type: string }>>([]);
   useEffect(() => {
@@ -40,6 +41,7 @@ export function AgencyDashboard() {
   const [consentCandidateId, setConsentCandidateId] = useState("");
   const [consentJobId, setConsentJobId] = useState("");
   const [consentRoleId, setConsentRoleId] = useState("");
+  const [revisionTerms, setRevisionTerms] = useState<Record<string, string>>({});
   const agencyStatus = String(profile.data?.verification_status || profile.data?.status || "PENDING").toUpperCase();
   const canSubmitForReview = agencyStatus === "VERIFIED" || agencyStatus === "APPROVED";
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
@@ -107,6 +109,9 @@ export function AgencyDashboard() {
         </div>
         {invitationLink && <div className="info-strip compact"><strong>Invitation link</strong><input aria-label="Invitation link" readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><Button variant="secondary" onClick={() => navigator.clipboard?.writeText(invitationLink)}>Copy link</Button></div>}
         {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
+      </Panel>
+      <Panel title="Client contracts" subtitle="Review contract status and submit controlled revisions for company approval.">
+        {contracts.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Contract</th><th>Status</th><th>History</th><th>Revision</th></tr></thead><tbody>{contracts.data.items.map((contract) => <tr key={contract.id}><td>{contract.title}</td><td><Badge>{contract.status}</Badge></td><td>{contract.approval_history?.length || 0} events</td><td><div className="inline-actions"><input aria-label={`Revision terms ${contract.id}`} placeholder="Updated payment terms" value={revisionTerms[contract.id] || ""} onChange={(event) => setRevisionTerms({ ...revisionTerms, [contract.id]: event.target.value })} /><Button variant="secondary" disabled={!revisionTerms[contract.id]} onClick={() => act(async () => { await send(`/agency/client-contracts/${contract.id}/revision`, { payment_terms: revisionTerms[contract.id] }); setRevisionTerms({ ...revisionTerms, [contract.id]: "" }); contracts.reload(); }, "Contract revision submitted")}>Submit revision</Button></div></td></tr>)}</tbody></table></div> : <Empty title="No client contracts" text="Approved company relationships will appear here." />}
       </Panel>
 
       <Panel title="Candidate sourcing" subtitle="Track prospects separately from company submissions and request explicit representation consent.">
@@ -203,8 +208,9 @@ export function AgencyDashboard() {
       </Panel>
 
       <Panel title="Submissions and placements" subtitle="Company-owned jobs remain company-controlled through offer, joining, handover, and fee confirmation.">
+        <div className="inline-actions"><Button variant="secondary" onClick={() => act(async () => { await send("/agency/placements/reconcile-replacements", undefined, "POST"); placements.reload(); }, "Replacement periods reconciled")}>Reconcile expired replacements</Button></div>
         {submissions.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Submission</th><th>Handover</th></tr></thead><tbody>{submissions.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td>{item.job?.title}</td><td><Badge>{item.status}</Badge></td><td><Badge>{item.handover_state}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No formal submissions" text="Consent-backed submissions will be recorded here." />}
-        {placements.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Placement</th><th>Status</th><th>Fee</th><th>Replacement</th></tr></thead><tbody>{placements.data.items.map((item) => <tr key={item.id}><td>{item.submission?.candidate?.name || item.candidate_user_id}</td><td><Badge>{item.status}</Badge></td><td>{item.fee_amount == null ? "Pending" : `${item.fee_currency} ${item.fee_amount}`}</td><td>{item.replacement_period_end ? new Date(item.replacement_period_end).toLocaleDateString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No placements yet" text="Company placement confirmations and replacement periods will appear here." />}
+        {placements.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Placement</th><th>Status</th><th>Fee</th><th>Invoice</th><th>Replacement</th></tr></thead><tbody>{placements.data.items.map((item) => <tr key={item.id}><td>{item.submission?.candidate?.name || item.candidate_user_id}</td><td><Badge>{item.status}</Badge></td><td>{item.fee_amount == null ? "Pending" : `${item.fee_currency} ${item.fee_amount}`}</td><td>{item.invoice_status === "NOT_INVOICED" && item.fee_amount != null ? <Button variant="ghost" onClick={() => act(async () => { await send(`/agency/placements/${item.id}/update`, { action: "MARK_INVOICE_READY" }); placements.reload(); }, "Invoice marked ready")}>Mark ready</Button> : <Badge>{item.invoice_status}</Badge>}</td><td>{item.replacement_period_end ? new Date(item.replacement_period_end).toLocaleDateString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No placements yet" text="Company placement confirmations and replacement periods will appear here." />}
       </Panel>
 
       <Panel title="Configure recruitment workflow" subtitle="Define any number of stages for the selected job. Existing candidates are assigned to the first active stage when saved.">

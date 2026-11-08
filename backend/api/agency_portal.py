@@ -425,6 +425,28 @@ def agency_placements(user=Depends(agency_user), db=Depends(get_db)):
     return {"items": [{**public(row), "submission": _submission_payload(db, db.get(m.AgencyCandidateSubmission, row.submission_id))} for row in rows]}
 
 
+@router.post("/agency/placements/reconcile-replacements")
+def reconcile_replacement_periods(user=Depends(agency_user), db=Depends(get_db)):
+    """Advance expired replacement periods into a fee-reviewable local state."""
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
+    now = m.utcnow()
+    rows = db.scalars(
+        select(m.AgencyPlacement).where(
+            m.AgencyPlacement.agency_id == agency.id,
+            m.AgencyPlacement.replacement_period_end.is_not(None),
+            m.AgencyPlacement.replacement_period_end <= now,
+            m.AgencyPlacement.status == "REPLACEMENT_PERIOD_ACTIVE",
+        )
+    ).all()
+    for placement in rows:
+        placement.status = "REPLACEMENT_PERIOD_EXPIRED"
+        if placement.fee_amount is not None and placement.fee_status == "NOT_ELIGIBLE":
+            placement.fee_status = "CALCULATED"
+        audit(db, user.id, "agency.placement.replacement_period_expired", placement.id)
+    db.commit()
+    return {"reconciled": len(rows), "local_only": True}
+
+
 @router.post("/agency/placements/{placement_id}/update")
 def update_agency_placement(
     placement_id: str,
@@ -453,6 +475,11 @@ def update_agency_placement(
             raise HTTPException(409, "The replacement period is still active")
         placement.status = "PLACEMENT_CLOSED"
         placement.fee_status = "CLOSED"
+    elif data.action == "MARK_INVOICE_READY":
+        if placement.fee_status not in {"ELIGIBLE", "CALCULATED"} or placement.fee_amount is None:
+            raise HTTPException(409, "A calculated placement fee is required before invoicing")
+        placement.invoice_status = "READY"
+        placement.status = "INVOICE_READY"
     elif data.action == "CREDIT":
         placement.status = "CREDITED"
         placement.fee_status = "CREDITED"

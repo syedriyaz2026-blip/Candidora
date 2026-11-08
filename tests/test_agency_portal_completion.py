@@ -150,6 +150,12 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission_id))
     assert placement.fee_amount == 50000
     assert placement.replacement_period_end is not None
+    login(client, agency_user.email, agency_password)
+    invoice_ready = client.post(
+        f"/api/agency/placements/{placement.id}/update", json={"action": "MARK_INVOICE_READY"}
+    )
+    assert invoice_ready.status_code == 200, invoice_ready.text
+    assert invoice_ready.json()["invoice_status"] == "READY"
 
 
 def test_verification_profile_requires_documents_before_review(client):

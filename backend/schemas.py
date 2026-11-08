@@ -1419,7 +1419,7 @@ class CompanyPlacementInput(Input):
 
 
 class AgencyPlacementUpdateInput(Input):
-    action: Literal["MARK_HANDOVER_READY", "CONFIRM_HANDOVER", "CLOSE_REPLACEMENT", "CREDIT", "DISPUTE"]
+    action: Literal["MARK_HANDOVER_READY", "CONFIRM_HANDOVER", "CLOSE_REPLACEMENT", "MARK_INVOICE_READY", "CREDIT", "DISPUTE"]
     note: str = Field(default="", max_length=4000)
 
 

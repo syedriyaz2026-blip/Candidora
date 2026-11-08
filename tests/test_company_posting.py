@@ -111,6 +111,23 @@ def test_agency_can_post_for_company_only_after_contract_approval(client, db):
         "/api/auth/login", json={"email": "posting-agency@example.com", "password": "Agency-password-31415!"}
     )
     client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
+    revision = client.post(
+        f"/api/agency/client-contracts/{contract.json()['id']}/revision",
+        json={"payment_terms": "45 days", "replacement_period_days": 120},
+    )
+    assert revision.status_code == 200 and revision.json()["status"] == "DRAFT"
+    assert revision.json()["approval_history"][-1]["status"] == "REVISION_DRAFT"
+    client.post("/api/auth/logout")
+    company_login = client.post(
+        "/api/auth/login", json={"email": "client-owner@example.com", "password": "Client-password-31415!"}
+    )
+    client.headers["X-CSRF-Token"] = company_login.json()["csrf"]
+    assert client.post(f"/api/company/client-contracts/{contract.json()['id']}/approve").status_code == 200
+    client.post("/api/auth/logout")
+    agency_login = client.post(
+        "/api/auth/login", json={"email": "posting-agency@example.com", "password": "Agency-password-31415!"}
+    )
+    client.headers["X-CSRF-Token"] = agency_login.json()["csrf"]
     posting = client.post(
         "/api/agency/jobs",
         json={
