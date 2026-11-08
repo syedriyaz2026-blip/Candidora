@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     jwt_secret: str
     encryption_key: str
     frontend_origin: str = "http://localhost:28778"
+    marketing_origin: str = "https://workforce-platform-marketing.design806349.chatgpt.site"
     allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "testserver"])
     cookie_secure: bool = False
     storage_path: Path = ROOT / ".runtime/uploads"

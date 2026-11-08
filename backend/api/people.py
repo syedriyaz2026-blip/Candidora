@@ -28,7 +28,7 @@ from backend.leave_service import granted_leave_days, remaining_leave_days, vali
 from backend.payroll_service import calculate_salary_components, evaluate_payroll_formula
 from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
-from backend.security import audit, current_user, require_permission
+from backend.security import audit, current_user, require_organization_permission, require_permission
 from backend.services import notify
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
@@ -1578,7 +1578,11 @@ def review_candidate_onboarding_item(
 
 
 @router.post("/employees", status_code=201)
-def create_employee(data: s.EmployeeInput, user=Depends(require_permission("employees.manage")), db=Depends(get_db)):
+def create_employee(
+    data: s.EmployeeInput,
+    user=Depends(require_organization_permission("employees.manage")),
+    db=Depends(get_db),
+):
     linked_user = db.get(m.User, data.user_id)
     if not linked_user or linked_user.organization_id != org_id(user):
         raise HTTPException(422, "Employee user must belong to this organization")
@@ -4720,7 +4724,11 @@ def export_payroll(run_id: str, user=Depends(require_permission("payroll.read"))
 
 
 @router.post("/payroll/runs", status_code=201)
-def create_payroll_run(data: s.PayrollRunInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def create_payroll_run(
+    data: s.PayrollRunInput,
+    user=Depends(require_organization_permission("payroll.manage")),
+    db=Depends(get_db),
+):
     if data.period_end < data.period_start:
         raise HTTPException(422, "Payroll period end must be on or after the start")
     duplicate = db.scalar(
@@ -4754,7 +4762,11 @@ def delete_payroll_run(run_id: str, user=Depends(require_permission("payroll.man
 
 
 @router.post("/payroll/runs/{run_id}/calculate")
-def calculate_payroll(run_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def calculate_payroll(
+    run_id: str,
+    user=Depends(require_organization_permission("payroll.manage")),
+    db=Depends(get_db),
+):
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
         raise HTTPException(404, "Payroll run not found")
@@ -7540,7 +7552,10 @@ def decide_leave(
 
 @router.post("/payroll/runs/{run_id}/decision")
 def decide_payroll(
-    run_id: str, data: s.StatusDecisionInput, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+    run_id: str,
+    data: s.StatusDecisionInput,
+    user=Depends(require_organization_permission("payroll.manage")),
+    db=Depends(get_db),
 ):
     run = db.get(m.PayrollRun, run_id)
     if not run or run.organization_id != org_id(user):
@@ -7572,7 +7587,7 @@ def decide_payroll(
     if data.decision == "REJECTED" and not data.note.strip():
         raise HTTPException(422, "A rejection reason is required")
     run.status = data.decision
-    if pending_approval:
+    if pending_approval and data.decision in {"APPROVED", "REJECTED"}:
         pending_approval.status = data.decision
         pending_approval.approver_id = user.id
         pending_approval.decision_note = data.note
@@ -7587,7 +7602,7 @@ def decide_payroll(
 def reopen_payroll(
     run_id: str,
     data: dict,
-    user=Depends(require_permission("payroll.manage")),
+    user=Depends(require_organization_permission("payroll.manage")),
     db=Depends(get_db),
 ):
     """Reopen an approved payroll only through an explicitly authorized HR/finance action."""

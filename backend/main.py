@@ -29,6 +29,7 @@ from backend.api import (
     hr_foundation,
     jobs,
     messages,
+    marketing,
     monitoring,
     operations,
     outreach,
@@ -77,7 +78,7 @@ async def startup_init():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings().frontend_origin],
+    allow_origins=[settings().frontend_origin, settings().marketing_origin],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
@@ -99,6 +100,7 @@ for router in (
     admin.router,
     ai.router,
     messages.router,
+    marketing.router,
     monitoring.router,
     billing.router,
     candidate.router,

@@ -74,6 +74,16 @@ class Organization(Record, Base):
     org_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class MarketingLead(Record, Base):
+    """Minimal public lead record; never store resumes or sensitive application data."""
+
+    __tablename__ = "marketing_leads"
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    interested_in: Mapped[str] = mapped_column(String(80), default="")
+    source: Mapped[str] = mapped_column(String(200), default="/")
+    consent: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class OrganizationUnit(Record, Base):
     """Departments, teams and cost centres in the organization hierarchy."""
 
