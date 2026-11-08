@@ -14,6 +14,7 @@ from backend import schemas as s
 from backend.api_gateway import limiter
 from backend.config import settings
 from backend.db import get_db
+from backend.platform_governance import record_security_event
 from backend.rbac import assign_role_to_user, init_rbac
 from backend.security import (
     DUMMY_HASH,
@@ -139,6 +140,18 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
     user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower()))
     valid = password_hasher.verify(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not valid or not user.active:
+        record_security_event(
+            db,
+            event_type="auth.login_failed",
+            severity="MEDIUM",
+            actor_user_id=user.id if user else None,
+            target_type="USER" if user else None,
+            target_id=user.id if user else None,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent", "")[:300],
+            action_taken="Login rejected",
+        )
+        db.commit()
         raise HTTPException(401, "Email or password is incorrect")
     user.last_login_at = m.utcnow()
     user.login_failure_count = 0

@@ -180,7 +180,15 @@ def require_permission(permission: str):
     def dependency(user: User = Depends(current_user), db: DBSession = Depends(get_db)) -> User:
         if not user_has_permission(db, user.id, permission):
             raise HTTPException(403, f"Permission required: {permission}")
-        if settings().require_admin_mfa and (user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")):
+        platform_roles = {
+            "admin",
+            "super_admin",
+            "platform_operations_admin",
+            "security_admin",
+            "billing_admin",
+            "support_admin",
+        }
+        if settings().require_admin_mfa and any(user_has_role(db, user.id, role) for role in platform_roles):
             mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
             if not mfa_setting or not mfa_setting.value.get("enabled"):
                 raise HTTPException(403, "MFA must be enabled for administrator access")
@@ -299,7 +307,7 @@ def verified_agency_user(user: User = Depends(current_user), db: DBSession = Dep
     if not membership:
         raise HTTPException(403, "Agency membership required for this action")
     agency = db.get(Agency, membership.agency_id)
-    if not agency or agency.status not in {"VERIFIED", "APPROVED"}:
+    if not agency or agency.status not in {"VERIFIED", "APPROVED", "ACTIVE"}:
         raise HTTPException(403, "Agency verification is required for this action")
     return user
 
@@ -312,7 +320,7 @@ def agency_membership(db, user: User, agency_id: str | None = None, roles: set[s
     if not membership or (roles and membership.role not in roles):
         raise HTTPException(403, "You are not authorized for this agency")
     agency = db.get(Agency, membership.agency_id)
-    if not agency or agency.status not in {"VERIFIED", "APPROVED"}:
+    if not agency or agency.status not in {"VERIFIED", "APPROVED", "ACTIVE"}:
         raise HTTPException(403, "Agency verification is required for this action")
     return membership
 

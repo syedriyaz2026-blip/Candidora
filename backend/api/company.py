@@ -1,13 +1,14 @@
 """Verified company employer job posting and ownership boundaries."""
 
 import hashlib
-from datetime import timezone
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend.api.agency_portal import _fee_for_submission
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.matching import analyze_job_description
@@ -41,6 +42,14 @@ def public_contract(row):
         "start_date": row.start_date,
         "end_date": row.end_date,
         "terms": row.terms,
+        "contract_number": row.contract_number,
+        "fee_type": row.fee_type,
+        "fee_percentage": row.fee_percentage,
+        "fixed_placement_fee": row.fixed_placement_fee,
+        "replacement_period_days": row.replacement_period_days,
+        "payment_terms": row.payment_terms,
+        "candidate_ownership_days": row.candidate_ownership_days,
+        "submission_limit": row.submission_limit,
     }
 
 
@@ -78,6 +87,10 @@ def approve_client_contract(contract_id: str, user=Depends(company_user), db=Dep
     if contract.status != "DRAFT":
         raise HTTPException(409, "Only draft contracts can be approved")
     contract.status = "ACTIVE"
+    contract.approval_history = [
+        *(contract.approval_history or []),
+        {"status": "ACTIVE", "actor_user_id": user.id, "at": m.utcnow().isoformat()},
+    ]
     audit(db, user.id, "company.client_contract.approved", contract.id)
     db.commit()
     return public_contract(contract)
@@ -104,7 +117,7 @@ def share_company_job_with_agency(
     if job.hiring_mode not in {"AGENCY_ONLY", "DIRECT_AND_AGENCY"}:
         raise HTTPException(409, "This job does not allow agency sourcing")
     agency = db.get(m.Agency, data.agency_id)
-    if not agency or agency.status not in {"APPROVED", "VERIFIED"}:
+    if not agency or agency.status not in {"APPROVED", "VERIFIED", "ACTIVE"}:
         raise HTTPException(422, "An approved agency is required")
     contract = db.scalar(
         select(m.ClientContract).where(
@@ -464,6 +477,104 @@ def company_application_offer(
     db.commit()
     db.refresh(offer)
     return {"application": public(application), "offer": public(offer)}
+
+
+@router.post("/applications/{application_id}/placement")
+def company_application_placement(
+    application_id: str,
+    data: s.CompanyPlacementInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    """Company-owned confirmation of joining, placement and agency handover."""
+    organization = current_company(db, user)
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or job.organization_id != organization.id or application.source_type != "AGENCY":
+        raise HTTPException(404, "Agency application not found")
+    submission = db.scalar(
+        select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application.id)
+    )
+    if not submission:
+        raise HTTPException(409, "The agency submission record is missing")
+    agency = db.get(m.Agency, submission.agency_id)
+    now = m.utcnow()
+    joining = data.joining_date.astimezone(timezone.utc).replace(tzinfo=None) if data.joining_date else now
+    placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission.id))
+    if data.action in {"JOINING_CONFIRMED", "PLACEMENT_CONFIRMED"} and not placement:
+        fee_amount, currency, replacement_days = _fee_for_submission(db, submission)
+        placement = m.AgencyPlacement(
+            submission_id=submission.id,
+            agency_id=submission.agency_id,
+            company_organization_id=organization.id,
+            candidate_user_id=submission.candidate_user_id,
+            job_id=job.id,
+            replacement_period_days=replacement_days,
+            fee_amount=fee_amount,
+            fee_currency=currency or "INR",
+            fee_status="ELIGIBLE" if fee_amount is not None else "ELIGIBILITY_PENDING",
+            handover_checklist={"candidate_identity_confirmed": True, "candidate_consent_confirmed": True},
+        )
+        db.add(placement)
+        db.flush()
+    if data.action == "JOINING_CONFIRMED":
+        placement.joining_date = joining
+        placement.status = "JOINING_CONFIRMED"
+        placement.handover_checklist = {**(placement.handover_checklist or {}), "joining_date_confirmed": True}
+        submission.status = "HIRED"
+        submission.handover_state = "JOINING_CONFIRMED"
+    elif data.action == "PLACEMENT_CONFIRMED":
+        placement.joining_date = placement.joining_date or joining
+        placement.placement_confirmed_at = now
+        placement.replacement_period_end = placement.joining_date + timedelta(days=placement.replacement_period_days)
+        placement.status = "REPLACEMENT_PERIOD_ACTIVE"
+        placement.handover_checklist = {
+            **(placement.handover_checklist or {}),
+            "company_received_candidate_data": True,
+            "joining_date_confirmed": True,
+            "placement_confirmed": True,
+        }
+        submission.status = "HIRED"
+        submission.handover_state = "PLACEMENT_CONFIRMED"
+    elif data.action == "HANDOVER_COMPLETE":
+        if not placement:
+            raise HTTPException(409, "Confirm the placement before completing handover")
+        placement.status = "HANDOVER_COMPLETE"
+        placement.handover_checklist = {**(placement.handover_checklist or {}), "company_handover_confirmed": True}
+        submission.handover_state = "HANDOVER_COMPLETE"
+        submission.status = "HANDOVER_COMPLETE"
+    else:
+        if not placement:
+            raise HTTPException(409, "There is no placement to dispute")
+        placement.status = "DISPUTED"
+        placement.dispute_status = "OPEN"
+        placement.dispute_note = data.note
+        submission.handover_state = "PLACEMENT_DISPUTED"
+    submission.company_decision_at = now
+    audit(db, user.id, "company.agency_placement.updated", placement.id, placement_action=data.action, note=data.note)
+    if agency:
+        for member_id in db.scalars(
+            select(m.AgencyMember.user_id).where(
+                m.AgencyMember.agency_id == agency.id,
+                m.AgencyMember.active.is_(True),
+            )
+        ).all():
+            notify(
+                db,
+                member_id,
+                "Placement updated",
+                f"{job.title}: company recorded {data.action.replace('_', ' ').lower()}.",
+                "/agency",
+                "placement",
+            )
+    db.commit()
+    db.refresh(placement)
+    return {
+        "placement": public(placement),
+        "submission": public(submission),
+        "status": placement.status,
+        "fee_status": placement.fee_status,
+    }
 
 
 @router.put("/jobs/{job_id}/recruitment-workflow")

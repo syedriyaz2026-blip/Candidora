@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+from datetime import timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,12 +20,18 @@ from backend.config import settings
 from backend.db import get_db
 from backend.rbac import user_has_role
 from backend.security import audit, current_user, owned, public
+from backend.services import create_application, notify
 from backend.storage import put
 
 router = APIRouter(prefix="/api/candidate", tags=["Candidate lifecycle"])
 
 
 def candidate_account(user: m.User = Depends(current_user), db=Depends(get_db)) -> m.User:
+    # An accepted offer promotes the same account to employee while retaining
+    # the historical candidate role. The employee portal must become the
+    # active workspace after that transition.
+    if user_has_role(db, user.id, "employee"):
+        raise HTTPException(403, "Candidate workspace is unavailable after joining")
     if user.account_type != "candidate" and not user_has_role(db, user.id, "candidate"):
         raise HTTPException(403, "Candidate workspace access required")
     return user
@@ -252,6 +259,9 @@ def grant_sharing_consent(data: s.CandidateShareConsentInput, user=Depends(candi
         application.source_type = "AGENCY"
         application.submitted_by = "candidate"
     application.current_owner = "candidate"
+    row.consent_types = data.consent_types
+    row.consent_method = data.consent_method
+    row.expires_at = data.expires_at.astimezone(timezone.utc).replace(tzinfo=None) if data.expires_at else None
     audit(db, user.id, "candidate.share_consent.granted", row.id, application_id=application.id, target_type=data.target_type)
     db.commit()
     db.refresh(row)
@@ -286,6 +296,133 @@ def revoke_sharing_consent(consent_id: str, user=Depends(candidate_account), db=
     audit(db, user.id, "candidate.share_consent.revoked", row.id, application_id=row.application_id)
     db.commit()
     return {"id": row.id, "status": row.status, "revoked_at": row.revoked_at.isoformat()}
+
+
+@router.get("/consent-requests")
+def candidate_consent_requests(user=Depends(candidate_account), db=Depends(get_db)):
+    rows = db.execute(
+        select(m.AgencyConsentRequest, m.Agency, m.Job)
+        .join(m.Agency, m.Agency.id == m.AgencyConsentRequest.agency_id)
+        .join(m.Job, m.Job.id == m.AgencyConsentRequest.job_id)
+        .where(m.AgencyConsentRequest.candidate_user_id == user.id)
+        .order_by(m.AgencyConsentRequest.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                **public(request),
+                "agency": {"id": agency.id, "name": agency.name},
+                "recruiter": public(db.get(m.User, request.recruiter_user_id)),
+                "job": {"id": job.id, "title": job.title, "company": job.company, "location": job.location},
+            }
+            for request, agency, job in rows
+        ]
+    }
+
+
+@router.post("/consent-requests/{request_id}/decision")
+def decide_candidate_consent_request(
+    request_id: str,
+    data: s.AgencyConsentDecisionInput,
+    user=Depends(candidate_account),
+    db=Depends(get_db),
+):
+    request = db.scalar(
+        select(m.AgencyConsentRequest).where(
+            m.AgencyConsentRequest.id == request_id,
+            m.AgencyConsentRequest.candidate_user_id == user.id,
+        )
+    )
+    if not request:
+        raise HTTPException(404, "Consent request not found")
+    if request.status != "REQUESTED":
+        raise HTTPException(409, "This consent request has already been answered")
+    now = m.utcnow()
+    request.responded_at = now
+    request.response_note = data.note
+    if data.decision == "REJECT":
+        request.status = "REJECTED"
+        sourced = db.scalar(
+            select(m.AgencyCandidate).where(
+                m.AgencyCandidate.agency_id == request.agency_id,
+                m.AgencyCandidate.candidate_user_id == user.id,
+            )
+        )
+        if sourced:
+            sourced.consent_status = "REJECTED"
+        audit(db, user.id, "candidate.agency_consent.rejected", request.id, note=data.note)
+        db.commit()
+        return {"id": request.id, "status": request.status}
+
+    job = db.get(m.Job, request.job_id)
+    share = db.scalar(
+        select(m.AgencyJobShare).where(
+            m.AgencyJobShare.job_id == request.job_id,
+            m.AgencyJobShare.agency_id == request.agency_id,
+            m.AgencyJobShare.status == "ACTIVE",
+        )
+    )
+    if not job or not share or (share.submission_deadline and share.submission_deadline <= now):
+        raise HTTPException(409, "This agency assignment is no longer active")
+    application = create_application(db, user.id, request.job_id, request.role_id, allow_agency_only=True)
+    if application.applied_at and application.source_type == "DIRECT":
+        raise HTTPException(409, "A direct application already exists for this job")
+    application.source_type = "AGENCY"
+    application.submitted_by = "candidate"
+    application.current_owner = "candidate"
+    application.candidate_consent = "GRANTED"
+    consent = db.scalar(
+        select(m.CandidateShareConsent).where(
+            m.CandidateShareConsent.candidate_user_id == user.id,
+            m.CandidateShareConsent.application_id == application.id,
+            m.CandidateShareConsent.target_type == "AGENCY",
+            m.CandidateShareConsent.target_id == request.agency_id,
+        )
+    )
+    if not consent:
+        consent = m.CandidateShareConsent(
+            candidate_user_id=user.id,
+            application_id=application.id,
+            job_id=job.id,
+            target_type="AGENCY",
+            target_id=request.agency_id,
+            organization_id=job.organization_id,
+            agency_id=request.agency_id,
+            recruiter_user_id=request.recruiter_user_id,
+            resume_id=request.resume_id,
+        )
+    consent.status = "GRANTED"
+    consent.scope = request.scope or {}
+    consent.consent_types = request.consent_types or []
+    consent.consent_method = "candidate_portal_request"
+    consent.consent_version = "v1"
+    consent.granted_at = now
+    consent.revoked_at = None
+    consent.revoked_by = None
+    db.add(consent)
+    db.flush()
+    request.status = "GRANTED"
+    request.consent_id = consent.id
+    sourced = db.scalar(
+        select(m.AgencyCandidate).where(
+            m.AgencyCandidate.agency_id == request.agency_id,
+            m.AgencyCandidate.candidate_user_id == user.id,
+        )
+    )
+    if sourced:
+        sourced.consent_status = "GRANTED"
+        sourced.stage = "CONSENT_GRANTED"
+    notify(
+        db,
+        request.recruiter_user_id,
+        "Candidate consent granted",
+        f"{user.name} authorized agency representation for {job.title}.",
+        "/agency",
+        "consent",
+    )
+    audit(db, user.id, "candidate.agency_consent.granted", request.id, consent_id=consent.id)
+    db.commit()
+    return {"id": request.id, "status": request.status, "consent_id": consent.id, "application_id": application.id}
 
 
 @router.get("/onboarding")

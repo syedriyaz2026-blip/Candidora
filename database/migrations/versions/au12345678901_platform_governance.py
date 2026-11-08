@@ -4,13 +4,25 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = "au12345678901"
-down_revision = "at12345678901"
+revision = "av12345678901"
+down_revision = "au12345678901"
 branch_labels = None
 depends_on = None
 
 
 def upgrade():
+    with op.batch_alter_table("workflow_definitions") as batch:
+        batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
+        batch.add_column(sa.Column("approval_status", sa.String(20), nullable=False, server_default="DRAFT"))
+        batch.add_column(sa.Column("test_mode", sa.Boolean(), nullable=False, server_default=sa.true()))
+        batch.add_column(sa.Column("error_policy", sa.JSON(), nullable=False, server_default="{}"))
+        batch.add_column(sa.Column("retry_policy", sa.JSON(), nullable=False, server_default="{}"))
+        batch.add_column(sa.Column("timeout_seconds", sa.Integer(), nullable=False, server_default="300"))
+        batch.add_column(sa.Column("idempotency_scope", sa.String(40), nullable=False, server_default="event"))
+        batch.create_foreign_key("fk_workflow_definitions_owner_user_id", "users", ["owner_user_id"], ["id"], ondelete="SET NULL")
+        batch.create_index("ix_workflow_definitions_owner_user_id", ["owner_user_id"], unique=False)
+        batch.create_index("ix_workflow_definitions_approval_status", ["approval_status"], unique=False)
+
     with op.batch_alter_table("organizations") as batch:
         batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
         batch.create_foreign_key("fk_organizations_owner_user_id", "users", ["owner_user_id"], ["id"], ondelete="SET NULL")
@@ -182,3 +194,9 @@ def downgrade():
         batch.drop_index("ix_organizations_owner_user_id")
         batch.drop_constraint("fk_organizations_owner_user_id", type_="foreignkey")
         batch.drop_column("owner_user_id")
+    with op.batch_alter_table("workflow_definitions") as batch:
+        batch.drop_index("ix_workflow_definitions_approval_status")
+        batch.drop_index("ix_workflow_definitions_owner_user_id")
+        batch.drop_constraint("fk_workflow_definitions_owner_user_id", type_="foreignkey")
+        for name in ("idempotency_scope", "timeout_seconds", "retry_policy", "error_policy", "test_mode", "approval_status", "owner_user_id"):
+            batch.drop_column(name)

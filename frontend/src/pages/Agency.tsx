@@ -11,6 +11,10 @@ export function AgencyDashboard() {
   const applications = useQuery<Row[]>("/agency/applications");
   const dashboard = useQuery<Row>("/agency/dashboard");
   const members = useQuery<Row[]>("/agency/members");
+  const candidates = useQuery<{ items: Row[] }>("/agency/candidates");
+  const consentRequests = useQuery<{ items: Row[] }>("/agency/consent-requests");
+  const submissions = useQuery<{ items: Row[] }>("/agency/submissions");
+  const placements = useQuery<{ items: Row[] }>("/agency/placements");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [workflowDraft, setWorkflowDraft] = useState<Array<{ key: string; name: string; stage_type: string }>>([]);
   useEffect(() => {
@@ -31,6 +35,11 @@ export function AgencyDashboard() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("RECRUITER");
   const [invitationLink, setInvitationLink] = useState("");
+  const [candidateId, setCandidateId] = useState("");
+  const [candidateSource, setCandidateSource] = useState("REFERRAL");
+  const [consentCandidateId, setConsentCandidateId] = useState("");
+  const [consentJobId, setConsentJobId] = useState("");
+  const [consentRoleId, setConsentRoleId] = useState("");
   const agencyStatus = String(profile.data?.verification_status || profile.data?.status || "PENDING").toUpperCase();
   const canSubmitForReview = agencyStatus === "VERIFIED" || agencyStatus === "APPROVED";
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
@@ -98,6 +107,25 @@ export function AgencyDashboard() {
         </div>
         {invitationLink && <div className="info-strip compact"><strong>Invitation link</strong><input aria-label="Invitation link" readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><Button variant="secondary" onClick={() => navigator.clipboard?.writeText(invitationLink)}>Copy link</Button></div>}
         {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
+      </Panel>
+
+      <Panel title="Candidate sourcing" subtitle="Track prospects separately from company submissions and request explicit representation consent.">
+        <div className="form-grid compact-grid">
+          <Field label="Candidate account ID"><input placeholder="Candidate user ID" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} /></Field>
+          <Field label="Source"><input value={candidateSource} onChange={(event) => setCandidateSource(event.target.value)} /></Field>
+          <Button disabled={!candidateId} busy={busy} onClick={() => act(async () => { await send("/agency/candidates", { candidate_user_id: candidateId, source_type: candidateSource }); setCandidateId(""); candidates.reload(); }, "Candidate added to sourcing")}>Add prospect</Button>
+        </div>
+        {candidates.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Stage</th><th>Consent</th><th>Owner</th></tr></thead><tbody>{candidates.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td><Badge>{item.stage}</Badge></td><td><Badge>{item.consent_status}</Badge></td><td>{item.recruiter?.name || "—"}</td></tr>)}</tbody></table></div> : <Empty title="No sourced candidates" text="Add an existing candidate account to begin a consent-aware sourcing workflow." />}
+        <div className="form-grid compact-grid">
+          <Field label="Sourced candidate"><select value={consentCandidateId} onChange={(event) => setConsentCandidateId(event.target.value)}><option value="">Select candidate</option>{candidates.data?.items?.map((item) => <option key={item.id} value={item.id}>{item.candidate?.name || item.candidate?.email}</option>)}</select></Field>
+          <Field label="Job ID"><input placeholder="Assigned company job ID" value={consentJobId} onChange={(event) => setConsentJobId(event.target.value)} /></Field>
+          <Field label="Candidate role ID"><input placeholder="Candidate role ID" value={consentRoleId} onChange={(event) => setConsentRoleId(event.target.value)} /></Field>
+          <Button disabled={!consentCandidateId || !consentJobId || !consentRoleId} busy={busy} onClick={() => act(async () => { await send(`/agency/candidates/${consentCandidateId}/consent-requests`, { job_id: consentJobId, role_id: consentRoleId, requested_message: "Please review the agency representation request." }); consentRequests.reload(); candidates.reload(); }, "Consent request sent")}>Request consent</Button>
+        </div>
+      </Panel>
+
+      <Panel title="Consent requests" subtitle="Candidates decide what the agency may store, represent, share, and coordinate.">
+        {consentRequests.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Requested</th><th>Status</th></tr></thead><tbody>{consentRequests.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td>{item.job?.title}</td><td>{item.created_at ? new Date(item.created_at).toLocaleString() : "—"}</td><td><Badge>{item.status}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No consent requests" text="Pending candidate decisions will appear here." />}
       </Panel>
 
       <Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">
@@ -172,6 +200,11 @@ export function AgencyDashboard() {
             })}
           </div> : <Empty title="No recruitment workflow configured" text="Configure stages for a job to start managing its candidate pipeline." />}
         </LoadState>
+      </Panel>
+
+      <Panel title="Submissions and placements" subtitle="Company-owned jobs remain company-controlled through offer, joining, handover, and fee confirmation.">
+        {submissions.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Submission</th><th>Handover</th></tr></thead><tbody>{submissions.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td>{item.job?.title}</td><td><Badge>{item.status}</Badge></td><td><Badge>{item.handover_state}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No formal submissions" text="Consent-backed submissions will be recorded here." />}
+        {placements.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Placement</th><th>Status</th><th>Fee</th><th>Replacement</th></tr></thead><tbody>{placements.data.items.map((item) => <tr key={item.id}><td>{item.submission?.candidate?.name || item.candidate_user_id}</td><td><Badge>{item.status}</Badge></td><td>{item.fee_amount == null ? "Pending" : `${item.fee_currency} ${item.fee_amount}`}</td><td>{item.replacement_period_end ? new Date(item.replacement_period_end).toLocaleDateString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No placements yet" text="Company placement confirmations and replacement periods will appear here." />}
       </Panel>
 
       <Panel title="Configure recruitment workflow" subtitle="Define any number of stages for the selected job. Existing candidates are assigned to the first active stage when saved.">

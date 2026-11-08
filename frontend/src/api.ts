@@ -126,6 +126,14 @@ export function money(value?: number | null, currency = "INR") {
 }
 
 export const adminApi = {
+  getPlatformDashboard: () => api("/admin/platform/dashboard"),
+  listSecurityEvents: (params?: { severity?: string; event_type?: string; resolution_status?: string; page?: number; page_size?: number }) =>
+    api(withQuery("/admin/security/events", params)),
+  resolveSecurityEvent: (eventId: string, data: { status: string; action_taken?: string; notes?: string }) =>
+    send(`/admin/security/events/${eventId}/resolution`, data),
+  getOperationsHealth: () => api("/admin/operations/health"),
+  listOperationJobs: (params?: { status?: string; page?: number; page_size?: number }) => api(withQuery("/admin/operations/jobs", params)),
+  reviewWorkflow: (workflowId: string, data: unknown) => send(`/admin/workflows/${workflowId}/review`, data),
   listUsers: (params?: { role?: string; organization_id?: string; agency_id?: string; active?: boolean; page?: number; page_size?: number }) =>
     api(withQuery("/admin/users", params)),
   getUser: (userId: string) => api(`/admin/users/${userId}`),

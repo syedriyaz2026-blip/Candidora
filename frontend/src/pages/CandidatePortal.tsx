@@ -18,6 +18,7 @@ export function CandidatePortal({ section = "overview" }: { section?: "overview"
   const applications = useQuery<{ items: any[] }>(section === "overview" ? "/candidate/applications" : "");
   const onboarding = useQuery<{ items: any[] }>(section === "onboarding" || section === "overview" ? "/candidate/onboarding" : "");
   const sharing = useQuery<{ items: any[] }>(section === "privacy" ? "/candidate/sharing" : "");
+  const consentRequests = useQuery<{ items: any[] }>(section === "overview" ? "/candidate/consent-requests" : "");
   const privacyQuery = useQuery<Privacy>(section === "privacy" ? "/candidate/privacy" : "");
   const { act, busy } = useAction();
   const [privacy, setPrivacy] = useState<Privacy>({});
@@ -31,6 +32,7 @@ export function CandidatePortal({ section = "overview" }: { section?: "overview"
     applications.reload();
     onboarding.reload();
     sharing.reload();
+    consentRequests.reload();
     privacyQuery.reload();
   };
 
@@ -77,6 +79,9 @@ export function CandidatePortal({ section = "overview" }: { section?: "overview"
       <LoadState loading={lifecycle.loading || onboarding.loading} error={lifecycle.error || onboarding.error} retry={reload}>
         {lifecycle.data && <div className="metric-grid"><Panel title="Current status"><div className="hero-metric"><Badge>{lifecycle.data.candidate_status}</Badge><small>Candidate status</small></div></Panel><Panel title="Profile completeness"><div className="hero-metric"><strong>{lifecycle.data.profile_completeness.score}%</strong><small>{lifecycle.data.profile_completeness.missing.length ? `${lifecycle.data.profile_completeness.missing.length} improvements available` : "Ready to share"}</small></div>{lifecycle.data.profile_completeness.missing.slice(0, 3).map((item) => <div className="list-row" key={item}><span>{item}</span><Link to="/profile">Update <ArrowRight size={14} /></Link></div>)}</Panel><Panel title="Privacy"><div className="hero-metric"><ShieldCheck size={22} /><small><Link to="/candidate/privacy">Review visibility and sharing</Link></small></div></Panel></div>}
         <Panel title="Immediate actions"><div className="action-grid"><Link className="action-card" to="/profile"><FileCheck2 size={20} /><strong>Complete profile</strong><span>Keep your professional information current.</span></Link><Link className="action-card" to="/resumes"><Eye size={20} /><strong>Review resumes</strong><span>Choose the right resume for each role.</span></Link><Link className="action-card" to="/candidate/onboarding"><CheckCircle2 size={20} /><strong>Onboarding</strong><span>Complete documents after accepting an offer.</span></Link><Link className="action-card" to="/candidate/privacy"><LockKeyhole size={20} /><strong>Privacy & sharing</strong><span>See who has access to your profile.</span></Link></div></Panel>
+        <Panel title="Agency consent requests" subtitle="Review the agency, recruiter, company, job, and information scope before authorizing representation.">
+          {consentRequests.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Agency / recruiter</th><th>Company job</th><th>Requested</th><th>Decision</th></tr></thead><tbody>{consentRequests.data.items.map((item) => <tr key={item.id}><td>{item.agency?.name}<small>{item.recruiter?.name || "Recruiter recorded in request"}</small></td><td>{item.job?.title}<small>{item.job?.company}</small></td><td>{item.status}</td><td>{item.status === "REQUESTED" ? <div className="inline-actions"><Button busy={busy} onClick={() => act(async () => { await send(`/candidate/consent-requests/${item.id}/decision`, { decision: "APPROVE", note: "I approve this representation request." }); consentRequests.reload(); }, "Agency representation approved")}>Approve</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/candidate/consent-requests/${item.id}/decision`, { decision: "REJECT", note: "I do not approve this request." }); consentRequests.reload(); }, "Agency representation rejected")}>Reject</Button></div> : <Badge>{item.status}</Badge>}</td></tr>)}</tbody></table></div> : <Empty title="No consent requests" text="Agency representation requests will appear here for review." />}
+        </Panel>
         <Panel title="Recent applications" action={<Link to="/applications">Open application center <ArrowRight size={14} /></Link>}>
           {applications.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Owner</th></tr></thead><tbody>{applications.data.items.slice(0, 8).map((item) => <tr key={item.id}><td>{item.job.title}</td><td>{item.job.company}</td><td><Badge>{item.canonical_status || item.status}</Badge></td><td>{item.current_owner}</td></tr>)}</tbody></table></div> : <Empty title="No applications yet" text="Discover a role and bring it into your application center." />}
         </Panel>

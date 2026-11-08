@@ -30,7 +30,7 @@ from backend.services import event, notify, record_application_decision, rematch
 from backend.workflow_engine import validate_definition
 
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
-APPROVED_AGENCY_STATES = {"APPROVED", "VERIFIED"}
+APPROVED_AGENCY_STATES = {"APPROVED", "VERIFIED", "ACTIVE"}
 
 
 @router.post("/agency/client-contracts", status_code=201)
@@ -728,6 +728,21 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         row
         for row in rows
         if agency_job_has_active_contract(db, db.get(m.Job, row.job_id), agency.id)
+        and (
+            db.get(m.Job, row.job_id).agency_id == agency.id
+            or (
+                row.source_type == "AGENCY"
+                and db.scalar(
+                    select(m.CandidateShareConsent.id).where(
+                        m.CandidateShareConsent.application_id == row.id,
+                        m.CandidateShareConsent.agency_id == agency.id,
+                        m.CandidateShareConsent.target_type == "AGENCY",
+                        m.CandidateShareConsent.status == "GRANTED",
+                        (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
+                    )
+                )
+            )
+        )
     ]
     result = []
     for row in rows:
@@ -738,6 +753,9 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         )
         stage = db.get(m.RecruitmentStage, row.stage_id) if row.stage_id else None
         offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
+        submission = db.scalar(
+            select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == row.id)
+        )
         candidate = db.get(m.User, row.user_id)
         profile = db.scalar(select(m.Profile).where(m.Profile.user_id == row.user_id))
         resume = db.get(m.Resume, row.resume_id) if row.resume_id else None
@@ -756,6 +774,7 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
                 "match": public(match) if match else None,
                 "stage": public(stage) if stage else None,
                 "offer": public(offer) if offer else None,
+                "submission": public(submission) if submission else None,
                 "interview": (
                     {
                         **public(interview),
@@ -989,7 +1008,14 @@ def decide_application(
 def create_application_offer(application_id: str, data: s.OfferInput, user=Depends(agency_user), db=Depends(get_db)):
     application = db.get(m.Application, application_id)
     job = db.get(m.Job, application.job_id) if application else None
-    if not application or not job or not job.agency_id:
+    if not application or not job:
+        raise HTTPException(404, "Application not found")
+    if job.posting_type == "COMPANY":
+        agency, _ = current_agency(db, user)
+        if not agency_job_has_active_contract(db, job, agency.id):
+            raise HTTPException(404, "Application not found")
+        raise HTTPException(403, "Company-owned jobs require the company to issue the official offer")
+    if not job.agency_id:
         raise HTTPException(404, "Application not found")
     agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
     if application.status not in {"INTERVIEW_APPROVED", "OFFER"}:

@@ -34,7 +34,7 @@ REGISTERED
 1. Apply migration `as12345678901_candidate_lifecycle`.
 2. Deploy the additive model fields and tables.
 3. Backfill existing candidate accounts as `REGISTERED`; do not rewrite historical applications.
-4. Verify that the migration head is `as12345678901` and that rollback succeeds in an isolated database.
+4. Verify that `as12345678901` is in the current migration chain before the repository head (currently `av12345678901` in this workspace) and that rollback succeeds in an isolated database.
 
 ### Phase 1 — identity and lifecycle (completed)
 

@@ -174,7 +174,13 @@ def execute_task(task_id):
         changed = db.execute(
             update(m.Task)
             .where(m.Task.id == task.id, m.Task.status.in_(["PENDING", "RETRY", "DISPATCHED"]))
-            .values(status="RUNNING", attempts=m.Task.attempts + 1, lease_until=m.utcnow() + timedelta(minutes=30))
+            .values(
+                status="RUNNING",
+                attempts=m.Task.attempts + 1,
+                lease_until=m.utcnow() + timedelta(minutes=30),
+                started_at=m.utcnow(),
+                last_heartbeat_at=m.utcnow(),
+            )
         )
         db.commit()
         if not changed.rowcount:
@@ -242,7 +248,7 @@ def execute_task(task_id):
             db.execute(
                 update(m.Task)
                 .where(m.Task.id == task.id, m.Task.status == "RUNNING")
-                .values(status="COMPLETED", error=None)
+                .values(status="COMPLETED", error=None, completed_at=m.utcnow(), last_heartbeat_at=m.utcnow())
             )
             db.commit()
         except Exception as exc:
@@ -254,6 +260,9 @@ def execute_task(task_id):
             task.error = reason
             task.status = "RETRY" if task.attempts < task.max_attempts else "DEAD"
             task.available_at = m.utcnow() + timedelta(seconds=min(3600, 30 * 2**task.attempts))
+            task.last_heartbeat_at = m.utcnow()
+            if task.status == "DEAD":
+                task.completed_at = m.utcnow()
             if task.kind == "discovery":
                 run = db.get(m.Run, task.target_id)
                 if run and run.status != "CANCELLED":

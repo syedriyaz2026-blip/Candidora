@@ -1583,6 +1583,13 @@ class WorkflowDefinition(Record, Base):
     trigger: Mapped[str] = mapped_column(String(60), index=True)
     definition: Mapped[dict] = mapped_column(JSON, default=dict)
     policy: Mapped[dict] = mapped_column(JSON, default=dict)
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    approval_status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
+    test_mode: Mapped[bool] = mapped_column(Boolean, default=True)
+    error_policy: Mapped[dict] = mapped_column(JSON, default=dict)
+    retry_policy: Mapped[dict] = mapped_column(JSON, default=dict)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    idempotency_scope: Mapped[str] = mapped_column(String(40), default="event")
 
 
 class WorkflowExecution(Record, Base):

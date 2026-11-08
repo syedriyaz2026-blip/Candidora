@@ -382,7 +382,7 @@ def request_candidate_consent(
     job = db.get(m.Job, data.job_id)
     candidate = db.get(m.User, sourced.candidate_user_id) if sourced else None
     role = db.scalar(select(m.Role).where(m.Role.id == data.role_id, m.Role.user_id == (candidate.id if candidate else ""), m.Role.enabled.is_(True)))
-    if not sourced or not candidate or not role or not job:
+    if not sourced or not candidate or not role or not job or job.posting_type != "COMPANY" or not job.organization_id:
         raise HTTPException(404, "Candidate, role, or job not found")
     if not agency_job_has_active_contract(db, job, agency.id):
         raise HTTPException(403, "An active contract and job assignment are required")
@@ -481,6 +481,6 @@ def update_agency_placement(
         placement.status = "DISPUTED"
         placement.dispute_status = "OPEN"
         placement.dispute_note = data.note
-    audit(db, user.id, "agency.placement.updated", placement.id, action=data.action, note=data.note)
+    audit(db, user.id, "agency.placement.updated", placement.id, placement_action=data.action, note=data.note)
     db.commit()
     return public(placement)

@@ -11,36 +11,58 @@ depends_on = None
 
 
 def upgrade():
-    with op.batch_alter_table("agency_members") as batch:
-        batch.add_column(sa.Column("scope_type", sa.String(length=30), nullable=False, server_default="AGENCY"))
-        batch.add_column(sa.Column("scope_ids", sa.JSON(), nullable=True))
+    inspector = sa.inspect(op.get_bind())
+    columns = lambda table: {item["name"] for item in inspector.get_columns(table)}
 
-    with op.batch_alter_table("recruitment_stages") as batch:
-        batch.add_column(sa.Column("visibility", sa.String(length=30), nullable=False, server_default="COMPANY"))
+    if "scope_type" not in columns("agency_members"):
+        with op.batch_alter_table("agency_members") as batch:
+            batch.add_column(sa.Column("scope_type", sa.String(length=30), nullable=False, server_default="AGENCY"))
+            batch.add_column(sa.Column("scope_ids", sa.JSON(), nullable=True))
 
-    with op.batch_alter_table("candidate_share_consents") as batch:
-        batch.add_column(sa.Column("consent_types", sa.JSON(), nullable=True))
-        batch.add_column(sa.Column("consent_method", sa.String(length=40), nullable=False, server_default="candidate_portal"))
-        batch.add_column(sa.Column("consent_version", sa.String(length=30), nullable=False, server_default="v1"))
-        batch.add_column(sa.Column("expires_at", sa.DateTime(), nullable=True))
-        batch.create_index("ix_candidate_share_consents_expires_at", ["expires_at"], unique=False)
+    if "visibility" not in columns("recruitment_stages"):
+        with op.batch_alter_table("recruitment_stages") as batch:
+            batch.add_column(sa.Column("visibility", sa.String(length=30), nullable=False, server_default="COMPANY"))
 
+    if "consent_types" not in columns("candidate_share_consents"):
+        with op.batch_alter_table("candidate_share_consents") as batch:
+            batch.add_column(sa.Column("consent_types", sa.JSON(), nullable=True))
+            batch.add_column(sa.Column("consent_method", sa.String(length=40), nullable=False, server_default="candidate_portal"))
+            batch.add_column(sa.Column("consent_version", sa.String(length=30), nullable=False, server_default="v1"))
+            batch.add_column(sa.Column("expires_at", sa.DateTime(), nullable=True))
+            batch.create_index("ix_candidate_share_consents_expires_at", ["expires_at"], unique=False)
+
+    contract_columns = columns("client_contracts")
     with op.batch_alter_table("client_contracts") as batch:
-        batch.add_column(sa.Column("contract_number", sa.String(length=80), nullable=False, server_default=""))
-        batch.add_column(sa.Column("fee_type", sa.String(length=30), nullable=False, server_default="PERCENTAGE"))
-        batch.add_column(sa.Column("fee_percentage", sa.Float(), nullable=True))
-        batch.add_column(sa.Column("fixed_placement_fee", sa.Float(), nullable=True))
-        batch.add_column(sa.Column("replacement_period_days", sa.Integer(), nullable=False, server_default="90"))
-        batch.add_column(sa.Column("payment_terms", sa.String(length=120), nullable=False, server_default="30 days"))
-        batch.add_column(sa.Column("candidate_ownership_days", sa.Integer(), nullable=False, server_default="180"))
-        batch.add_column(sa.Column("submission_limit", sa.Integer(), nullable=True))
-        batch.add_column(sa.Column("covered_industries", sa.JSON(), nullable=True))
-        batch.add_column(sa.Column("covered_locations", sa.JSON(), nullable=True))
-        batch.add_column(sa.Column("covered_job_types", sa.JSON(), nullable=True))
-        batch.add_column(sa.Column("confidentiality_terms", sa.Text(), nullable=False, server_default=""))
-        batch.add_column(sa.Column("data_processing_terms", sa.Text(), nullable=False, server_default=""))
-        batch.add_column(sa.Column("contact_persons", sa.JSON(), nullable=True))
-        batch.add_column(sa.Column("approval_history", sa.JSON(), nullable=True))
+        if "contract_number" not in contract_columns:
+            batch.add_column(sa.Column("contract_number", sa.String(length=80), nullable=False, server_default=""))
+        if "fee_type" not in contract_columns:
+            batch.add_column(sa.Column("fee_type", sa.String(length=30), nullable=False, server_default="PERCENTAGE"))
+        if "fee_percentage" not in contract_columns:
+            batch.add_column(sa.Column("fee_percentage", sa.Float(), nullable=True))
+        if "fixed_placement_fee" not in contract_columns:
+            batch.add_column(sa.Column("fixed_placement_fee", sa.Float(), nullable=True))
+        if "replacement_period_days" not in contract_columns:
+            batch.add_column(sa.Column("replacement_period_days", sa.Integer(), nullable=False, server_default="90"))
+        if "payment_terms" not in contract_columns:
+            batch.add_column(sa.Column("payment_terms", sa.String(length=120), nullable=False, server_default="30 days"))
+        if "candidate_ownership_days" not in contract_columns:
+            batch.add_column(sa.Column("candidate_ownership_days", sa.Integer(), nullable=False, server_default="180"))
+        if "submission_limit" not in contract_columns:
+            batch.add_column(sa.Column("submission_limit", sa.Integer(), nullable=True))
+        if "covered_industries" not in contract_columns:
+            batch.add_column(sa.Column("covered_industries", sa.JSON(), nullable=True))
+        if "covered_locations" not in contract_columns:
+            batch.add_column(sa.Column("covered_locations", sa.JSON(), nullable=True))
+        if "covered_job_types" not in contract_columns:
+            batch.add_column(sa.Column("covered_job_types", sa.JSON(), nullable=True))
+        if "confidentiality_terms" not in contract_columns:
+            batch.add_column(sa.Column("confidentiality_terms", sa.Text(), nullable=False))
+        if "data_processing_terms" not in contract_columns:
+            batch.add_column(sa.Column("data_processing_terms", sa.Text(), nullable=False))
+        if "contact_persons" not in contract_columns:
+            batch.add_column(sa.Column("contact_persons", sa.JSON(), nullable=True))
+        if "approval_history" not in contract_columns:
+            batch.add_column(sa.Column("approval_history", sa.JSON(), nullable=True))
 
     op.create_table(
         "agency_candidates",
@@ -67,7 +89,7 @@ def upgrade():
         sa.Column("location", sa.String(160), nullable=False, server_default=""),
         sa.Column("work_authorization", sa.String(120), nullable=False, server_default=""),
         sa.Column("communication_history", sa.JSON(), nullable=True),
-        sa.Column("notes", sa.Text(), nullable=False, server_default=""),
+        sa.Column("notes", sa.Text(), nullable=False),
         sa.UniqueConstraint("agency_id", "candidate_user_id"),
     )
     op.create_index("ix_agency_candidates_agency_id", "agency_candidates", ["agency_id"], unique=False)
@@ -88,8 +110,8 @@ def upgrade():
         sa.Column("role_id", sa.String(36), sa.ForeignKey("job_roles.id", ondelete="CASCADE"), nullable=False),
         sa.Column("resume_id", sa.String(36), sa.ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True),
         sa.Column("status", sa.String(30), nullable=False, server_default="REQUESTED"),
-        sa.Column("requested_message", sa.Text(), nullable=False, server_default=""),
-        sa.Column("response_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("requested_message", sa.Text(), nullable=False),
+        sa.Column("response_note", sa.Text(), nullable=False),
         sa.Column("consent_types", sa.JSON(), nullable=True),
         sa.Column("scope", sa.JSON(), nullable=True),
         sa.Column("consent_id", sa.String(36), sa.ForeignKey("candidate_share_consents.id", ondelete="SET NULL"), nullable=True),
@@ -112,16 +134,16 @@ def upgrade():
         sa.Column("job_id", sa.String(36), sa.ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False),
         sa.Column("resume_id", sa.String(36), sa.ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True),
         sa.Column("consent_id", sa.String(36), sa.ForeignKey("candidate_share_consents.id", ondelete="SET NULL"), nullable=True),
-        sa.Column("candidate_summary", sa.Text(), nullable=False, server_default=""),
+        sa.Column("candidate_summary", sa.Text(), nullable=False),
         sa.Column("salary_expectation", sa.Float(), nullable=True),
         sa.Column("notice_period", sa.String(80), nullable=False, server_default=""),
         sa.Column("availability", sa.String(120), nullable=False, server_default=""),
-        sa.Column("recruiter_notes", sa.Text(), nullable=False, server_default=""),
+        sa.Column("recruiter_notes", sa.Text(), nullable=False),
         sa.Column("company_visibility", sa.JSON(), nullable=True),
         sa.Column("fee_terms", sa.JSON(), nullable=True),
         sa.Column("status", sa.String(40), nullable=False, server_default="SUBMITTED"),
         sa.Column("duplicate_status", sa.String(40), nullable=False, server_default="NEW_CANDIDATE"),
-        sa.Column("duplicate_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("duplicate_note", sa.Text(), nullable=False),
         sa.Column("submitted_at", sa.DateTime(), nullable=True),
         sa.Column("company_received_at", sa.DateTime(), nullable=True),
         sa.Column("company_decision_at", sa.DateTime(), nullable=True),
@@ -152,7 +174,7 @@ def upgrade():
         sa.Column("fee_currency", sa.String(3), nullable=False, server_default="INR"),
         sa.Column("invoice_status", sa.String(30), nullable=False, server_default="NOT_INVOICED"),
         sa.Column("dispute_status", sa.String(30), nullable=False, server_default="NONE"),
-        sa.Column("dispute_note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("dispute_note", sa.Text(), nullable=False),
         sa.Column("credit_amount", sa.Float(), nullable=True),
         sa.Column("handover_checklist", sa.JSON(), nullable=True),
         sa.UniqueConstraint("submission_id"),

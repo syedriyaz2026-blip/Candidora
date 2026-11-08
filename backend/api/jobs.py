@@ -443,6 +443,17 @@ def grant_agency_consent(
         )
     consent.status = "GRANTED"
     consent.scope = data.scope
+    consent.consent_types = data.consent_types or [
+        "CONTACT_CANDIDATE",
+        "STORE_PROFILE",
+        "REPRESENT_CANDIDATE",
+        "SHARE_PROFILE",
+        "SHARE_RESUME",
+        "SHARE_CONTACT_DETAILS",
+        "SCHEDULE_INTERVIEWS",
+    ]
+    consent.consent_method = "candidate_portal"
+    consent.consent_version = "v1"
     consent.granted_at = m.utcnow()
     consent.revoked_at = None
     consent.revoked_by = None

@@ -44,7 +44,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, send, setCsrf } from "./api";
+import { api, hasAnyPermission, send, setCsrf } from "./api";
 import type { User } from "./api";
 import { AppContext, Button, Field } from "./ui";
 import { WebSocketProvider } from "./context/WebSocketContext";
@@ -78,6 +78,7 @@ const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HR
 const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").then((m) => ({ default: m.EmployeeSelfService })));
 const Messages = lazy(() => import("./pages/Messages").then((m) => ({ default: m.Messages })));
 const CandidatePortal = lazy(() => import("./pages/CandidatePortal").then((m) => ({ default: m.CandidatePortal })));
+const PlatformAdministration = lazy(() => import("./pages/PlatformAdministration").then((m) => ({ default: m.PlatformAdministration })));
 
 const navigation = [
   {
@@ -469,7 +470,7 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "company_user" | "company_admin" | "hr_admin" | "manager" | "employee" | "agency_user" | "agency_admin" | "agency_recruiter" | "candidate">; children: ReactNode }) {
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "platform_operations_admin" | "security_admin" | "billing_admin" | "support_admin" | "company_user" | "company_admin" | "hr_admin" | "manager" | "employee" | "agency_user" | "agency_admin" | "agency_recruiter" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
     if (r === "admin") return isAdmin(user);
@@ -604,6 +605,7 @@ export default function App() {
     );
   const isSuperAdminUser = isSuperAdmin(user);
   const isAdminUser = isAdmin(user);
+  const isPlatformAdminUser = hasAnyPermission(user, ["operations.read", "security.read", "billing.read"]);
   const isCompany = isCompanyUser(user);
   const isAgency = isAgencyUser(user);
   const isEmployeeAccount = hasRole(user, "employee") && user.candidate_status === "EMPLOYEE";
@@ -618,6 +620,8 @@ export default function App() {
         { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
+    : isPlatformAdminUser
+    ? [{ section: "PLATFORM", items: [["/admin/platform", "Platform control center", ShieldCheck], ["/system-health", "System health", Activity]] as const }, { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const }]
     : isAgency
     ? [
         { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
@@ -858,12 +862,13 @@ return (
                 element={<Settings dark={dark} setDark={setDark} />}
               />
               <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/users" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/users" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/organizations" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/agencies" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin"]}><Health /></RoleGate>} />
+              <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformAdministration /></RoleGate>} />
+              <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin", "platform_operations_admin", "security_admin", "billing_admin"]}><Health /></RoleGate>} />
               <Route
                 path="*"
                 element={

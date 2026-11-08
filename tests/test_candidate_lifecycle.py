@@ -1,6 +1,7 @@
 from sqlalchemy import select
 
 from backend import models as m
+from backend.rbac import assign_role_to_user
 from backend.security import password_hasher
 
 
@@ -141,3 +142,7 @@ def test_candidate_lifecycle_consent_and_onboarding_case(client, db):
     assert submitted.json()["status"] == "UNDER_REVIEW"
     db.expire_all()
     assert db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.id == case["id"])).status == "UNDER_REVIEW"
+
+    assign_role_to_user(db, candidate.id, "employee", is_primary=True, assigned_by=company_user.id)
+    db.commit()
+    assert client.get("/api/candidate/lifecycle").status_code == 403

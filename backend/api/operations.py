@@ -304,7 +304,7 @@ def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(
 
 
 @router.get("/admin/privacy/retention-eligibility")
-def retention_eligibility(user=Depends(admin_user), db=Depends(get_db)):
+def retention_eligibility(user=Depends(require_permission("retention.read")), db=Depends(get_db)):
     result = retention.report(db)
     return {
         **result,
@@ -315,7 +315,7 @@ def retention_eligibility(user=Depends(admin_user), db=Depends(get_db)):
 
 
 @router.get("/admin/privacy/legal-holds")
-def list_legal_holds(user=Depends(admin_user), db=Depends(get_db)):
+def list_legal_holds(user=Depends(require_permission("retention.read")), db=Depends(get_db)):
     rows = db.scalars(select(m.LegalHold).order_by(m.LegalHold.created_at.desc())).all()
     return {
         "items": [
@@ -334,7 +334,7 @@ def list_legal_holds(user=Depends(admin_user), db=Depends(get_db)):
 
 
 @router.post("/admin/privacy/legal-holds", status_code=201)
-def create_legal_hold(data: s.LegalHoldInput, user=Depends(admin_user), db=Depends(get_db)):
+def create_legal_hold(data: s.LegalHoldInput, user=Depends(require_permission("retention.manage")), db=Depends(get_db)):
     if data.subject_type == "USER" and not db.get(m.User, data.subject_id):
         raise HTTPException(404, "User not found")
     if data.subject_type == "RESUME" and not db.get(m.Resume, data.subject_id):
@@ -348,7 +348,7 @@ def create_legal_hold(data: s.LegalHoldInput, user=Depends(admin_user), db=Depen
 
 
 @router.post("/admin/privacy/legal-holds/{hold_id}/release")
-def release_legal_hold(hold_id: str, user=Depends(admin_user), db=Depends(get_db)):
+def release_legal_hold(hold_id: str, user=Depends(require_permission("retention.manage")), db=Depends(get_db)):
     row = db.get(m.LegalHold, hold_id)
     if not row:
         raise HTTPException(404, "Legal hold not found")
@@ -981,6 +981,9 @@ def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_us
         trigger=data.trigger,
         definition=data.definition,
         policy=data.policy,
+        owner_user_id=user.id,
+        approval_status="DRAFT",
+        test_mode=True,
     )
     db.add(row)
     audit(db, user.id, "workflow.created", data.name, version=version)

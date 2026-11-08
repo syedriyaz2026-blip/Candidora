@@ -6,7 +6,6 @@ leaves an auditable record for state-changing operations.
 """
 
 from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -16,19 +15,14 @@ from sqlalchemy import func, or_, select, update
 from backend import models as m
 from backend.config import settings
 from backend.db import get_db
-from backend.platform_governance import (
-    SECURITY_STATUSES,
-    record_security_event,
-    verify_security_event_chain,
-)
+from backend.platform_governance import record_security_event, verify_security_event_chain
 from backend.rbac import (
     can_access_agency,
     can_access_organization,
     get_admin_scopes,
     user_has_role,
 )
-from backend.security import audit, current_user, public, require_any_permission, require_permission
-from backend.services import notify
+from backend.security import audit, public, require_any_permission, require_permission
 from backend.subscription_service import SubscriptionService
 
 router = APIRouter(prefix="/api/admin", tags=["Platform Administration"])
@@ -123,6 +117,26 @@ class RetentionPolicyInput(BaseModel):
     auto_delete: bool = True
     legal_hold_exempt: bool = False
     description: str = Field(default="", max_length=1000)
+
+
+class AdminConsentInput(BaseModel):
+    purpose: str = Field(min_length=2, max_length=80)
+    data_category: str = Field(min_length=2, max_length=80)
+    version: str = Field(min_length=1, max_length=40)
+    source: str = Field(default="admin", max_length=40)
+    organization_id: str | None = None
+    agency_id: str | None = None
+    job_id: str | None = None
+    expires_at: datetime | None = None
+
+
+class WorkflowReviewInput(BaseModel):
+    status: str = Field(pattern=r"^(UNDER_REVIEW|APPROVED|REJECTED|ACTIVE|PAUSED|DEPRECATED|ARCHIVED)$")
+    reason: str = Field(default="", max_length=1000)
+    test_mode: bool | None = None
+    timeout_seconds: int | None = Field(default=None, ge=1, le=86400)
+    retry_policy: dict | None = None
+    error_policy: dict | None = None
 
 
 def _has_role(db, user, role: str) -> bool:
@@ -552,6 +566,57 @@ def list_retention_policies(organization_id: str | None = None, user=Depends(req
     return {"items": [public(row) for row in db.scalars(query).all()]}
 
 
+@router.get("/privacy/consents/{user_id}")
+def list_user_consents(user_id: str, user=Depends(require_permission("privacy.read")), db=Depends(get_db)):
+    target = _require_target_user(db, user, user_id)
+    rows = db.scalars(select(m.ConsentRecord).where(m.ConsentRecord.user_id == target.id).order_by(m.ConsentRecord.created_at.desc())).all()
+    return {"items": [public(row) for row in rows]}
+
+
+@router.post("/privacy/consents/{user_id}", status_code=201)
+def grant_user_consent(user_id: str, data: AdminConsentInput, user=Depends(require_permission("privacy.manage")), db=Depends(get_db)):
+    target = _require_target_user(db, user, user_id)
+    if data.organization_id:
+        _require_org(db, user, data.organization_id)
+    if data.agency_id:
+        _require_agency(db, user, data.agency_id)
+    row = m.ConsentRecord(
+        user_id=target.id,
+        purpose=data.purpose,
+        version=data.version,
+        action="GRANTED",
+        source=data.source,
+        evidence={
+            "data_category": data.data_category,
+            "organization_id": data.organization_id,
+            "agency_id": data.agency_id,
+            "job_id": data.job_id,
+            "expires_at": data.expires_at.isoformat() if data.expires_at else None,
+        },
+    )
+    db.add(row)
+    audit(db, user.id, "admin.consent.granted", target.id, organization_id=data.organization_id, agency_id=data.agency_id, new_value=row.evidence)
+    db.commit()
+    return public(row)
+
+
+@router.post("/privacy/consents/{user_id}/revoke", status_code=201)
+def revoke_user_consent(user_id: str, data: AdminConsentInput, user=Depends(require_permission("privacy.manage")), db=Depends(get_db)):
+    target = _require_target_user(db, user, user_id)
+    row = m.ConsentRecord(
+        user_id=target.id,
+        purpose=data.purpose,
+        version=data.version,
+        action="REVOKED",
+        source=data.source,
+        evidence={"data_category": data.data_category, "organization_id": data.organization_id, "agency_id": data.agency_id, "job_id": data.job_id},
+    )
+    db.add(row)
+    audit(db, user.id, "admin.consent.revoked", target.id, organization_id=data.organization_id, agency_id=data.agency_id, new_value=row.evidence)
+    db.commit()
+    return public(row)
+
+
 @router.put("/privacy/retention-policies/{data_category}")
 def save_retention_policy(data_category: str, data: RetentionPolicyInput, user=Depends(require_permission("retention.manage")), db=Depends(get_db)):
     if data_category != data.data_category:
@@ -580,6 +645,41 @@ def list_operation_jobs(status: str | None = None, page: int = Query(1, ge=1), p
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(query.order_by(m.Task.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     return {"items": [public(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/workflows/{workflow_id}/review")
+def review_workflow(
+    workflow_id: str,
+    data: WorkflowReviewInput,
+    user=Depends(require_permission("workflows.manage")),
+    db=Depends(get_db),
+):
+    row = db.get(m.WorkflowDefinition, workflow_id)
+    if not row or row.scope_type != "PLATFORM":
+        raise HTTPException(404, "Workflow not found")
+    next_status = data.status
+    if next_status == "ACTIVE" and row.approval_status != "APPROVED":
+        raise HTTPException(409, "Workflow must be approved before activation")
+    if next_status == "APPROVED":
+        row.approval_status = "APPROVED"
+        row.policy = {**(row.policy or {}), "approved_by": user.id, "approved_at": m.utcnow().isoformat()}
+    elif next_status == "REJECTED":
+        row.approval_status = "REJECTED"
+    elif next_status == "UNDER_REVIEW":
+        row.approval_status = "UNDER_REVIEW"
+    if data.test_mode is not None:
+        row.test_mode = data.test_mode
+    if data.timeout_seconds is not None:
+        row.timeout_seconds = data.timeout_seconds
+    if data.retry_policy is not None:
+        row.retry_policy = data.retry_policy
+    if data.error_policy is not None:
+        row.error_policy = data.error_policy
+    if next_status in {"ACTIVE", "PAUSED", "DEPRECATED", "ARCHIVED"}:
+        row.status = next_status
+    audit(db, user.id, "admin.workflow.reviewed", row.id, reason=data.reason, new_value={"status": next_status, "version": row.version})
+    db.commit()
+    return public(row)
 
 
 @router.post("/operations/jobs/{job_id}/retry")
