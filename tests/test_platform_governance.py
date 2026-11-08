@@ -68,3 +68,17 @@ def test_usage_event_is_idempotent(client, db, user):
     assert first.json()["duplicate"] is False
     assert second.json()["duplicate"] is True
     assert db.scalar(select(m.UsageEvent).where(m.UsageEvent.idempotency_key == "application-request-1")) is not None
+
+
+def test_operations_health_reports_dependency_and_failure_checks(client, db, user):
+    _super(db, user)
+    response = client.get("/api/admin/operations/health")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["api"] == "UP"
+    assert payload["database"] == "UP"
+    assert payload["redis"] in {"UP", "UNAVAILABLE"}
+    assert payload["migrations"] == "NOT_CHECKED"
+    assert payload["backups"] == "NOT_CHECKED"
+    assert payload["webhook_failures"] == 0
+    assert payload["notification_failures"] == 0

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import pickle
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -142,20 +141,23 @@ class RedisCache(CacheBackend):
 
     def _serialize(self, value: Any) -> bytes:
         """Serialize value for storage."""
-        if self.config.serialize:
-            return pickle.dumps(value)
-        if isinstance(value, (str, bytes)):
-            return value.encode() if isinstance(value, str) else value
-        return json.dumps(value).encode()
+        # Never deserialize cache data with pickle: a compromised Redis value
+        # would otherwise become a remote-code-execution primitive. Cache
+        # payloads must remain JSON-compatible and are treated as untrusted.
+        if isinstance(value, bytes):
+            return json.dumps({"__bytes__": value.hex()}).encode()
+        return json.dumps(value, separators=(",", ":"), default=str).encode()
 
     def _deserialize(self, data: bytes) -> Any:
         """Deserialize value from storage."""
-        if self.config.serialize:
-            return pickle.loads(data)
         try:
-            return json.loads(data.decode())
+            value = json.loads(data.decode())
+            if isinstance(value, dict) and set(value) == {"__bytes__"}:
+                return bytes.fromhex(value["__bytes__"])
+            return value
         except Exception:
-            return data.decode()
+            logger.warning("Ignoring invalid non-JSON cache payload")
+            return None
 
     async def get(self, key: str) -> Optional[Any]:
         try:

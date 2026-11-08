@@ -103,7 +103,7 @@ def audit(db, user_id, action, target_id, **detail):
     )
 
 
-def check_auth_rate(db, request):
+def check_auth_rate(db, request, identity: str | None = None):
     key = hashlib.sha256((request.client.host if request.client else "local").encode()).hexdigest()
     since = utcnow() - timedelta(minutes=15)
     count = db.scalar(
@@ -112,6 +112,14 @@ def check_auth_rate(db, request):
     if count >= 20:
         raise HTTPException(429, "Too many authentication attempts. Try again in 15 minutes.")
     db.add(AuthAttempt(key=key))
+    if identity:
+        identity_key = hashlib.sha256(("identity:" + identity.casefold().strip()).encode()).hexdigest()
+        identity_count = db.scalar(
+            select(func.count()).select_from(AuthAttempt).where(AuthAttempt.key == identity_key, AuthAttempt.created_at > since)
+        )
+        if identity_count >= 10:
+            raise HTTPException(429, "Too many authentication attempts. Try again later.")
+        db.add(AuthAttempt(key=identity_key))
     db.commit()
 
 

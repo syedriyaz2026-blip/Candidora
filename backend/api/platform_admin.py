@@ -8,9 +8,10 @@ leaves an auditable record for state-changing operations.
 from datetime import datetime
 from typing import Optional
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 
 from backend import models as m
 from backend.config import settings
@@ -716,17 +717,39 @@ def operations_health(user=Depends(require_permission("operations.read")), db=De
     cutoff = now.timestamp() - 90
     heartbeats = {row.service: row for row in db.scalars(select(m.Heartbeat)).all()}
     queue = {status: count for status, count in db.execute(select(m.Task.status, func.count()).group_by(m.Task.status)).all()}
+    try:
+        db.execute(text("SELECT 1"))
+        database_status = "UP"
+    except Exception:
+        database_status = "UNAVAILABLE"
+    try:
+        client = redis.Redis.from_url(settings().redis_url, socket_connect_timeout=1, socket_timeout=1)
+        client.ping()
+        client.close()
+        redis_status = "UP"
+    except Exception:
+        redis_status = "UNAVAILABLE"
+    webhook_failures = db.scalar(
+        select(func.count()).select_from(m.WebhookDelivery).where(m.WebhookDelivery.status.in_(["FAILED", "ABANDONED"]))
+    ) or 0
+    notification_failures = db.scalar(
+        select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")
+    ) or 0
     return {
         "api": "UP",
-        "database": "UP",
+        "database": database_status,
         "storage": "UP" if settings().storage_path.is_dir() else "UNAVAILABLE",
-        "redis": "NOT_CHECKED",
+        "redis": redis_status,
         "worker": "UP" if heartbeats.get("worker") and heartbeats["worker"].seen_at.timestamp() >= cutoff else "NO_RECENT_HEARTBEAT",
         "scheduler": "UP" if heartbeats.get("scheduler") and heartbeats["scheduler"].seen_at.timestamp() >= cutoff else "NO_RECENT_HEARTBEAT",
         "queue": queue,
         "failed_jobs": queue.get("FAILED", 0) + queue.get("DEAD", 0),
+        "webhook_failures": webhook_failures,
+        "notification_failures": notification_failures,
         "email": "CONFIGURED" if settings().smtp_host else "NOT_CONFIGURED",
         "payment_provider": "CONFIGURED" if getattr(settings(), "payment_provider", "") else "NOT_CONFIGURED",
+        "migrations": "NOT_CHECKED",
+        "backups": "NOT_CHECKED",
     }
 
 

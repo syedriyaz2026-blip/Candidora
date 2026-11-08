@@ -5,8 +5,6 @@ adds the missing business records around that workflow without broadening an
 agency's access to company HR data.
 """
 
-from datetime import timedelta, timezone
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_, select
 
@@ -14,8 +12,8 @@ from backend import models as m
 from backend import schemas as s
 from backend.api.agency import agency_job_has_active_contract, current_agency
 from backend.db import get_db
-from backend.security import agency_membership, agency_user, audit, public
-from backend.services import create_application, notify
+from backend.security import agency_user, audit, public
+from backend.services import notify
 
 router = APIRouter(prefix="/api", tags=["Agency portal"])
 

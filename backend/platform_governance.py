@@ -6,6 +6,7 @@ stateful rules that must also be safe when called by workers or scripts.
 
 import hashlib
 import json
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session

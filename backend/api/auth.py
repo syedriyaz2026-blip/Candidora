@@ -2,6 +2,7 @@ import hashlib
 import secrets
 import smtplib
 import time
+from datetime import timedelta
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -136,10 +137,17 @@ def register(data: s.Register, request: Request, response: Response, db=Depends(
 @router.post("/login")
 @limiter.limit("10/minute")
 def login(data: s.Login, request: Request, response: Response, db=Depends(get_db)):
-    check_auth_rate(db, request)
-    user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower()))
+    email = str(data.email).lower().strip()
+    check_auth_rate(db, request, email)
+    user = db.scalar(select(m.User).where(m.User.email == email))
+    if user and user.locked_until and user.locked_until > m.utcnow():
+        raise HTTPException(429, "This account is temporarily locked. Try again later.")
     valid = password_hasher.verify(data.password, user.password_hash if user else DUMMY_HASH)
     if not user or not valid or not user.active:
+        if user:
+            user.login_failure_count += 1
+            if user.login_failure_count >= 5:
+                user.locked_until = m.utcnow() + timedelta(minutes=15)
         record_security_event(
             db,
             event_type="auth.login_failed",
@@ -155,6 +163,7 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
         raise HTTPException(401, "Email or password is incorrect")
     user.last_login_at = m.utcnow()
     user.login_failure_count = 0
+    user.locked_until = None
     mfa_setting = db.scalar(
         select(m.SystemSetting).where(m.SystemSetting.user_id == user.id, m.SystemSetting.key == "mfa")
     )
@@ -187,7 +196,7 @@ def login(data: s.Login, request: Request, response: Response, db=Depends(get_db
 @router.post("/otp/request")
 def request_ess_otp(data: dict, request: Request, db=Depends(get_db)):
     """Issue a short-lived ESS sign-in code through the local notification channel."""
-    check_auth_rate(db, request)
+    check_auth_rate(db, request, str(data.get("email") or ""))
     email = str(data.get("email") or "").lower().strip()
     user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
     if user:
@@ -219,7 +228,7 @@ def request_ess_otp(data: dict, request: Request, db=Depends(get_db)):
 @router.post("/otp/sign-in")
 @limiter.limit("10/minute")
 def ess_otp_sign_in(data: dict, request: Request, response: Response, db=Depends(get_db)):
-    check_auth_rate(db, request)
+    check_auth_rate(db, request, str(data.get("email") or ""))
     email = str(data.get("email") or "").lower().strip()
     code = str(data.get("code") or "").strip()
     user = db.scalar(select(m.User).where(m.User.email == email, m.User.active.is_(True)))
@@ -249,7 +258,7 @@ def ess_otp_sign_in(data: dict, request: Request, response: Response, db=Depends
 @router.post("/password/recovery")
 def request_password_recovery(data: s.PasswordRecoveryRequest, request: Request, db=Depends(get_db)):
     """Create a single-use, short-lived recovery request without disclosing account existence."""
-    check_auth_rate(db, request)
+    check_auth_rate(db, request, str(data.email))
     user = db.scalar(select(m.User).where(m.User.email == str(data.email).lower(), m.User.active.is_(True)))
     if user:
         token = jwt.encode(

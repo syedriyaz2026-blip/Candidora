@@ -44,6 +44,7 @@ def upgrade():
         sa.UniqueConstraint("job_id", "agency_id"),
     )
     op.create_index("ix_agency_job_shares_job_id", "agency_job_shares", ["job_id"], unique=False)
+    op.create_index("ix_agency_job_shares_created_at", "agency_job_shares", ["created_at"], unique=False)
     op.create_index("ix_agency_job_shares_organization_id", "agency_job_shares", ["organization_id"], unique=False)
     op.create_index("ix_agency_job_shares_agency_id", "agency_job_shares", ["agency_id"], unique=False)
     op.create_index("ix_agency_job_shares_contract_id", "agency_job_shares", ["contract_id"], unique=False)
@@ -51,6 +52,8 @@ def upgrade():
     op.create_index("ix_agency_job_shares_accepted_by_user_id", "agency_job_shares", ["accepted_by_user_id"], unique=False)
     op.create_index("ix_agency_job_shares_status", "agency_job_shares", ["status"], unique=False)
     op.create_index("ix_agency_job_shares_submission_deadline", "agency_job_shares", ["submission_deadline"], unique=False)
+    op.create_index("ix_agency_job_shares_agency_status", "agency_job_shares", ["agency_id", "status"], unique=False)
+    op.create_index("ix_agency_job_shares_job_status", "agency_job_shares", ["job_id", "status"], unique=False)
 
 
 def downgrade():
