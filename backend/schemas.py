@@ -1057,6 +1057,11 @@ class OfferDecisionInput(Input):
     note: str = Field(min_length=3, max_length=2000)
 
 
+class OfferApprovalDecisionInput(Input):
+    decision: Literal["APPROVE", "REJECT"]
+    note: str = Field(default="", max_length=2000)
+
+
 INTERVIEW_TYPES = {
     "AI",
     "RECRUITER_SCREEN",

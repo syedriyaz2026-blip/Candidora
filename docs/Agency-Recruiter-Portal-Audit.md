@@ -25,7 +25,8 @@
 
 ## Remaining risks
 
-- Contract editing/version history, invoice provider integration, replacement-period automation, and detailed messaging authorization remain follow-up work.
-- Candidate phone/email visibility is still governed by the existing profile projection and should be tightened with per-submission field redaction before production use.
+- Contract revisions now create an auditable draft-history event; agency-side approval is still required before a revised contract becomes active.
+- Invoice readiness and replacement-period expiry are handled locally through explicit agency actions. A third-party invoice provider is intentionally out of scope under the local-only database/runtime requirement.
+- Candidate contact visibility is now redacted per submission unless the active candidate consent includes `CONTACT_CANDIDATE` or `SHARE_CONTACT_DETAILS`; broader profile fields should receive the same projection review before production use.
 - Existing agency-owned jobs intentionally retain the legacy recruiter offer workflow; only company-owned jobs are company-authoritative.
 - Full MySQL/production migration, browser, and deployment gates still need to run in an isolated environment.

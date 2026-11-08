@@ -99,11 +99,15 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     )
     assert sourced.status_code == 201, sourced.text
     candidate_id = sourced.json()["id"]
+    assert sourced.json()["candidate"]["email"] is None
+    assert sourced.json()["candidate"]["contact_redacted"] is True
     request = client.post(
         f"/api/agency/candidates/{candidate_id}/consent-requests",
         json={"job_id": job_id, "role_id": role["id"], "requested_message": "Please review this representation request."},
     )
     assert request.status_code == 201, request.text
+    assert request.json()["candidate"]["email"] is None
+    assert request.json()["candidate"]["contact_redacted"] is True
     request_id = request.json()["id"]
 
     login(client, user["email"], "Test-password-31415!")
@@ -130,6 +134,11 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     assert submitted.status_code == 201, submitted.text
     submission_id = submitted.json()["submission_id"]
     application_id = submitted.json()["id"]
+    submissions = client.get("/api/agency/submissions")
+    assert submissions.status_code == 200, submissions.text
+    visible_candidate = submissions.json()["items"][0]["candidate"]
+    assert visible_candidate["email"] == user["email"]
+    assert visible_candidate["contact_redacted"] is False
     assert client.post(
         f"/api/agency/applications/{application_id}/offer",
         json={"title": "Backend Engineer", "salary": 1200000, "currency": "INR", "terms": "Company approval required."},

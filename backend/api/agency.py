@@ -33,6 +33,41 @@ from backend.workflow_engine import validate_definition
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
 
 
+def _agency_candidate_projection(db, candidate, application_id, agency_id):
+    """Keep recruiter responses within the candidate's granted contact scope."""
+    if not candidate:
+        return None
+    consent = db.scalar(
+        select(m.CandidateShareConsent).where(
+            m.CandidateShareConsent.application_id == application_id,
+            m.CandidateShareConsent.agency_id == agency_id,
+            m.CandidateShareConsent.target_type == "AGENCY",
+            m.CandidateShareConsent.status == "GRANTED",
+            (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
+        )
+    )
+    allowed = bool(
+        consent
+        and set(consent.consent_types or []).intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"})
+    )
+    return {
+        "id": candidate.id,
+        "name": candidate.name,
+        "email": candidate.email if allowed else None,
+        "contact_redacted": not allowed,
+    }
+
+
+def _redact_candidate_profile(profile_data, contact_allowed):
+    if contact_allowed:
+        return profile_data or {}
+    return {
+        key: value
+        for key, value in (profile_data or {}).items()
+        if key.lower() not in {"email", "phone", "mobile", "mobile_number", "contact_email", "contact_phone"}
+    }
+
+
 @router.post("/agency/client-contracts", status_code=201)
 def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user), db=Depends(get_db)):
     agency, membership = current_agency(db, user)
@@ -744,6 +779,7 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         )
         candidate = db.get(m.User, row.user_id)
         profile = db.scalar(select(m.Profile).where(m.Profile.user_id == row.user_id))
+        candidate_projection = _agency_candidate_projection(db, candidate, row.id, agency.id)
         resume = db.get(m.Resume, row.resume_id) if row.resume_id else None
         interview = db.scalar(
             select(m.InterviewSession)
@@ -753,8 +789,11 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         result.append(
             {
                 **public(row),
-                "candidate": public(candidate),
-                "candidate_profile": profile.data if profile else {},
+                "candidate": candidate_projection,
+                "candidate_profile": _redact_candidate_profile(
+                    profile.data if profile else {},
+                    not (candidate_projection or {}).get("contact_redacted", True),
+                ),
                 "resume": {"id": resume.id, "filename": resume.filename, "parsed": resume.parsed} if resume else None,
                 "job": public(db.get(m.Job, row.job_id)),
                 "match": public(match) if match else None,
@@ -835,6 +874,7 @@ def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
     for application in applications:
         candidate = db.get(m.User, application.user_id)
         profile = db.scalar(select(m.Profile).where(m.Profile.user_id == application.user_id))
+        candidate_projection = _agency_candidate_projection(db, candidate, application.id, agency.id)
         match = db.scalar(
             select(m.Match).where(
                 m.Match.user_id == application.user_id,
@@ -844,8 +884,11 @@ def agency_pipeline(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
         )
         payload = {
             **public(application),
-            "candidate": public(candidate),
-            "candidate_profile": profile.data if profile else {},
+            "candidate": candidate_projection,
+            "candidate_profile": _redact_candidate_profile(
+                profile.data if profile else {},
+                not (candidate_projection or {}).get("contact_redacted", True),
+            ),
             "match": public(match) if match else None,
             "stage": public(db.get(m.RecruitmentStage, application.stage_id)) if application.stage_id else None,
             "events": [

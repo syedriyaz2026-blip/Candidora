@@ -143,12 +143,14 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
     assert workflow.status_code == 200
     applicants = client.get("/api/agency/applications")
     assert applicants.status_code == 200
-    assert applicants.json()[0]["candidate"]["email"] == "candidate-market@example.com"
+    assert applicants.json()[0]["candidate"]["email"] is None
+    assert applicants.json()[0]["candidate"]["contact_redacted"] is True
     assert applicants.json()[0]["match"] is not None
     pipeline = client.get(f"/api/agency/jobs/{job_id}/pipeline")
     assert pipeline.status_code == 200
     assert pipeline.json()["totals"]["SUBMITTED"] == 1
-    assert pipeline.json()["stages"]["SUBMITTED"][0]["candidate"]["email"] == "candidate-market@example.com"
+    assert pipeline.json()["stages"]["SUBMITTED"][0]["candidate"]["email"] is None
+    assert pipeline.json()["stages"]["SUBMITTED"][0]["candidate"]["contact_redacted"] is True
     assert pipeline.json()["workflow_stages"]["technical"][0]["stage"]["id"] == technical_id
     reviewed = client.post(
         f"/api/agency/applications/{application_id}/decision",

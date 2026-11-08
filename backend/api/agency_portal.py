@@ -88,13 +88,30 @@ def _contract_payload(row):
     }
 
 
+def _candidate_payload(candidate, *, contact_allowed=False):
+    if not candidate:
+        return None
+    return {
+        "id": candidate.id,
+        "name": candidate.name,
+        "email": candidate.email if contact_allowed else None,
+        "contact_redacted": not contact_allowed,
+    }
+
+
 def _submission_payload(db, row):
     candidate = db.get(m.User, row.candidate_user_id)
     job = db.get(m.Job, row.job_id)
     placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == row.id))
+    consent = _active_consent(db, row.application_id, row.agency_id)
+    consent_types = set((consent.consent_types or []) if consent else [])
+    contact_allowed = bool(
+        consent
+        and consent_types.intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"})
+    )
     return {
         **public(row),
-        "candidate": {"id": candidate.id, "name": candidate.name, "email": candidate.email} if candidate else None,
+        "candidate": _candidate_payload(candidate, contact_allowed=contact_allowed),
         "job": {"id": job.id, "title": job.title, "company": job.company} if job else None,
         "placement": public(placement) if placement else None,
     }
@@ -248,7 +265,7 @@ def agency_candidates(user=Depends(agency_user), db=Depends(get_db)):
         "items": [
             {
                 **public(row),
-                "candidate": public(db.get(m.User, row.candidate_user_id)),
+                "candidate": _candidate_payload(db.get(m.User, row.candidate_user_id)),
                 "recruiter": public(db.get(m.User, row.recruiter_user_id)) if row.recruiter_user_id else None,
             }
             for row in rows
@@ -291,7 +308,7 @@ def add_agency_candidate(data: s.AgencyCandidateInput, user=Depends(agency_user)
     audit(db, user.id, "agency.candidate.sourced", row.id, candidate_user_id=candidate.id)
     db.commit()
     db.refresh(row)
-    return {**public(row), "candidate": public(candidate)}
+    return {**public(row), "candidate": _candidate_payload(candidate)}
 
 
 @router.put("/agency/candidates/{candidate_id}")
@@ -321,7 +338,7 @@ def update_agency_candidate(
     db.add(row)
     audit(db, user.id, "agency.candidate.updated", row.id, fields=list(values))
     db.commit()
-    return {**public(row), "candidate": public(db.get(m.User, row.candidate_user_id))}
+    return {**public(row), "candidate": _candidate_payload(db.get(m.User, row.candidate_user_id))}
 
 
 @router.get("/agency/consent-requests")
@@ -336,7 +353,7 @@ def agency_consent_requests(user=Depends(agency_user), db=Depends(get_db)):
         "items": [
             {
                 **public(row),
-                "candidate": public(db.get(m.User, row.candidate_user_id)),
+                "candidate": _candidate_payload(db.get(m.User, row.candidate_user_id)),
                 "job": public(db.get(m.Job, row.job_id)),
                 "agency": agency.name,
             }
@@ -402,7 +419,7 @@ def request_candidate_consent(
     audit(db, user.id, "agency.candidate.consent_requested", request.id, candidate_user_id=candidate.id, job_id=job.id)
     db.commit()
     db.refresh(request)
-    return {**public(request), "candidate": public(candidate), "job": public(job)}
+    return {**public(request), "candidate": _candidate_payload(candidate), "job": public(job)}
 
 
 @router.get("/agency/submissions")

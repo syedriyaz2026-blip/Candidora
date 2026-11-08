@@ -947,6 +947,27 @@ class Offer(Record, Base):
     terms: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(30), default="SENT", index=True)
     response_note: Mapped[str] = mapped_column(Text, default="")
+    approval_status: Mapped[str] = mapped_column(String(30), default="APPROVED", index=True)
+    approval_history: Mapped[list] = mapped_column(JSON, default=list)
+    sent_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class OfferApproval(Record, Base):
+    """Organization-scoped approval evidence for a company-owned offer."""
+
+    __tablename__ = "offer_approvals"
+    __table_args__ = (
+        UniqueConstraint("offer_id", "stage"),
+        Index("ix_offer_approvals_org_status", "organization_id", "status"),
+    )
+    offer_id: Mapped[str] = mapped_column(ForeignKey("application_offers.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    stage: Mapped[str] = mapped_column(String(40), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    approver_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class CandidateTag(Record, Base):
