@@ -17,7 +17,7 @@ from backend import models as m
 from backend import schemas as s
 from backend import storage, storage_cleanup
 from backend.benefits_service import benefits_from_profile, merge_benefits
-from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
+from backend.candidate_lifecycle import ensure_onboarding_case, onboarding_review_complete, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import employee_for, organization_id_for
@@ -28,6 +28,7 @@ from backend.payroll_service import calculate_salary_components, evaluate_payrol
 from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
 from backend.security import audit, current_user, require_permission
+from backend.services import notify
 
 router = APIRouter(prefix="/api/people", tags=["People and payroll"])
 LAUNCH_CONTROL_KEYS = {
@@ -436,6 +437,24 @@ def report_catalog(user=Depends(require_permission("reports.read"))):
                 "supports_date_range": False,
             },
             {
+                "id": "NEW_JOINEES",
+                "name": "New joinees",
+                "path": "/people/reports/data/NEW_JOINEES",
+                "supports_date_range": True,
+            },
+            {
+                "id": "HEADCOUNT",
+                "name": "Headcount",
+                "path": "/people/reports/data/HEADCOUNT",
+                "supports_date_range": False,
+            },
+            {
+                "id": "SALARY_REVISIONS",
+                "name": "Salary revisions",
+                "path": "/people/reports/data/SALARY_REVISIONS",
+                "supports_date_range": True,
+            },
+            {
                 "id": "STATUTORY_CALENDAR",
                 "name": "Statutory calendar",
                 "path": "/statutory/calendar",
@@ -465,6 +484,9 @@ def report_columns_compat(data: dict, user=Depends(require_permission("reports.r
         "LEAVE_BALANCE": ["employee_number", "policy_name", "annual_days", "used_days", "remaining_days"],
         "PAYROLL": ["period_start", "period_end", "status", "totals"],
         "REIMBURSEMENTS": ["employee_number", "amount", "period_year", "period_month", "status", "note"],
+        "NEW_JOINEES": ["employee_number", "joined_at", "status", "employment_type"],
+        "HEADCOUNT": ["status", "employment_type", "count"],
+        "SALARY_REVISIONS": ["employee_number", "effective_from", "effective_to", "currency", "components", "status"],
     }
     report_id = str(data.get("report_id") or data.get("module") or "").upper()
     if report_id not in columns:
@@ -498,8 +520,8 @@ def save_report_format(data: dict, user=Depends(require_permission("organization
 @router.get("/reports/data/{report_id}")
 def dynamic_report_data(
     report_id: str,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
     user=Depends(require_permission("reports.read")),
     db=Depends(get_db),
 ):
@@ -586,14 +608,77 @@ def dynamic_report_data(
                 for adjustment, employee_number in rows
             ],
         }
+    if report_id.upper() == "NEW_JOINEES":
+        query = select(m.Employee).where(
+            m.Employee.organization_id == organization_id,
+            m.Employee.joined_at.is_not(None),
+        )
+        if from_date:
+            query = query.where(m.Employee.joined_at >= from_date)
+        if to_date:
+            query = query.where(m.Employee.joined_at < to_date)
+        employees = db.scalars(query.order_by(m.Employee.joined_at.desc())).all()
+        return {
+            "report_id": "NEW_JOINEES",
+            "items": [
+                {
+                    "id": employee.id,
+                    "employee_number": employee.employee_number,
+                    "joined_at": employee.joined_at.isoformat(),
+                    "status": employee.status,
+                    "employment_type": employee.employment_type,
+                }
+                for employee in employees
+            ],
+        }
+    if report_id.upper() == "HEADCOUNT":
+        rows = db.execute(
+            select(m.Employee.status, m.Employee.employment_type, func.count(m.Employee.id))
+            .where(m.Employee.organization_id == organization_id)
+            .group_by(m.Employee.status, m.Employee.employment_type)
+            .order_by(m.Employee.status, m.Employee.employment_type)
+        ).all()
+        return {
+            "report_id": "HEADCOUNT",
+            "items": [
+                {"status": status, "employment_type": employment_type, "count": count}
+                for status, employment_type, count in rows
+            ],
+        }
+    if report_id.upper() == "SALARY_REVISIONS":
+        query = (
+            select(m.SalaryStructure, m.Employee.employee_number)
+            .join(m.Employee, m.Employee.id == m.SalaryStructure.employee_id)
+            .where(m.SalaryStructure.organization_id == organization_id)
+        )
+        if from_date:
+            query = query.where(m.SalaryStructure.effective_from >= from_date)
+        if to_date:
+            query = query.where(m.SalaryStructure.effective_from < to_date)
+        rows = db.execute(query.order_by(m.SalaryStructure.effective_from.desc())).all()
+        return {
+            "report_id": "SALARY_REVISIONS",
+            "items": [
+                {
+                    "id": salary.id,
+                    "employee_number": employee_number,
+                    "effective_from": salary.effective_from.isoformat(),
+                    "effective_to": salary.effective_to.isoformat() if salary.effective_to else None,
+                    "currency": salary.currency,
+                    "components": salary.components,
+                    "status": salary.status,
+                }
+                for salary, employee_number in rows
+            ],
+        }
     raise HTTPException(404, "Report not found")
 
 
 @router.get("/reports/data/{report_id}/export")
 def dynamic_report_export(
     report_id: str,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
     user=Depends(require_permission("reports.read")),
     db=Depends(get_db),
 ):
@@ -1229,6 +1314,157 @@ def onboarding_queue(
             for row in rows
         ]
     }
+
+
+@router.get("/candidate-onboarding")
+def candidate_onboarding_queue(
+    status: str | None = Query(default=None),
+    user=Depends(require_permission("employees.read")),
+    db=Depends(get_db),
+):
+    """Return the organization-scoped candidate onboarding review queue."""
+    query = select(m.OnboardingCase).where(m.OnboardingCase.organization_id == org_id(user))
+    if status:
+        query = query.where(m.OnboardingCase.status == status.upper())
+    rows = db.scalars(query.order_by(m.OnboardingCase.updated_at.desc())).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "candidate_user_id": row.candidate_user_id,
+                "application_id": row.application_id,
+                "offer_id": row.offer_id,
+                "employee_id": row.employee_id,
+                "status": row.status,
+                "required_items": row.required_items,
+                "item_status": row.item_status,
+                "candidate_data": row.candidate_data,
+                "progress": {
+                    "completed": sum(
+                        (row.item_status or {}).get(item) in {"UPLOADED", "ACCEPTED", "COMPLETED"}
+                        for item in (row.required_items or [])
+                    ),
+                    "total": len(row.required_items or []),
+                },
+                "candidate": {
+                    "id": candidate.id,
+                    "name": candidate.name,
+                    "email": candidate.email,
+                }
+                if (candidate := db.get(m.User, row.candidate_user_id))
+                else None,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.get("/candidate-onboarding/{case_id}")
+def candidate_onboarding_review_case(case_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+    row = db.scalar(
+        select(m.OnboardingCase).where(
+            m.OnboardingCase.id == case_id,
+            m.OnboardingCase.organization_id == org_id(user),
+        )
+    )
+    if not row:
+        raise HTTPException(404, "Candidate onboarding case not found")
+    documents = db.scalars(
+        select(m.EmployeeDocument)
+        .where(m.EmployeeDocument.onboarding_case_id == row.id, m.EmployeeDocument.organization_id == org_id(user))
+        .order_by(m.EmployeeDocument.document_type, m.EmployeeDocument.version.desc())
+    ).all()
+    reviews = db.scalars(
+        select(m.CandidateOnboardingItemReview)
+        .where(m.CandidateOnboardingItemReview.case_id == row.id)
+        .order_by(m.CandidateOnboardingItemReview.created_at.desc())
+    ).all()
+    return {
+        "id": row.id,
+        "status": row.status,
+        "candidate_user_id": row.candidate_user_id,
+        "candidate": {
+            "id": candidate.id,
+            "name": candidate.name,
+            "email": candidate.email,
+        }
+        if (candidate := db.get(m.User, row.candidate_user_id))
+        else None,
+        "required_items": row.required_items,
+        "item_status": row.item_status,
+        "candidate_data": row.candidate_data,
+        "documents": [
+            {
+                "id": document.id,
+                "document_type": document.document_type,
+                "file_name": (document.metadata_json or {}).get("original_file_name", "document"),
+                "status": document.status,
+                "version": document.version,
+                "review_note": document.review_note or (document.metadata_json or {}).get("review_note", ""),
+                "expires_at": document.expires_at.isoformat() if document.expires_at else None,
+            }
+            for document in documents
+        ],
+        "reviews": [
+            {
+                "item_key": review.item_key,
+                "status": review.status,
+                "note": review.note,
+                "reviewer_user_id": review.reviewer_user_id,
+                "created_at": review.created_at.isoformat(),
+            }
+            for review in reviews
+        ],
+    }
+
+
+@router.post("/candidate-onboarding/{case_id}/items/{item_key}/review")
+def review_candidate_onboarding_item(
+    case_id: str,
+    item_key: str,
+    data: s.CandidateOnboardingItemReviewInput,
+    user=Depends(require_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    row = db.scalar(
+        select(m.OnboardingCase).where(
+            m.OnboardingCase.id == case_id,
+            m.OnboardingCase.organization_id == org_id(user),
+        )
+    )
+    if not row:
+        raise HTTPException(404, "Candidate onboarding case not found")
+    normalized_item = item_key.upper()
+    if normalized_item not in (row.required_items or []):
+        raise HTTPException(422, "This item is not required for the onboarding case")
+    if row.status in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(409, "This onboarding case is closed")
+    row.item_status = {**(row.item_status or {}), normalized_item: data.status}
+    review = m.CandidateOnboardingItemReview(
+        case_id=row.id,
+        item_key=normalized_item,
+        status=data.status,
+        note=data.note,
+        reviewer_user_id=user.id,
+    )
+    db.add(review)
+    if data.status in {"REJECTED", "RESUBMISSION_REQUIRED"}:
+        row.status = "RESUBMISSION_REQUIRED"
+    elif row.status in {"INVITED", "IN_PROGRESS", "UNDER_REVIEW", "RESUBMISSION_REQUIRED"}:
+        row.status = "APPROVED" if onboarding_review_complete(row) else "UNDER_REVIEW"
+    row.reviewed_at = m.utcnow()
+    row.reviewed_by = user.id
+    notify(
+        db,
+        row.candidate_user_id,
+        "Onboarding item reviewed",
+        f"{normalized_item.replace('_', ' ').title()} is now {data.status.replace('_', ' ').lower()}.",
+        "/candidate/onboarding",
+        "onboarding",
+    )
+    audit(db, user.id, "candidate.onboarding.item_reviewed", review.id, case_id=row.id, item_key=normalized_item, status=data.status)
+    db.commit()
+    return {"id": review.id, "case_id": row.id, "item_key": normalized_item, "status": data.status, "case_status": row.status}
 
 
 @router.post("/employees", status_code=201)
@@ -2417,6 +2653,10 @@ def complete_onboarding(
     row = employee_for(db, user, employee_id)
     if row.status != "ONBOARDING":
         raise HTTPException(409, "Employee is not awaiting onboarding completion")
+    case = db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.employee_id == row.id))
+    if case:
+        if case.status != "APPROVED" or not onboarding_review_complete(case):
+            raise HTTPException(409, "Candidate onboarding requires explicit HR approval for every checklist item")
     row.status = "ACTIVE"
     row.profile = {**(row.profile or {}), "onboarding_checklist": data.checklist, "onboarding_note": data.note}
     candidate = db.get(m.User, row.user_id)
@@ -2433,7 +2673,6 @@ def complete_onboarding(
                 offer_id=row.source_offer_id,
                 validate=False,
             )
-    case = db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.employee_id == row.id))
     if case:
         case.status = "COMPLETED"
         case.completed_at = m.utcnow()
@@ -6526,7 +6765,40 @@ def verify_document(
     document.status = "VERIFIED" if data.decision == "APPROVED" else "REJECTED"
     document.verified_by = user.id
     document.verified_at = m.utcnow()
+    document.review_note = data.note
     document.metadata_json = {**(document.metadata_json or {}), "review_note": data.note}
+    if document.onboarding_case_id:
+        case = db.get(m.OnboardingCase, document.onboarding_case_id)
+        item_key = {
+            "IDENTITY": "IDENTITY_DOCUMENT",
+            "EDUCATION": "EDUCATION_DOCUMENT",
+            "EMPLOYMENT": "EMPLOYMENT_DOCUMENT",
+            "BANK": "BANK_DETAILS",
+            "TAX": "TAX_INFORMATION",
+        }.get(document.document_type.upper())
+        if case and item_key and item_key in (case.required_items or []):
+            item_status = "ACCEPTED" if data.decision == "APPROVED" else "RESUBMISSION_REQUIRED"
+            case.item_status = {**(case.item_status or {}), item_key: item_status}
+            case.status = "RESUBMISSION_REQUIRED" if item_status == "RESUBMISSION_REQUIRED" else "APPROVED" if onboarding_review_complete(case) else "UNDER_REVIEW"
+            case.reviewed_at = m.utcnow()
+            case.reviewed_by = user.id
+            db.add(
+                m.CandidateOnboardingItemReview(
+                    case_id=case.id,
+                    item_key=item_key,
+                    status=item_status,
+                    note=data.note,
+                    reviewer_user_id=user.id,
+                )
+            )
+            notify(
+                db,
+                case.candidate_user_id,
+                "Onboarding document reviewed",
+                f"{item_key.replace('_', ' ').title()} was {item_status.replace('_', ' ').lower()}.",
+                "/candidate/onboarding",
+                "onboarding",
+            )
     audit(db, user.id, "employee.document.verified", document.id, status=document.status, note=data.note)
     db.commit()
     return {"id": document.id, "status": document.status, "verified_at": document.verified_at.isoformat()}

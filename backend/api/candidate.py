@@ -15,7 +15,6 @@ from backend import schemas as s
 from backend.candidate_lifecycle import (
     canonical_application_status,
     onboarding_progress,
-    onboarding_review_complete,
     profile_completeness,
     record_candidate_status,
 )
@@ -519,6 +518,14 @@ def candidate_onboarding(user=Depends(candidate_account), db=Depends(get_db)):
                 "item_status": row.item_status,
                 "candidate_data": row.candidate_data,
                 "progress": onboarding_progress(row),
+                "documents": [
+                    onboarding_document_payload(document)
+                    for document in db.scalars(
+                        select(m.EmployeeDocument)
+                        .where(m.EmployeeDocument.onboarding_case_id == row.id)
+                        .order_by(m.EmployeeDocument.document_type, m.EmployeeDocument.version.desc())
+                    ).all()
+                ],
                 "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
             }
             for row in rows
@@ -635,6 +642,7 @@ def submit_candidate_onboarding(
             note=data.note or "Candidate submitted onboarding for HR review.",
             application_id=row.application_id,
             offer_id=row.offer_id,
+            validate=False,
         )
     audit(db, user.id, "candidate.onboarding.submitted", row.id, note=data.note)
     db.commit()

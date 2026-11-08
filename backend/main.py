@@ -1,21 +1,21 @@
 import json
 import logging
 import time
-from xml.sax.saxutils import escape
 from uuid import uuid4
+from xml.sax.saxutils import escape
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.responses import PlainTextResponse, Response
-from sqlalchemy import select
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from backend import models as m
 from backend.api import (
     admin,
     agency,
@@ -46,9 +46,8 @@ from backend.db import SessionLocal
 from backend.oauth import router as oauth_router
 from backend.rbac import init_rbac
 from backend.semantic_search import setup_semantic_api_routes
-from backend.websocket_server import socket_app
-from backend import models as m
 from backend.seo import public_job_path, public_job_predicate
+from backend.websocket_server import socket_app
 
 production = settings().app_env == "production"
 app = FastAPI(

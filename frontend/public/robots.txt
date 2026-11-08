@@ -15,4 +15,4 @@ Disallow: /settings
 Disallow: /candidate
 Disallow: /hr
 Disallow: /system-health
-Sitemap: /sitemap.xml
+Sitemap: https://candidora.example/sitemap.xml

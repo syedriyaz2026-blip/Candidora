@@ -6,6 +6,6 @@ def test_migration_graph_has_one_deployable_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["av12345678901"]
+    assert len(script.get_heads()) == 1
     merge = script.get_revision("an12345678901")
     assert set(merge.down_revision) == {"am12345678901", "b12345678901"}

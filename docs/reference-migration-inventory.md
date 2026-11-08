@@ -20,7 +20,9 @@ The reference is a multi-project ASP.NET Core HRMS/payroll platform. It contains
 | Payroll, salary, loans, advances, adjustments | HR APIs/components and local models | Adapted; deeper parity review pending |
 | Statutory and IT proof workflows | `backend/api/statutory.py`, HR components | Adapted; deeper parity review pending |
 | Internal collaboration | `backend/api/messages.py`, `frontend/src/pages/Messages.tsx` | Implemented locally |
-| External email/calendar integrations | outreach and calendar adapters | Optional integration; not required for local collaboration |
-| Vendor audit, reports, imports, blob/PDF utilities | `backend/api/vendor_audit.py`, operations/resources/forms | Partial or differently scoped; requires separate parity slices |
+| External email/calendar integrations | `backend/api/outreach.py`, `frontend/src/pages/Outreach.tsx`, calendar adapters | Email templates, draft/review/send/cancel, authorization, and local task dispatch adapted; provider delivery remains optional |
+| Vendor audit | `backend/api/vendor_audit.py`, `frontend/src/components/VendorAuditPanel.tsx` | Vendor review/finalization, documents, activities, comments, schedules, and compliance adapted and regression-tested |
+| Reports and imports | `backend/api/people.py`, `backend/api/statutory.py`, report gallery/import panels | Workforce, attendance, leave, payroll, reimbursement, new-joinee reports, CSV export/date filters, employee CSV/XLSX import, and templates adapted; deeper statutory-form parity remains separate |
+| Blob/PDF utilities | `backend/api/resources.py`, `backend/api/admin.py` | Local private storage and HTML-to-PDF equivalent available; legacy report-rendering catalog is intentionally not file-for-file ported |
 
 Migration rule: reference code remains unchanged until the corresponding current-stack feature has an implementation, permission tests, local-database verification, and frontend verification. No .NET source is imported into the current application.

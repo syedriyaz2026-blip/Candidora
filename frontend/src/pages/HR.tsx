@@ -26,6 +26,7 @@ import { LaunchControls } from "../components/LaunchControls";
 import { EmployeeReportingLine } from "../components/EmployeeReportingLine";
 import { ComplianceDocumentEditor } from "../components/ComplianceDocumentEditor";
 import { OfferOnboardingQueue } from "../components/OfferOnboardingQueue";
+import { CandidateOnboardingReviewQueue } from "../components/CandidateOnboardingReviewQueue";
 import { RetentionPolicyEditor } from "../components/RetentionPolicyEditor";
 import { AuditExportButton } from "../components/AuditExportButton";
 import { MonitoringPolicyPanel } from "../components/MonitoringPolicyPanel";
@@ -2059,6 +2060,7 @@ export function HRWorkspace() {
       <ComplianceReviewQueue visible={tab === "compliance"} />
       <ComplianceDocumentEditor visible={tab === "compliance"} />
       <OfferOnboardingQueue visible={tab === "people"} />
+      <CandidateOnboardingReviewQueue visible={tab === "people"} />
       <EmployeeConfirmationPanel visible={tab === "people"} />
       <RetentionPolicyEditor visible={tab === "compliance"} />
       <StatutoryConfigurationPanel visible={tab === "compliance"} />

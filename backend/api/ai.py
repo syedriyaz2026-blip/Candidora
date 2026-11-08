@@ -10,7 +10,7 @@ from backend.ai_services import (
     generate_interview_prep,
 )
 from backend.db import get_db
-from backend.security import company_user, owned
+from backend.security import company_user, owned, workspace_user
 
 router = APIRouter(prefix="/api/ai", tags=["AI Services"])
 
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/ai", tags=["AI Services"])
 @router.post("/resume/analyze")
 def analyze_resume(
     resume_id: str,
-    user=Depends(company_user),
+    user=Depends(workspace_user),
     db=Depends(get_db),
 ):
     resume = owned(db, m.Resume, resume_id, user.id)
@@ -132,7 +132,7 @@ def get_career_advice(
 @router.get("/resume/compare")
 def compare_resumes(
     resume_ids: str,
-    user=Depends(company_user),
+    user=Depends(workspace_user),
     db=Depends(get_db),
 ):
     ids = [rid.strip() for rid in resume_ids.split(",") if rid.strip()]

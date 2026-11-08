@@ -7,7 +7,7 @@ from sqlalchemy import Integer, func, or_, select
 from backend import models as m
 from backend import schemas as s
 from backend.db import get_db
-from backend.security import current_user, public, user_has_role
+from backend.security import audit, current_user, public, user_has_role
 
 router = APIRouter(prefix="/api/messages", tags=["Internal Messaging"])
 
@@ -65,6 +65,77 @@ def list_participants(user=Depends(current_user), db=Depends(get_db)):
     return [public(item) for item in users]
 
 
+def _relationship_control(db, user_id: str, other_user_id: str):
+    return db.scalar(
+        select(m.MessageRelationshipControl).where(
+            m.MessageRelationshipControl.user_id == user_id,
+            m.MessageRelationshipControl.other_user_id == other_user_id,
+        )
+    )
+
+
+@router.get("/controls")
+def list_message_controls(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.scalars(
+        select(m.MessageRelationshipControl)
+        .where(m.MessageRelationshipControl.user_id == user.id)
+        .order_by(m.MessageRelationshipControl.updated_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "other_user_id": row.other_user_id,
+                "muted": row.muted,
+                "blocked": row.blocked,
+                "reported": row.reported,
+                "report_reason": row.report_reason,
+                "updated_at": row.updated_at,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.put("/controls/{other_user_id}")
+def update_message_control(
+    other_user_id: str,
+    data: s.MessagingControlInput,
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    if other_user_id == user.id or not db.scalar(select(m.User.id).where(m.User.id == other_user_id, m.User.active.is_(True))):
+        raise HTTPException(404, "Participant not found")
+    if other_user_id not in _messageable_ids(db, user):
+        raise HTTPException(403, "This participant is outside your workspace")
+    row = _relationship_control(db, user.id, other_user_id)
+    if not row:
+        row = m.MessageRelationshipControl(user_id=user.id, other_user_id=other_user_id)
+        db.add(row)
+    row.muted = data.muted
+    row.blocked = data.blocked
+    row.reported = data.reported
+    row.report_reason = data.report_reason if data.reported else ""
+    row.reported_at = m.utcnow() if data.reported else None
+    audit(
+        db,
+        user.id,
+        "messages.relationship_control.updated",
+        row.id,
+        other_user_id=other_user_id,
+        muted=row.muted,
+        blocked=row.blocked,
+        reported=row.reported,
+    )
+    db.commit()
+    return {
+        "other_user_id": other_user_id,
+        "muted": row.muted,
+        "blocked": row.blocked,
+        "reported": row.reported,
+        "report_reason": row.report_reason,
+    }
+
+
 @router.post("", status_code=201)
 def send_message(
     data: s.InternalMessageCreate,
@@ -76,6 +147,10 @@ def send_message(
         raise HTTPException(404, "Recipient not found")
     if data.recipient_id not in _messageable_ids(db, user):
         raise HTTPException(403, "This recipient is not part of your hiring or employment workspace")
+    outbound = _relationship_control(db, user.id, data.recipient_id)
+    inbound = _relationship_control(db, data.recipient_id, user.id)
+    if (outbound and outbound.blocked) or (inbound and inbound.blocked):
+        raise HTTPException(403, "Messaging is blocked for this participant")
 
     if data.related_job_id:
         job = db.get(m.Job, data.related_job_id)

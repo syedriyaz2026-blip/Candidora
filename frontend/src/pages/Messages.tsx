@@ -6,6 +6,7 @@ import { Button, Empty, Field, LoadState, PageHeader, Panel, useAction, useQuery
 type Participant = { id: string; name: string; email: string; portal?: string };
 type Thread = { thread_id: string; subject: string; preview: string; unread_count: number; other_user?: Participant };
 type Message = { id: string; sender_id: string; subject: string; body: string; created_at: string };
+type Control = { other_user_id: string; muted: boolean; blocked: boolean; reported: boolean };
 
 export function Messages() {
   const [threadId, setThreadId] = useState("");
@@ -14,9 +15,11 @@ export function Messages() {
   const [body, setBody] = useState("");
   const { data: threads, loading: threadsLoading, reload } = useQuery<Thread[]>("/messages/threads");
   const { data: participants } = useQuery<Participant[]>("/messages/participants");
+  const { data: controls, reload: reloadControls } = useQuery<{ items: Control[] }>("/messages/controls");
   const { data: messages, loading: messagesLoading, reload: reloadMessages } = useQuery<{ items: Message[] }>(threadId ? `/messages?thread_id=${threadId}&page_size=100` : "");
   const { act, busy } = useAction();
   const activeThread = threads?.find((item) => item.thread_id === threadId);
+  const activeControl = controls?.items?.find((item) => item.other_user_id === activeThread?.other_user?.id);
 
   const selectThread = (item: Thread) => {
     setThreadId(item.thread_id);
@@ -45,6 +48,7 @@ export function Messages() {
         </LoadState>
       </Panel>
       <Panel title={activeThread ? activeThread.subject : "New conversation"} subtitle={activeThread?.other_user ? `With ${activeThread.other_user.name}` : "Messages are private to connected workspace participants"}>
+        {activeThread?.other_user && <div className="inline-actions"><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/messages/controls/${activeThread.other_user?.id}`, { muted: !activeControl?.muted, blocked: Boolean(activeControl?.blocked), reported: Boolean(activeControl?.reported), report_reason: activeControl?.reported ? "Participant reported from messaging workspace." : "" }, "PUT"); reloadControls(); }, activeControl?.muted ? "Conversation unmuted" : "Conversation muted")}>{activeControl?.muted ? "Unmute" : "Mute"}</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/messages/controls/${activeThread.other_user?.id}`, { muted: Boolean(activeControl?.muted), blocked: !activeControl?.blocked, reported: Boolean(activeControl?.reported), report_reason: activeControl?.reported ? "Participant reported from messaging workspace." : "" }, "PUT"); reloadControls(); }, activeControl?.blocked ? "Participant unblocked" : "Participant blocked")}>{activeControl?.blocked ? "Unblock" : "Block"}</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/messages/controls/${activeThread.other_user?.id}`, { muted: Boolean(activeControl?.muted), blocked: Boolean(activeControl?.blocked), reported: true, report_reason: "Reported by the participant from the messaging workspace." }, "PUT"); reloadControls(); }, "Participant reported")}>Report</Button></div>}
         {threadId && <div className="message-history">{messagesLoading ? <p>Loading conversation…</p> : messages?.items?.slice().reverse().map((item) => <article className="message-card" key={item.id}><small>{new Date(item.created_at).toLocaleString()}</small><p>{item.body}</p></article>)}</div>}
         <div className="form-grid">
           <Field label="Participant"><select value={recipientId} onChange={(event) => setRecipientId(event.target.value)} disabled={Boolean(threadId)}><option value="">Select a connected participant</option>{participants?.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.email}</option>)}</select></Field>

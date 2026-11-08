@@ -11,20 +11,34 @@ depends_on = None
 
 
 def upgrade():
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {column["name"] for column in inspector.get_columns("employee_documents")}
+    existing_indexes = {index["name"] for index in inspector.get_indexes("employee_documents")}
+    existing_foreign_keys = {fk["name"] for fk in inspector.get_foreign_keys("employee_documents")}
     with op.batch_alter_table("employee_documents") as batch:
-        batch.add_column(sa.Column("onboarding_case_id", sa.String(36), nullable=True))
-        batch.add_column(sa.Column("version", sa.Integer(), nullable=False, server_default="1"))
-        batch.add_column(sa.Column("supersedes_id", sa.String(36), nullable=True))
-        batch.add_column(sa.Column("review_note", sa.Text(), nullable=False, server_default=""))
-        batch.create_foreign_key(
-            "fk_employee_documents_onboarding_case_id",
-            "candidate_onboarding_cases",
-            ["onboarding_case_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-        batch.create_index("ix_employee_documents_onboarding_case_id", ["onboarding_case_id"], unique=False)
-        batch.create_index("ix_employee_documents_supersedes_id", ["supersedes_id"], unique=False)
+        if "onboarding_case_id" not in existing_columns:
+            batch.add_column(sa.Column("onboarding_case_id", sa.String(36), nullable=True))
+        if "version" not in existing_columns:
+            batch.add_column(sa.Column("version", sa.Integer(), nullable=False, server_default="1"))
+        if "supersedes_id" not in existing_columns:
+            batch.add_column(sa.Column("supersedes_id", sa.String(36), nullable=True))
+        # MySQL does not permit defaults on TEXT columns. Existing rows can
+        # safely receive NULL; application writes normalize review notes to a
+        # string when the document is reviewed.
+        if "review_note" not in existing_columns:
+            batch.add_column(sa.Column("review_note", sa.Text(), nullable=True))
+        if "fk_employee_documents_onboarding_case_id" not in existing_foreign_keys:
+            batch.create_foreign_key(
+                "fk_employee_documents_onboarding_case_id",
+                "candidate_onboarding_cases",
+                ["onboarding_case_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+        if "ix_employee_documents_onboarding_case_id" not in existing_indexes:
+            batch.create_index("ix_employee_documents_onboarding_case_id", ["onboarding_case_id"], unique=False)
+        if "ix_employee_documents_supersedes_id" not in existing_indexes:
+            batch.create_index("ix_employee_documents_supersedes_id", ["supersedes_id"], unique=False)
 
     op.create_table(
         "candidate_onboarding_item_reviews",

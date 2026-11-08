@@ -1649,7 +1649,7 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     register_company(client, db)
     response = client.get("/api/people/reports/catalog")
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS"}
+    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS", "NEW_JOINEES", "HEADCOUNT", "SALARY_REVISIONS"}
     modules = client.post("/api/people/reports/modules", json=[])
     assert modules.status_code == 200
     columns = client.post("/api/people/reports/columns", json={"report_id": "ATTENDANCE"})
@@ -1666,6 +1666,20 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     assert "attachment" in exported.headers.get("content-disposition", "")
     reimbursement_report = client.get("/api/people/reports/data/REIMBURSEMENTS")
     assert reimbursement_report.status_code == 200 and reimbursement_report.json()["items"] == []
+    filtered_attendance = client.get(
+        "/api/people/reports/data/ATTENDANCE?from_date=2026-01-01&to_date=2026-01-31"
+    )
+    assert filtered_attendance.status_code == 200
+    filtered_export = client.get(
+        "/api/people/reports/data/ATTENDANCE/export?from_date=2026-01-01&to_date=2026-01-31"
+    )
+    assert filtered_export.status_code == 200
+    new_joinees = client.get("/api/people/reports/data/NEW_JOINEES?from_date=2026-01-01&to_date=2026-01-31")
+    assert new_joinees.status_code == 200 and new_joinees.json()["items"] == []
+    headcount = client.get("/api/people/reports/data/HEADCOUNT")
+    assert headcount.status_code == 200 and headcount.json()["items"] == []
+    salary_revisions = client.get("/api/people/reports/data/SALARY_REVISIONS?from_date=2026-01-01&to_date=2026-01-31")
+    assert salary_revisions.status_code == 200 and salary_revisions.json()["items"] == []
 
 
 def test_vendor_audit_activity_and_comment_workflow_is_local(client, db):
