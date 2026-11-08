@@ -2,10 +2,12 @@
 
 import base64
 import binascii
+import time
 from datetime import timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from sqlalchemy import select
 
 from backend import models as m
@@ -13,6 +15,7 @@ from backend import schemas as s
 from backend.candidate_lifecycle import (
     canonical_application_status,
     onboarding_progress,
+    onboarding_review_complete,
     profile_completeness,
     record_candidate_status,
 )
@@ -20,7 +23,7 @@ from backend.config import settings
 from backend.db import get_db
 from backend.rbac import user_has_role
 from backend.security import audit, current_user, owned, public
-from backend.services import create_application, notify
+from backend.services import create_application, event, notify
 from backend.storage import put
 
 router = APIRouter(prefix="/api/candidate", tags=["Candidate lifecycle"])
@@ -54,6 +57,21 @@ def case_for_user(db, case_id: str, user: m.User) -> m.OnboardingCase:
     if not row:
         raise HTTPException(404, "Onboarding case not found")
     return row
+
+
+def onboarding_document_payload(document: m.EmployeeDocument) -> dict:
+    metadata = document.metadata_json or {}
+    return {
+        "id": document.id,
+        "document_type": document.document_type,
+        "file_name": metadata.get("original_file_name", "document"),
+        "status": document.status,
+        "version": document.version,
+        "review_note": document.review_note or metadata.get("review_note", ""),
+        "expires_at": document.expires_at.isoformat() if document.expires_at else None,
+        "verified_at": document.verified_at.isoformat() if document.verified_at else None,
+        "is_current": not bool(metadata.get("superseded_by")),
+    }
 
 
 @router.get("/lifecycle")
@@ -155,6 +173,7 @@ def candidate_applications(user=Depends(candidate_account), db=Depends(get_db)):
                 "submitted_by": application.submitted_by,
                 "current_owner": application.current_owner,
                 "candidate_consent": application.candidate_consent,
+                "response_due_at": application.review_due_at.isoformat() if application.review_due_at else None,
                 "applied_at": application.applied_at.isoformat() if application.applied_at else None,
                 "job": {"id": job.id, "title": job.title, "company": job.company, "location": job.location},
                 "offer": {"id": offer.id, "title": offer.title, "status": offer.status} if offer else None,
@@ -170,6 +189,61 @@ def candidate_applications(user=Depends(candidate_account), db=Depends(get_db)):
             }
         )
     return {"items": items}
+
+
+@router.post("/applications/{application_id}/withdraw")
+def withdraw_candidate_application(
+    application_id: str,
+    data: s.CandidateApplicationWithdrawInput,
+    user=Depends(candidate_account),
+    db=Depends(get_db),
+):
+    application = candidate_application(db, application_id, user)
+    if application.status in {"WITHDRAWN", "REJECTED", "HIRED", "OFFER_ACCEPTED", "OFFER_DECLINED"}:
+        raise HTTPException(409, "This application cannot be withdrawn from its current state")
+    event(db, application, "WITHDRAWN", data.note)
+    audit(db, user.id, "candidate.application.withdrawn", application.id, note=data.note)
+    db.commit()
+    return {"id": application.id, "status": application.status, "canonical_status": canonical_application_status(application.status)}
+
+
+@router.get("/resumes/quality")
+def candidate_resume_quality(user=Depends(candidate_account), db=Depends(get_db)):
+    """Return transparent resume quality and duplicate signals for the candidate."""
+    from backend.ai_services import analyze_resume_ats
+
+    rows = db.scalars(
+        select(m.Resume)
+        .where(m.Resume.user_id == user.id, m.Resume.deleted_at.is_(None), m.Resume.archived.is_(False))
+        .order_by(m.Resume.created_at.desc())
+    ).all()
+    versions = db.scalars(select(m.ResumeVersion).where(m.ResumeVersion.user_id == user.id)).all()
+    sha_counts = {}
+    for version in versions:
+        sha_counts[version.sha256] = sha_counts.get(version.sha256, 0) + 1
+    result = []
+    for row in rows:
+        analysis = analyze_resume_ats(row.parsed or {})
+        latest = next((version for version in reversed(versions) if version.resume_id == row.id), None)
+        result.append(
+            {
+                "id": row.id,
+                "name": row.name,
+                "is_default": row.is_default,
+                "ats_score": analysis.ats_score,
+                "readability_score": analysis.readability_score,
+                "section_completeness": analysis.section_completeness,
+                "quality_label": "strong" if analysis.ats_score >= 80 else "review" if analysis.ats_score >= 60 else "needs_work",
+                "review_required": bool((row.parsed or {}).get("review_required")),
+                "duplicate_version_count": sha_counts.get(latest.sha256, 1) if latest else 1,
+                "parser": {
+                    "version": latest.parser_version if latest else None,
+                    "status": latest.status if latest else "UNKNOWN",
+                    "confidence": "high" if analysis.ats_score >= 80 else "medium" if analysis.ats_score >= 60 else "low",
+                },
+            }
+        )
+    return {"items": result}
 
 
 @router.get("/sharing")
@@ -455,6 +529,16 @@ def candidate_onboarding(user=Depends(candidate_account), db=Depends(get_db)):
 @router.get("/onboarding/{case_id}")
 def get_candidate_onboarding(case_id: str, user=Depends(candidate_account), db=Depends(get_db)):
     row = case_for_user(db, case_id, user)
+    documents = db.scalars(
+        select(m.EmployeeDocument)
+        .where(m.EmployeeDocument.onboarding_case_id == row.id)
+        .order_by(m.EmployeeDocument.document_type, m.EmployeeDocument.version.desc())
+    ).all()
+    reviews = db.scalars(
+        select(m.CandidateOnboardingItemReview)
+        .where(m.CandidateOnboardingItemReview.case_id == row.id)
+        .order_by(m.CandidateOnboardingItemReview.created_at.desc())
+    ).all()
     return {
         "id": row.id,
         "status": row.status,
@@ -462,7 +546,36 @@ def get_candidate_onboarding(case_id: str, user=Depends(candidate_account), db=D
         "item_status": row.item_status,
         "candidate_data": row.candidate_data,
         "progress": onboarding_progress(row),
+        "documents": [onboarding_document_payload(document) for document in documents],
+        "reviews": [
+            {
+                "item_key": review.item_key,
+                "status": review.status,
+                "note": review.note,
+                "created_at": review.created_at.isoformat(),
+            }
+            for review in reviews
+        ],
     }
+
+
+@router.put("/onboarding/{case_id}/details")
+def update_typed_candidate_onboarding(
+    case_id: str,
+    data: s.CandidateOnboardingDataInput,
+    user=Depends(candidate_account),
+    db=Depends(get_db),
+):
+    row = case_for_user(db, case_id, user)
+    if row.status in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(409, "This onboarding case is closed")
+    values = data.model_dump(mode="json", exclude_none=True)
+    row.candidate_data = {**(row.candidate_data or {}), **values}
+    if row.status == "INVITED":
+        row.status = "IN_PROGRESS"
+    audit(db, user.id, "candidate.onboarding.typed_details_updated", row.id, fields=list(values))
+    db.commit()
+    return {"id": row.id, "status": row.status, "candidate_data": row.candidate_data, "progress": onboarding_progress(row)}
 
 
 @router.put("/onboarding/{case_id}")
@@ -546,8 +659,26 @@ def upload_onboarding_document(
         raise HTTPException(422, "base64_data must contain valid base64") from error
     if len(content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Document exceeds the configured upload limit")
+    extension = data.file_name.rsplit(".", 1)[-1].casefold() if "." in data.file_name else ""
+    if extension not in {"pdf", "doc", "docx", "txt", "png", "jpg", "jpeg"}:
+        raise HTTPException(422, "Unsupported document type")
     key = f"candidate-onboarding-{row.id}-{uuid4().hex}"
     put(key, content)
+    item = {
+        "IDENTITY": "IDENTITY_DOCUMENT",
+        "EDUCATION": "EDUCATION_DOCUMENT",
+        "EMPLOYMENT": "EMPLOYMENT_DOCUMENT",
+        "BANK": "BANK_DETAILS",
+        "TAX": "TAX_INFORMATION",
+    }.get(data.document_type.upper())
+    previous = db.scalar(
+        select(m.EmployeeDocument)
+        .where(
+            m.EmployeeDocument.onboarding_case_id == row.id,
+            m.EmployeeDocument.document_type == data.document_type,
+        )
+        .order_by(m.EmployeeDocument.version.desc(), m.EmployeeDocument.created_at.desc())
+    )
     document = m.EmployeeDocument(
         employee_id=row.employee_id,
         organization_id=row.organization_id,
@@ -556,20 +687,96 @@ def upload_onboarding_document(
         status="PENDING",
         expires_at=data.expires_at,
         metadata_json={"original_file_name": data.file_name, "source": "CANDIDATE_ONBOARDING", "case_id": row.id},
+        onboarding_case_id=row.id,
+        version=(previous.version + 1) if previous else 1,
+        supersedes_id=previous.id if previous else None,
     )
     db.add(document)
-    item = {
-        "IDENTITY": "IDENTITY_DOCUMENT",
-        "EDUCATION": "EDUCATION_DOCUMENT",
-        "EMPLOYMENT": "EMPLOYMENT_DOCUMENT",
-        "BANK": "BANK_DETAILS",
-        "TAX": "TAX_INFORMATION",
-    }.get(data.document_type.upper())
     if item:
         row.item_status = {**(row.item_status or {}), item: "UPLOADED"}
+        if previous:
+            previous.metadata_json = {**(previous.metadata_json or {}), "superseded_by": document.id}
     if row.status == "INVITED":
         row.status = "IN_PROGRESS"
     audit(db, user.id, "candidate.onboarding.document_uploaded", document.id, case_id=row.id)
     db.commit()
     db.refresh(document)
-    return {"id": document.id, "status": document.status, "document_type": document.document_type, "case_id": row.id}
+    return {**onboarding_document_payload(document), "case_id": row.id}
+
+
+def signed_onboarding_document_token(document: m.EmployeeDocument, user: m.User) -> str:
+    import jwt
+
+    return jwt.encode(
+        {
+            "purpose": "onboarding_document_download",
+            "sub": user.id,
+            "document": document.id,
+            "case": document.onboarding_case_id,
+            "exp": int(time.time()) + 600,
+            "iss": "job-agent",
+            "aud": "job-agent-onboarding-document",
+            "jti": uuid4().hex,
+        },
+        settings().jwt_secret,
+        algorithm="HS256",
+    )
+
+
+@router.post("/onboarding/{case_id}/documents/{document_id}/download-link")
+def onboarding_document_download_link(
+    case_id: str,
+    document_id: str,
+    user=Depends(candidate_account),
+    db=Depends(get_db),
+):
+    row = case_for_user(db, case_id, user)
+    document = db.scalar(
+        select(m.EmployeeDocument).where(
+            m.EmployeeDocument.id == document_id,
+            m.EmployeeDocument.onboarding_case_id == row.id,
+        )
+    )
+    if not document:
+        raise HTTPException(404, "Onboarding document not found")
+    audit(db, user.id, "candidate.onboarding.document_download_link_created", document.id, case_id=row.id)
+    db.commit()
+    return {"url": "/api/candidate/onboarding/documents/download/" + signed_onboarding_document_token(document, user), "expires_in": 600}
+
+
+@router.get("/onboarding/documents/download/{token}")
+def download_onboarding_document(token: str, db=Depends(get_db)):
+    import jwt
+
+    try:
+        payload = jwt.decode(
+            token,
+            settings().jwt_secret,
+            algorithms=["HS256"],
+            issuer="job-agent",
+            audience="job-agent-onboarding-document",
+            options={"require": ["sub", "document", "case", "purpose", "exp", "iss", "aud", "jti"]},
+        )
+        if payload.get("purpose") != "onboarding_document_download":
+            raise ValueError
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(404, "Download link is invalid or expired") from None
+    document = db.scalar(
+        select(m.EmployeeDocument).where(
+            m.EmployeeDocument.id == payload.get("document"),
+            m.EmployeeDocument.onboarding_case_id == payload.get("case"),
+        )
+    )
+    case = db.get(m.OnboardingCase, payload.get("case"))
+    if not document or not case or case.candidate_user_id != payload.get("sub"):
+        raise HTTPException(404, "Onboarding document is unavailable")
+    try:
+        from backend import storage
+
+        content = storage.get(document.storage_key)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Document content not found") from None
+    audit(db, payload["sub"], "candidate.onboarding.document_downloaded", document.id, case_id=case.id)
+    db.commit()
+    file_name = (document.metadata_json or {}).get("original_file_name", "document")
+    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{file_name}"'})

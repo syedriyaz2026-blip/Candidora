@@ -1,16 +1,20 @@
 import json
 import logging
 import time
+from xml.sax.saxutils import escape
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.responses import PlainTextResponse, Response
+from sqlalchemy import select
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.api import (
     admin,
@@ -30,6 +34,7 @@ from backend.api import (
     outreach,
     people,
     platform_admin,
+    public,
     resources,
     statutory,
     vendor_audit,
@@ -42,11 +47,22 @@ from backend.oauth import router as oauth_router
 from backend.rbac import init_rbac
 from backend.semantic_search import setup_semantic_api_routes
 from backend.websocket_server import socket_app
+from backend import models as m
+from backend.seo import public_job_path, public_job_predicate
 
-app = FastAPI(title="Candidora API", version="0.1.0", description="Traceable job discovery and application workspace")
+production = settings().app_env == "production"
+app = FastAPI(
+    title="Candidora API",
+    version="0.1.0",
+    description="Traceable job discovery and application workspace",
+    docs_url=None if production else "/docs",
+    redoc_url=None if production else "/redoc",
+    openapi_url=None if production else "/openapi.json",
+)
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings().allowed_hosts)
 
 
 @app.on_event("startup")
@@ -93,6 +109,7 @@ for router in (
     statutory.legacy_configuration_router,
     forms.router,
     vendor_audit.router,
+    public.router,
 ):
     app.include_router(router)
 app.include_router(oauth_router)
@@ -103,6 +120,67 @@ app.include_router(semantic_router)
 
 # Mount WebSocket server
 app.mount("/ws", socket_app)
+
+
+PUBLIC_MARKETING_PATHS = (
+    "/",
+    "/for-candidates",
+    "/for-companies",
+    "/for-agencies",
+    "/hr-platform",
+    "/payroll-compliance",
+    "/features",
+    "/pricing",
+    "/about",
+    "/contact",
+    "/resources",
+    "/jobs",
+    "/faq",
+    "/privacy",
+    "/terms",
+)
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+def robots_txt():
+    origin = settings().frontend_origin.rstrip("/")
+    return "\n".join(
+        [
+            "User-agent: *",
+            "Allow: /",
+            "Disallow: /api/",
+            "Disallow: /dashboard",
+            "Disallow: /profile",
+            "Disallow: /resumes",
+            "Disallow: /applications",
+            "Disallow: /messages",
+            "Disallow: /billing",
+            "Disallow: /admin",
+            "Disallow: /agency",
+            "Disallow: /company",
+            "Disallow: /people",
+            "Disallow: /settings",
+            "Disallow: /candidate",
+            "Disallow: /hr",
+            "Disallow: /system-health",
+            "Sitemap: " + origin + "/sitemap.xml",
+            "",
+        ]
+    )
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+def sitemap_xml():
+    origin = settings().frontend_origin.rstrip("/")
+    urls = [f"{origin}{path}" for path in PUBLIC_MARKETING_PATHS]
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(m.Job).where(*public_job_predicate(m.utcnow()))
+        ).all()
+        urls.extend(f"{origin}{public_job_path(job)}" for job in rows)
+    entries = "".join(f"<url><loc>{escape(url)}</loc></url>" for url in urls)
+    content = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
+    return Response(content=content, media_type="application/xml")
 
 logger = logging.getLogger("jobagent.api")
 

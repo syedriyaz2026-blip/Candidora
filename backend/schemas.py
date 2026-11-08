@@ -810,6 +810,39 @@ class CandidateOnboardingUpdateInput(Input):
     item_status: dict[str, Literal["NOT_STARTED", "REQUESTED", "UPLOADED", "UNDER_REVIEW", "ACCEPTED", "REJECTED", "RESUBMISSION_REQUIRED", "COMPLETED"]] = Field(default_factory=dict)
 
 
+class CandidateOnboardingDataInput(Input):
+    """Typed, candidate-editable onboarding data with sensitive values kept bounded."""
+
+    legal_name: str = Field(default="", max_length=160)
+    first_name: str = Field(default="", max_length=80)
+    last_name: str = Field(default="", max_length=80)
+    email: EmailStr | None = None
+    phone: str = Field(default="", max_length=40)
+    present_address: str = Field(default="", max_length=1000)
+    permanent_address: str = Field(default="", max_length=1000)
+    same_as_permanent_address: bool = False
+    emergency_contact: dict = Field(default_factory=dict)
+    bank_details: dict = Field(default_factory=dict)
+    tax_information: dict = Field(default_factory=dict)
+    nominee: dict = Field(default_factory=dict)
+    declarations: dict = Field(default_factory=dict)
+
+
+class CandidateOnboardingItemReviewInput(Input):
+    status: Literal["UNDER_REVIEW", "ACCEPTED", "REJECTED", "RESUBMISSION_REQUIRED", "COMPLETED"]
+    note: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def require_rejection_note(self):
+        if self.status in {"REJECTED", "RESUBMISSION_REQUIRED"} and not self.note.strip():
+            raise ValueError("A review note is required when an item needs changes")
+        return self
+
+
+class CandidateApplicationWithdrawInput(Input):
+    note: str = Field(default="Candidate withdrew this application.", min_length=3, max_length=2000)
+
+
 class CandidateOnboardingSubmitInput(Input):
     note: str = Field(default="", max_length=2000)
 
@@ -1676,6 +1709,19 @@ class InternalMessageCreate(Input):
     thread_id: str | None = None
     related_job_id: str | None = None
     related_application_id: str | None = None
+
+
+class MessagingControlInput(Input):
+    muted: bool = False
+    blocked: bool = False
+    reported: bool = False
+    report_reason: str = Field(default="", max_length=1000)
+
+    @model_validator(mode="after")
+    def require_report_reason(self):
+        if self.reported and not self.report_reason.strip():
+            raise ValueError("A report reason is required")
+        return self
 
 
 class SubscriptionPlanCreate(Input):

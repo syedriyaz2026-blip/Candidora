@@ -10,6 +10,7 @@ from sqlalchemy import and_, func, or_, select
 
 from backend import models as m
 from backend import schemas as s
+from backend.agency_access import APPROVED_AGENCY_STATES, agency_job_has_active_contract, current_agency
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.interviews import add_event, advance_after_review, build_report
@@ -30,7 +31,6 @@ from backend.services import event, notify, record_application_decision, rematch
 from backend.workflow_engine import validate_definition
 
 router = APIRouter(prefix="/api", tags=["Agency recruitment"])
-APPROVED_AGENCY_STATES = {"APPROVED", "VERIFIED", "ACTIVE"}
 
 
 @router.post("/agency/client-contracts", status_code=201)
@@ -76,62 +76,11 @@ def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user
     return public(contract)
 
 
-def current_agency(db, user, require_approved=False):
-    membership = db.scalar(
-        select(m.AgencyMember)
-        .where(m.AgencyMember.user_id == user.id, m.AgencyMember.active.is_(True))
-        .order_by(m.AgencyMember.created_at, m.AgencyMember.id)
-    )
-    if not membership:
-        raise HTTPException(403, "No active agency membership exists")
-    agency = db.get(m.Agency, membership.agency_id)
-    if not agency or (require_approved and agency.status not in APPROVED_AGENCY_STATES):
-        raise HTTPException(403, "Agency approval is required for this action")
-    return agency, membership
-
-
 def ensure_agency_job_authorized(db, job, agency_id):
     """Enforce client authorization before an agency sees company candidate data."""
     if not agency_job_has_active_contract(db, job, agency_id):
         raise HTTPException(403, "An active agency-company authorization is required for this job")
     return job
-
-
-def agency_job_has_active_contract(db, job, agency_id):
-    """Return whether an agency may currently see a job's company data."""
-    if not job:
-        return False
-    if job.agency_id != agency_id:
-        share = db.scalar(
-            select(m.AgencyJobShare).where(
-                m.AgencyJobShare.job_id == job.id,
-                m.AgencyJobShare.agency_id == agency_id,
-                m.AgencyJobShare.status == "ACTIVE",
-            )
-        )
-        if not share:
-            return False
-        return bool(
-            db.scalar(
-                select(m.ClientContract).where(
-                    m.ClientContract.id == share.contract_id,
-                    m.ClientContract.client_organization_id == job.organization_id,
-                    m.ClientContract.agency_id == agency_id,
-                    m.ClientContract.status == "ACTIVE",
-                    (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
-                )
-            )
-        )
-    if not job.organization_id:
-        return True
-    return bool(db.scalar(
-        select(m.ClientContract).where(
-            m.ClientContract.client_organization_id == job.organization_id,
-            m.ClientContract.agency_id == agency_id,
-            m.ClientContract.status == "ACTIVE",
-            (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
-        )
-    ))
 
 
 def agency_job_query(agency_id, q="", status=None):

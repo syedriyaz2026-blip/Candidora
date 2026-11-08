@@ -3,6 +3,7 @@ import binascii
 import copy
 import csv
 import io
+import json
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta
@@ -429,6 +430,12 @@ def report_catalog(user=Depends(require_permission("reports.read"))):
                 "supports_date_range": False,
             },
             {
+                "id": "REIMBURSEMENTS",
+                "name": "Reimbursement transactions",
+                "path": "/people/reports/data/REIMBURSEMENTS",
+                "supports_date_range": False,
+            },
+            {
                 "id": "STATUTORY_CALENDAR",
                 "name": "Statutory calendar",
                 "path": "/statutory/calendar",
@@ -457,6 +464,7 @@ def report_columns_compat(data: dict, user=Depends(require_permission("reports.r
         "ATTENDANCE": ["employee_number", "work_date", "status", "hours", "source"],
         "LEAVE_BALANCE": ["employee_number", "policy_name", "annual_days", "used_days", "remaining_days"],
         "PAYROLL": ["period_start", "period_end", "status", "totals"],
+        "REIMBURSEMENTS": ["employee_number", "amount", "period_year", "period_month", "status", "note"],
     }
     report_id = str(data.get("report_id") or data.get("module") or "").upper()
     if report_id not in columns:
@@ -553,7 +561,59 @@ def dynamic_report_data(
                 for run in runs
             ],
         }
+    if report_id.upper() == "REIMBURSEMENTS":
+        rows = db.execute(
+            select(m.PayrollAdjustment, m.Employee.employee_number)
+            .join(m.Employee, m.Employee.id == m.PayrollAdjustment.employee_id)
+            .where(
+                m.PayrollAdjustment.organization_id == organization_id,
+                m.PayrollAdjustment.adjustment_type == "REIMBURSEMENT",
+            )
+            .order_by(m.PayrollAdjustment.period_year.desc(), m.PayrollAdjustment.period_month.desc())
+        ).all()
+        return {
+            "report_id": "REIMBURSEMENTS",
+            "items": [
+                {
+                    "id": adjustment.id,
+                    "employee_number": employee_number,
+                    "amount": adjustment.amount,
+                    "period_year": adjustment.period_year,
+                    "period_month": adjustment.period_month,
+                    "status": adjustment.status,
+                    "note": adjustment.note,
+                }
+                for adjustment, employee_number in rows
+            ],
+        }
     raise HTTPException(404, "Report not found")
+
+
+@router.get("/reports/data/{report_id}/export")
+def dynamic_report_export(
+    report_id: str,
+    from_date: datetime | None = None,
+    to_date: datetime | None = None,
+    user=Depends(require_permission("reports.read")),
+    db=Depends(get_db),
+):
+    """Export any local report-gallery dataset as a portable CSV file."""
+    payload = dynamic_report_data(report_id, from_date, to_date, user, db)
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        items = [{"report_id": report_id.upper(), **payload}] if isinstance(payload, dict) else [{"report_id": report_id.upper(), "value": payload}]
+    rows = [item for item in items if isinstance(item, dict)]
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fields or ["report_id"], extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({key: value if isinstance(value, (str, int, float, type(None))) else json.dumps(value) for key, value in row.items()})
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{report_id.lower()}-report.csv"'},
+    )
 
 
 @router.get("/reports/attendance")
@@ -1282,6 +1342,17 @@ def import_employees(
         created.append({"id": employee.id, "employee_number": employee.employee_number, "status": employee.status})
     db.commit()
     return {"dry_run": False, "total": len(data.rows), "valid": len(created), "invalid": 0, "items": created}
+
+
+@router.get("/employees/import-template")
+def employee_import_template(user=Depends(require_permission("employees.manage"))):
+    """Download the local employee import contract used by CSV/XLSX imports."""
+    content = "user_id,employee_number,employment_type,unit_id,position_id,manager_id\n"
+    return Response(
+        content=content,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="employee-import-template.csv"'},
+    )
 
 
 @router.post("/employees/import-spreadsheet")

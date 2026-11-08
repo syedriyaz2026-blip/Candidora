@@ -9,7 +9,7 @@ export function EmployeeImportPanel({ visible, onImported }: { visible: boolean;
   const [dryRun, setDryRun] = useState(true);
   const { act } = useAction();
   if (!visible) return null;
-  return <Panel title="Bulk employee import" subtitle="Preview employee imports before committing them to the organization.">
+  return <Panel title="Bulk employee import" subtitle="Preview employee imports before committing them to the organization."><a className="button ghost" href="/api/people/employees/import-template">Download CSV template</a>
     <form onSubmit={(event) => { event.preventDefault(); act(async () => { let rows: unknown; try { rows = JSON.parse(raw); } catch { throw new Error("Import data must be valid JSON"); } if (!Array.isArray(rows)) throw new Error("Import data must be a JSON array"); const result = await send("/people/employees/import", { rows, dry_run: dryRun }); if (!dryRun) onImported(); return result; }, dryRun ? "Import preview generated" : "Employees imported"); }}>
       <textarea aria-label="Employee import JSON" rows={6} value={raw} onChange={(event) => setRaw(event.target.value)} />
       <div className="inline-actions"><label><input type="checkbox" checked={dryRun} onChange={(event) => setDryRun(event.target.checked)} /> Preview only</label><Button type="submit">{dryRun ? "Preview import" : "Commit import"}</Button></div>

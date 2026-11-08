@@ -140,6 +140,18 @@ class OnboardingCase(Record, Base):
     completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+class CandidateOnboardingItemReview(Record, Base):
+    """Immutable HR decisions for each candidate onboarding checklist item."""
+
+    __tablename__ = "candidate_onboarding_item_reviews"
+    __table_args__ = (Index("ix_onboarding_item_reviews_case_item", "case_id", "item_key", "created_at"),)
+    case_id: Mapped[str] = mapped_column(ForeignKey("candidate_onboarding_cases.id", ondelete="CASCADE"), index=True)
+    item_key: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+
+
 class CandidateLifecycleEvent(Record, Base):
     """Append-only lifecycle evidence for a candidate account."""
 
@@ -181,6 +193,12 @@ class EmployeeDocument(Record, Base):
     verified_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    onboarding_case_id: Mapped[str | None] = mapped_column(
+        ForeignKey("candidate_onboarding_cases.id", ondelete="SET NULL"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    supersedes_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
 
 
 class EmployeeAsset(Record, Base):
@@ -1382,6 +1400,20 @@ class InternalMessage(Record, Base):
     related_application_id: Mapped[str | None] = mapped_column(
         ForeignKey("applications.id", ondelete="SET NULL"), index=True
     )
+
+
+class MessageRelationshipControl(Record, Base):
+    """Per-user controls for muting, blocking, or reporting a participant."""
+
+    __tablename__ = "message_relationship_controls"
+    __table_args__ = (UniqueConstraint("user_id", "other_user_id"),)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    other_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    muted: Mapped[bool] = mapped_column(Boolean, default=False)
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    reported: Mapped[bool] = mapped_column(Boolean, default=False)
+    report_reason: Mapped[str] = mapped_column(String(1000), default="")
+    reported_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class DataSubjectRequest(Record, Base):

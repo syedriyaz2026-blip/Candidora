@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 
 from backend import models as m
 from backend import schemas as s
-from backend.api.agency import agency_job_has_active_contract, current_agency
+from backend.agency_access import agency_job_has_active_contract, current_agency
 from backend.db import get_db
 from backend.security import agency_user, audit, public
 from backend.services import notify
@@ -98,24 +98,6 @@ def _submission_payload(db, row):
         "job": {"id": job.id, "title": job.title, "company": job.company} if job else None,
         "placement": public(placement) if placement else None,
     }
-
-
-def _fee_for_submission(db, submission):
-    share = db.scalar(
-        select(m.AgencyJobShare).where(
-            m.AgencyJobShare.job_id == submission.job_id,
-            m.AgencyJobShare.agency_id == submission.agency_id,
-        )
-    )
-    contract = db.get(m.ClientContract, share.contract_id) if share else None
-    offer = db.scalar(select(m.Offer).where(m.Offer.application_id == submission.application_id))
-    if not contract:
-        return None, None, 90
-    if contract.fee_type == "FIXED":
-        return contract.fixed_placement_fee, contract.currency, contract.replacement_period_days
-    if contract.fee_type == "PERCENTAGE" and contract.fee_percentage is not None and offer and offer.salary is not None:
-        return round(offer.salary * contract.fee_percentage / 100, 2), contract.currency, contract.replacement_period_days
-    return None, contract.currency, contract.replacement_period_days
 
 
 @router.get("/agency/dashboard")

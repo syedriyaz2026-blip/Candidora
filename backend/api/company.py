@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
-from backend.api.agency_portal import _fee_for_submission
+from backend.agency_portal_services import fee_for_submission
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.matching import analyze_job_description
@@ -502,7 +502,7 @@ def company_application_placement(
     joining = data.joining_date.astimezone(timezone.utc).replace(tzinfo=None) if data.joining_date else now
     placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission.id))
     if data.action in {"JOINING_CONFIRMED", "PLACEMENT_CONFIRMED"} and not placement:
-        fee_amount, currency, replacement_days = _fee_for_submission(db, submission)
+        fee_amount, currency, replacement_days = fee_for_submission(db, submission)
         placement = m.AgencyPlacement(
             submission_id=submission.id,
             agency_id=submission.agency_id,

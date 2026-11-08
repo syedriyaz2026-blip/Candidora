@@ -48,6 +48,8 @@ import { api, hasAnyPermission, send, setCsrf } from "./api";
 import type { User } from "./api";
 import { AppContext, Button, Field } from "./ui";
 import { WebSocketProvider } from "./context/WebSocketContext";
+import { MarketingSite, PublicJobDetail, PublicJobs, PublicNotFound, isMarketingPath, marketingPathToKey } from "./pages/Marketing";
+import { SEO, privateSeo } from "./seo";
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const RoleEditor = lazy(() => import("./pages/Roles").then((m) => ({ default: m.RoleEditor })));
 const Roles = lazy(() => import("./pages/Roles").then((m) => ({ default: m.Roles })));
@@ -137,6 +139,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
   const [otpCode, setOtpCode] = useState("");
   const [form, setForm] = useState({ email: "", password: "", name: "", account_type: "candidate" });
   return (
+    <>
+    <SEO title="Sign in | Candidora" description="Sign in to your private Candidora workspace." robots="noindex,nofollow,noarchive" canonicalPath="/login" />
     <main className="login-screen">
       <section className="login-story">
         <div className="brand">
@@ -305,6 +309,7 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
         </div>
       </section>
     </main>
+    </>
   );
 }
 
@@ -314,7 +319,7 @@ function ResetPassword({ onComplete }: { onComplete: () => void }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const token = new URLSearchParams(window.location.search).get("token") || "";
-  return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">A FRESH START</span><h1>Choose a new password.</h1><p>Secure your workspace, then sign in with the new password.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Reset password</h2><p className="muted">Use at least 10 characters.</p><form onSubmit={async (event) => { event.preventDefault(); setMessage(""); if (!token || password !== confirmation) { setMessage("The recovery link is invalid or the passwords do not match."); return; } setBusy(true); try { await send("/auth/password/recovery/reset", { token, new_password: password }); setMessage("Password updated. You can sign in now."); setTimeout(onComplete, 700); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }}><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} /></Field><Field label="Confirm password"><input type="password" autoComplete="new-password" minLength={10} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>{message && <p className="form-error" role="alert">{message}</p>}<Button type="submit" busy={busy} className="full-width">Update password <ArrowUpRight size={17} /></Button></form><button className="text-button" onClick={onComplete}>Back to sign in</button></div></section></main>;
+  return <><SEO title="Reset password | Candidora" description="Reset your private Candidora workspace password." robots="noindex,nofollow,noarchive" canonicalPath="/reset-password" /><main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">A FRESH START</span><h1>Choose a new password.</h1><p>Secure your workspace, then sign in with the new password.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Reset password</h2><p className="muted">Use at least 10 characters.</p><form onSubmit={async (event) => { event.preventDefault(); setMessage(""); if (!token || password !== confirmation) { setMessage("The recovery link is invalid or the passwords do not match."); return; } setBusy(true); try { await send("/auth/password/recovery/reset", { token, new_password: password }); setMessage("Password updated. You can sign in now."); setTimeout(onComplete, 700); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }}><Field label="New password"><input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} /></Field><Field label="Confirm password"><input type="password" autoComplete="new-password" minLength={10} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>{message && <p className="form-error" role="alert">{message}</p>}<Button type="submit" busy={busy} className="full-width">Update password <ArrowUpRight size={17} /></Button></form><button className="text-button" onClick={onComplete}>Back to sign in</button></div></section></main></>;
 }
 
 export function VerifyEmail({ onComplete, signedIn = false }: { onComplete: () => void; signedIn?: boolean }) {
@@ -332,7 +337,7 @@ export function VerifyEmail({ onComplete, signedIn = false }: { onComplete: () =
       .then(() => setMessage(signedIn ? "Email verified. You can return to your workspace." : "Email verified. You can sign in now."))
       .catch((error) => setMessage((error as Error).message));
   }, [signedIn]);
-  return <main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>{signedIn ? "Continue to workspace" : "Continue to sign in"} <ArrowUpRight size={17} /></Button></div></section></main>;
+  return <><SEO title="Verify email | Candidora" description="Verify your Candidora account email." robots="noindex,nofollow,noarchive" canonicalPath="/verify-email" /><main className="login-screen"><section className="login-story"><div className="brand"><span className="brand-symbol"><Zap size={23} fill="currentColor" /></span>candidora<span className="brand-dot">.</span></div><div><span className="eyebrow">ACCOUNT SECURITY</span><h1>One less thing to worry about.</h1><p>Confirming your email helps protect account recovery.</p></div></section><section className="login-form"><div className="login-form-inner"><div className="small-icon"><ShieldCheck size={25} /></div><h2>Email verification</h2><p className="muted" role="status">{message}</p><Button className="full-width" onClick={onComplete}>{signedIn ? "Continue to workspace" : "Continue to sign in"} <ArrowUpRight size={17} /></Button></div></section></main></>;
 }
 
 function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) {
@@ -581,6 +586,14 @@ export default function App() {
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
   }, []);
+  const marketingPage = isMarketingPath(location.pathname)
+    ? marketingPathToKey[location.pathname]
+    : null;
+  const publicJobPath = location.pathname.startsWith("/jobs/");
+  const publicJobRef = location.pathname.slice("/jobs/".length);
+  const isLegacyJobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(publicJobRef);
+  if (marketingPage) return <MarketingSite page={marketingPage} />;
+  if (publicJobPath && !isLegacyJobId) return <PublicJobDetail />;
   if (loading)
     return (
       <div className="app-loading">
@@ -594,6 +607,15 @@ export default function App() {
     return <VerifyEmail signedIn={Boolean(user)} onComplete={() => navigate(user ? workspacePath(user) : "/")} />;
   if (!user && location.pathname === "/reset-password")
     return <ResetPassword onComplete={() => navigate("/")} />;
+  if (!user && location.pathname === "/jobs") return <PublicJobs />;
+  if (!user && publicJobPath) return <PublicJobDetail />;
+  const knownPrivatePath = [
+    "/login", "/reset-password", "/verify-email", "/dashboard", "/candidate", "/roles", "/applications",
+    "/messages", "/profile", "/resumes", "/sources", "/connections", "/billing", "/contacts", "/emails",
+    "/email-templates", "/answer-bank", "/scheduler", "/automation", "/companies", "/notifications", "/agency",
+    "/company", "/hr", "/people", "/settings", "/admin", "/system-health",
+  ].some((prefix) => location.pathname === prefix || location.pathname.startsWith(prefix + "/"));
+  if (!user && !knownPrivatePath) return <PublicNotFound />;
   if (!user)
     return (
       <Login
@@ -642,7 +664,9 @@ export default function App() {
         : current,
     { path: "", name: "Workspace" },
   ).name;
-return (
+  return (
+    <>
+      <SEO {...privateSeo(location.pathname)} />
     <WebSocketProvider>
       <AppContext.Provider
         value={{
@@ -919,5 +943,6 @@ return (
       {commandOpen && <CommandPalette onClose={() => setCommandOpen(false)} user={user} />}
     </AppContext.Provider>
     </WebSocketProvider>
+    </>
   );
 }

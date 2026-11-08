@@ -1480,6 +1480,9 @@ def test_payroll_month_data_and_logs_are_local(client, db):
 
 def test_employee_bulk_import_supports_dry_run_and_commit(client, db):
     user = register_company(client, db)
+    template = client.get("/api/people/employees/import-template")
+    assert template.status_code == 200 and "employee_number" in template.text
+    assert "attachment" in template.headers.get("content-disposition", "")
     payload = {
         "rows": [{"user_id": user.id, "employee_number": "IMPORT-1", "employment_type": "FULL_TIME"}],
         "dry_run": True,
@@ -1646,7 +1649,7 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     register_company(client, db)
     response = client.get("/api/people/reports/catalog")
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE"}
+    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS"}
     modules = client.post("/api/people/reports/modules", json=[])
     assert modules.status_code == 200
     columns = client.post("/api/people/reports/columns", json={"report_id": "ATTENDANCE"})
@@ -1658,6 +1661,37 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     assert saved.status_code == 200
     formats = client.get("/api/people/reports/formats")
     assert formats.status_code == 200 and formats.json()["items"][0]["name"] == "Attendance export"
+    exported = client.get("/api/people/reports/data/WORKFORCE/export")
+    assert exported.status_code == 200 and "report_id" in exported.text
+    assert "attachment" in exported.headers.get("content-disposition", "")
+    reimbursement_report = client.get("/api/people/reports/data/REIMBURSEMENTS")
+    assert reimbursement_report.status_code == 200 and reimbursement_report.json()["items"] == []
+
+
+def test_vendor_audit_activity_and_comment_workflow_is_local(client, db):
+    register_company(client, db)
+    created = client.post("/api/vendor-audits/vendors", json={"name": "Local Benefits Vendor"})
+    assert created.status_code == 201
+    vendor_id = created.json()["id"]
+    activity = client.post(
+        f"/api/vendor-audits/vendors/{vendor_id}/activities",
+        json={"name": "Verify insurance certificate", "due_date": "2026-12-01"},
+    )
+    assert activity.status_code == 201
+    activity_id = activity.json()["id"]
+    comment = client.post(
+        f"/api/vendor-audits/vendors/{vendor_id}/comments", json={"text": "Certificate requested from vendor"}
+    )
+    assert comment.status_code == 201
+    completed = client.post(
+        f"/api/vendor-audits/vendors/{vendor_id}/activities/{activity_id}/decision",
+        json={"decision": "COMPLETED"},
+    )
+    assert completed.status_code == 200 and completed.json()["status"] == "COMPLETED"
+    activities = client.get(f"/api/vendor-audits/vendors/{vendor_id}/activities")
+    assert activities.status_code == 200 and activities.json()["pending"] == 0
+    assert client.post(f"/api/vendor-audits/vendors/{vendor_id}/review", json={"decision": "APPROVED"}).status_code == 200
+    assert client.post(f"/api/vendor-audits/vendors/{vendor_id}/finalize").status_code == 200
 
 
 def test_employee_clock_in_out_is_local_and_audited(client, db):

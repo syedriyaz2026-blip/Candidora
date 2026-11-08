@@ -171,5 +171,12 @@ def onboarding_progress(case: m.OnboardingCase) -> dict:
     }
 
 
+def onboarding_review_complete(case: m.OnboardingCase) -> bool:
+    """Return whether HR has explicitly accepted every required checklist item."""
+    required = case.required_items or []
+    statuses = case.item_status or {}
+    return bool(required) and all(statuses.get(item) in {"ACCEPTED", "COMPLETED"} for item in required)
+
+
 def canonical_application_status(status: str) -> str:
     return APPLICATION_STATUS_MAP.get(status, status)

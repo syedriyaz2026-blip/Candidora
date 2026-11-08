@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Candidora — Hiring and career growth, in focus</title>
+  <desc id="desc">A calm blue and green social preview card for Candidora.</desc>
+  <rect width="1200" height="630" fill="#f3f2ef"/>
+  <circle cx="1040" cy="70" r="290" fill="#d9eaf8"/>
+  <circle cx="1140" cy="570" r="230" fill="#d8eee4"/>
+  <rect x="82" y="74" width="58" height="58" rx="16" fill="#0a66c2"/>
+  <path d="M96 113 111 87l15 26M103 109h16" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <text x="164" y="119" fill="#1b2024" font-family="Arial, sans-serif" font-size="42" font-weight="700">candidora.</text>
+  <text x="82" y="290" fill="#1b2024" font-family="Arial, sans-serif" font-size="64" font-weight="700">Hiring and career</text>
+  <text x="82" y="366" fill="#1b2024" font-family="Arial, sans-serif" font-size="64" font-weight="700">growth, in focus.</text>
+  <text x="85" y="444" fill="#666" font-family="Arial, sans-serif" font-size="28">One connected platform for candidates, companies, agencies, and HR teams.</text>
+  <rect x="82" y="508" width="222" height="56" rx="28" fill="#0a66c2"/>
+  <text x="123" y="545" fill="#fff" font-family="Arial, sans-serif" font-size="22" font-weight="700">candidora.example</text>
+</svg>

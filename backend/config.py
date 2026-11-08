@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     jwt_secret: str
     encryption_key: str
     frontend_origin: str = "http://localhost:28778"
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "testserver"])
     cookie_secure: bool = False
     storage_path: Path = ROOT / ".runtime/uploads"
     storage_backend: str = "local"
@@ -82,6 +83,8 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires a configured antivirus scanner command")
             if self.rate_limit_storage_uri == "memory://":
                 raise ValueError("Production requires shared Redis-backed rate limiting")
+            if not self.allowed_hosts or "*" in self.allowed_hosts:
+                raise ValueError("Production requires an explicit allowed host list")
             self.require_admin_mfa = True
         if not self.storage_path.is_absolute():
             self.storage_path = ROOT / self.storage_path
