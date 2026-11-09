@@ -38,6 +38,8 @@ Operational access requires `APPROVED`, `VERIFIED`, or `ACTIVE`. Submission of v
 
 Contracts must capture agency, company, contract number, dates, status, contract type, exclusivity, scope, fee type, percentage/fixed fee, replacement period, payment terms, candidate ownership period, submission limits, confidentiality/data-processing terms, contacts, and approval history.
 
+Commercial changes must be versioned. An active version is immutable; a revision creates a draft snapshot, records the actor and change note, and becomes effective only after the authorized approval. Placement fees create invoice records with currency, tax, provider references, and append-only payment/credit/refund/void events. Finance projections must not include candidate documents. Replacement-period reconciliation must be idempotent and preserve dispute/credit/refund history.
+
 Company-job visibility requires all of:
 
 ```text
@@ -67,11 +69,15 @@ Internal agency stages and company-visible stages are separate. Internal recruit
 
 The agency may propose and coordinate interviews, send reminders, track attendance, and record recruiter feedback. The company owns final interview decisions and official offers. For company-owned jobs, the agency offer endpoint is forbidden; the company offer endpoint is authoritative.
 
+Recruiters require an approved assignment before requesting consent or submitting a candidate. Assignments may be scoped to a client, job, candidate, or combination of those scopes and may be revoked. Internal messages must be bound to a permitted business context, validate attachment metadata and size, and carry retention metadata. Expired messages are redacted unless a legal hold applies.
+
 ## Handover, placement, and fees
 
 Handover states are `CANDIDATE_SUBMITTED`, `COMPANY_ACCEPTED`, `INTERVIEWING`, `OFFER_SENT`, `OFFER_ACCEPTED`, `JOINING_CONFIRMED`, `HANDOVER_READY`, `HANDOVER_COMPLETE`, `PLACEMENT_CONFIRMED`, `REPLACEMENT_PERIOD_ACTIVE`, and `PLACEMENT_CLOSED`.
 
 Placement confirmation is a company action. It records joining date, checklist, fee eligibility/calculation, currency, invoice state, replacement-period end, disputes, credits, and refunds. Fees are eligible according to contract rules—not merely because a candidate was submitted. After handover, agency views are reduced to authorized placement and billing data.
+
+Agency reporting must expose submission volume, placement rate, quality/scorecard results, response time, fees, and SLA targets without disclosing company-private feedback. Companies may see only candidates and stages explicitly marked `COMPANY` or `BOTH`.
 
 ## Non-functional and security requirements
 
@@ -81,3 +87,7 @@ Placement confirmation is a company action. It records joining date, checklist, 
 - No agency endpoint may expose unrelated company employee data.
 - Company-owned jobs, offers, onboarding, and employment records remain company-controlled.
 - API and UI tests must cover cross-agency, cross-company, consent, contract, suspension, duplicate, offer, handover, and replacement boundaries.
+
+## Acceptance evidence
+
+The repository implementation includes API integration tests, boundary tests, retention/legal-hold tests, migration graph checks, a guarded MySQL upgrade/downgrade rehearsal, frontend typecheck/build scripts, and browser suites. Provider credentials, hosted CI, container deployment, and production smoke evidence remain deployment-specific acceptance gates.

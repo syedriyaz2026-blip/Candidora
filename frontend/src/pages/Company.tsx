@@ -19,6 +19,9 @@ export function CompanyDashboard() {
   const [open, setOpen] = useState(false);
   const emptyForm = { title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", hiring_mode: "DIRECT_AND_AGENCY", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "", round1_mode: "VIRTUAL" };
   const [form, setForm] = useState(emptyForm);
+  const [contractOpen, setContractOpen] = useState(false);
+  const emptyContractForm = { agency_id: "", title: "", start_date: "", end_date: "", fee_type: "PERCENTAGE", fee_percentage: "", fixed_placement_fee: "", payment_terms: "30 days", replacement_period_days: "90", terms: "" };
+  const [contractForm, setContractForm] = useState(emptyContractForm);
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string; start_date: string }>>({});
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string; scorecard: Record<string, string> }>>({});
   const [pipelineJobId, setPipelineJobId] = useState("");
@@ -35,6 +38,7 @@ export function CompanyDashboard() {
   }, [interviewWorkflow.data]);
   const pipelineData = pipeline.data;
   const submit = (event: FormEvent) => { event.preventDefault(); act(async () => { await send("/company/jobs", { ...form, skills: form.skills.split(",").map((v) => v.trim()).filter(Boolean), salary_min: form.salary_min === "" ? null : Number(form.salary_min), salary_max: form.salary_max === "" ? null : Number(form.salary_max), experience_min: form.experience_min === "" ? null : Number(form.experience_min), experience_max: form.experience_max === "" ? null : Number(form.experience_max), vacancies: form.vacancies === "" ? null : Number(form.vacancies), application_deadline: form.application_deadline ? new Date(form.application_deadline).toISOString() : null, submit_for_review: true }); setForm(emptyForm); setOpen(false); jobs.reload(); }, "Company job submitted for review"); };
+  const submitContract = (event: FormEvent) => { event.preventDefault(); act(async () => { await send("/company/client-contracts", { agency_id: contractForm.agency_id, title: contractForm.title, start_date: new Date(contractForm.start_date).toISOString(), end_date: contractForm.end_date ? new Date(contractForm.end_date).toISOString() : null, fee_type: contractForm.fee_type, fee_percentage: contractForm.fee_percentage === "" ? null : Number(contractForm.fee_percentage), fixed_placement_fee: contractForm.fixed_placement_fee === "" ? null : Number(contractForm.fixed_placement_fee), payment_terms: contractForm.payment_terms, replacement_period_days: Number(contractForm.replacement_period_days), terms: contractForm.terms }); setContractForm(emptyContractForm); setContractOpen(false); contracts.reload(); }, "Company contract draft created"); };
   return <div className="page-stack">
     <PageHeader eyebrow="COMPANY WORKSPACE" title="Hiring workspace" description="Create company-owned postings, review candidates, and keep agency access governed by an approved contract."><Badge><Building2 size={14} /> Company</Badge><Button onClick={() => setOpen(!open)}><Plus size={16} /> Create job</Button></PageHeader>
     <div className="metric-grid" aria-label="Company hiring metrics">
@@ -44,6 +48,20 @@ export function CompanyDashboard() {
       <article className="metric-card"><span>Interviews</span><strong>{dashboard.data?.interviews_upcoming ?? "—"}</strong><small>{dashboard.data?.interviews_awaiting_review ?? "—"} awaiting review</small></article>
     </div>
     <Panel title="Agency collaboration" subtitle="Review the agencies authorized to recruit for this company. Candidate access remains limited to approved contracts and related jobs.">
+      <div className="inline-actions"><Button variant="secondary" onClick={() => setContractOpen(!contractOpen)}><Plus size={15} /> Create contract draft</Button></div>
+      {contractOpen && <form className="form-grid compact-grid" onSubmit={submitContract}>
+        <Field label="Agency ID" hint="Use the approved agency identifier"><input required value={contractForm.agency_id} onChange={(event) => setContractForm({ ...contractForm, agency_id: event.target.value })} /></Field>
+        <Field label="Contract title"><input required value={contractForm.title} onChange={(event) => setContractForm({ ...contractForm, title: event.target.value })} /></Field>
+        <Field label="Starts"><input required type="datetime-local" value={contractForm.start_date} onChange={(event) => setContractForm({ ...contractForm, start_date: event.target.value })} /></Field>
+        <Field label="Ends"><input type="datetime-local" value={contractForm.end_date} onChange={(event) => setContractForm({ ...contractForm, end_date: event.target.value })} /></Field>
+        <Field label="Fee type"><select value={contractForm.fee_type} onChange={(event) => setContractForm({ ...contractForm, fee_type: event.target.value })}><option value="PERCENTAGE">Percentage</option><option value="FIXED">Fixed placement fee</option><option value="RETAINER">Retainer</option><option value="NONE">No fee</option></select></Field>
+        <Field label="Fee percentage"><input type="number" min="0" max="100" step="0.01" value={contractForm.fee_percentage} onChange={(event) => setContractForm({ ...contractForm, fee_percentage: event.target.value })} /></Field>
+        <Field label="Fixed placement fee"><input type="number" min="0" step="0.01" value={contractForm.fixed_placement_fee} onChange={(event) => setContractForm({ ...contractForm, fixed_placement_fee: event.target.value })} /></Field>
+        <Field label="Payment terms"><input value={contractForm.payment_terms} onChange={(event) => setContractForm({ ...contractForm, payment_terms: event.target.value })} /></Field>
+        <Field label="Replacement days"><input required type="number" min="0" max="3650" value={contractForm.replacement_period_days} onChange={(event) => setContractForm({ ...contractForm, replacement_period_days: event.target.value })} /></Field>
+        <Field label="Terms"><textarea rows={3} value={contractForm.terms} onChange={(event) => setContractForm({ ...contractForm, terms: event.target.value })} /></Field>
+        <Button type="submit" busy={busy}>Save draft</Button>
+      </form>}
       <LoadState loading={contracts.loading} error={contracts.error} retry={contracts.reload}>
         {contracts.data?.length ? <div className="table-wrap"><table><thead><tr><th>Contract</th><th>Type</th><th>Status</th><th>Dates</th><th>History</th><th>Action</th></tr></thead><tbody>{contracts.data.map((contract) => <tr key={contract.id}><td>{contract.title}</td><td>{contract.contract_type}</td><td><Badge>{contract.status}</Badge></td><td>{contract.start_date ? new Date(contract.start_date).toLocaleDateString() : "—"} {contract.end_date ? `– ${new Date(contract.end_date).toLocaleDateString()}` : ""}</td><td>{contract.approval_history?.map((event: Row) => `${event.status} · ${new Date(event.at).toLocaleDateString()}`).join(" → ") || "—"}</td><td>{contract.status === "DRAFT" ? <Button variant="secondary" onClick={() => act(async () => { await send(`/company/client-contracts/${contract.id}/approve`, undefined, "POST"); contracts.reload(); }, "Agency contract approved")}>Approve</Button> : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No agency contracts" text="Approved agency contracts will appear here when an agency is engaged for company recruitment." />}
       </LoadState>
