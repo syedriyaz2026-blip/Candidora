@@ -20,7 +20,7 @@ Local baseline observed during this audit:
 - Frontend TypeScript typecheck: passing.
 - Focused Company↔Agency regression tests added here: 2 passing.
 - Backend test execution is available through the system Python runtime; the checked-in `.venv` does not contain pytest.
-- Fresh SQLite Alembic upgrade, downgrade, re-upgrade, and drift check pass on the current `az12345678901` head. The duplicate `aa12345678901` revision was reconciled into a linear marketing → PF-batches → PF-credentials chain.
+- Fresh SQLite Alembic upgrade, downgrade, re-upgrade, and drift check pass on the current `ba12345678901` head. The duplicate `aa12345678901` revision was reconciled into a linear marketing → PF-batches → PF-credentials chain.
 - Production MySQL, Redis/Celery, provider, deployment, backup/restore, and load evidence remain external release gates.
 
 ## Requirement coverage matrix

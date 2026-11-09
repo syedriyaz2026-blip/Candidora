@@ -217,6 +217,7 @@ def test_company_can_correct_pending_offer_without_duplicate_transition(client, 
     assert first.status_code == 201, first.text
     assert second.status_code == 201, second.text
     assert second.json()["offer"]["terms"] == "Corrected terms"
+    assert second.json()["offer"]["approval_status"] == "PENDING"
     assert (
         db.scalar(
             select(func.count())
@@ -231,7 +232,7 @@ def test_company_can_correct_pending_offer_without_duplicate_transition(client, 
             m.Notification.href == f"/applications/{application.id}",
             m.Notification.title == "Offer received",
         )
-    )
+    ) is None
 
 
 def test_company_job_url_change_updates_deduplication_key(client, db):
