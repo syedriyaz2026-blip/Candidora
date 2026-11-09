@@ -13,6 +13,8 @@ export function Messages() {
   const [recipientId, setRecipientId] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [contextType, setContextType] = useState("WORKSPACE");
+  const [contextId, setContextId] = useState("");
   const { data: threads, loading: threadsLoading, reload } = useQuery<Thread[]>("/messages/threads");
   const { data: participants } = useQuery<Participant[]>("/messages/participants");
   const { data: controls, reload: reloadControls } = useQuery<{ items: Control[] }>("/messages/controls");
@@ -29,7 +31,7 @@ export function Messages() {
   };
 
   const submit = () => act(async () => {
-    await send("/messages", { recipient_id: recipientId, subject: subject.trim(), body: body.trim(), thread_id: threadId || undefined });
+    await send("/messages", { recipient_id: recipientId, subject: subject.trim(), body: body.trim(), thread_id: threadId || undefined, context_type: contextType, context_id: contextType === "WORKSPACE" ? undefined : contextId.trim() || undefined });
     setBody("");
     reload();
     reloadMessages();
@@ -53,6 +55,8 @@ export function Messages() {
         <div className="form-grid">
           <Field label="Participant"><select value={recipientId} onChange={(event) => setRecipientId(event.target.value)} disabled={Boolean(threadId)}><option value="">Select a connected participant</option>{participants?.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.email}</option>)}</select></Field>
           <Field label="Subject"><input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Interview follow-up, offer, onboarding…" /></Field>
+          <Field label="Context"><select value={contextType} onChange={(event) => setContextType(event.target.value)}><option value="WORKSPACE">General workspace</option><option value="JOB">Job</option><option value="APPLICATION">Application</option><option value="PLACEMENT">Placement</option><option value="CONTRACT">Contract</option><option value="CANDIDATE">Candidate</option></select></Field>
+          {contextType !== "WORKSPACE" && <Field label="Context ID" hint="Use the related job, application, placement, contract, or candidate ID"><input value={contextId} onChange={(event) => setContextId(event.target.value)} /></Field>}
           <Field label="Message"><textarea rows={6} value={body} onChange={(event) => setBody(event.target.value)} placeholder="Write a message for this hiring or employee workflow…" /></Field>
           <Button busy={busy} disabled={!recipientId || !subject.trim() || !body.trim()} onClick={submit}><SendIcon size={16} /> Send message</Button>
         </div>

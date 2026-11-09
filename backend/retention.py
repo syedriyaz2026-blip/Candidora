@@ -90,7 +90,83 @@ def report(db, now=None) -> dict[str, list[dict]]:
                     "retention_days": days,
                 }
             )
-    return {"accounts": accounts, "resumes": resumes, "interview_evidence": interview_evidence}
+    employee_documents = []
+    for document in db.scalars(select(m.EmployeeDocument)).all():
+        employee = db.get(m.Employee, document.employee_id)
+        user_id = employee.user_id if employee else None
+        if not user_id or user_id in held_users:
+            continue
+        days = days_for(user_id, "employee_documents")
+        if days is None:
+            continue
+        cutoff = now - timedelta(days=days)
+        if document.created_at <= cutoff:
+            employee_documents.append(
+                {
+                    "document_id": document.id,
+                    "user_id": user_id,
+                    "organization_id": document.organization_id,
+                    "storage_key": document.storage_key,
+                    "eligible_after": cutoff.isoformat(),
+                    "retention_days": days,
+                }
+            )
+    candidate_documents = []
+    for document in db.scalars(select(m.CandidateDocument)).all():
+        if document.candidate_user_id in held_users:
+            continue
+        days = days_for(document.candidate_user_id, "candidate_documents")
+        if days is None:
+            continue
+        cutoff = now - timedelta(days=days)
+        if document.created_at <= cutoff:
+            candidate_documents.append(
+                {
+                    "document_id": document.id,
+                    "user_id": document.candidate_user_id,
+                    "storage_key": document.storage_key,
+                    "eligible_after": cutoff.isoformat(),
+                    "retention_days": days,
+                }
+            )
+    notifications = []
+    for notification in db.scalars(select(m.Notification)).all():
+        if notification.user_id in held_users:
+            continue
+        days = days_for(notification.user_id, "notifications")
+        if days is None:
+            continue
+        cutoff = now - timedelta(days=days)
+        if notification.created_at <= cutoff and notification.category not in {"account", "security"}:
+            notifications.append(
+                {
+                    "notification_id": notification.id,
+                    "user_id": notification.user_id,
+                    "eligible_after": cutoff.isoformat(),
+                    "retention_days": days,
+                }
+            )
+    messages = [
+        {
+            "message_id": row.id,
+            "sender_id": row.sender_id,
+            "recipient_id": row.recipient_id,
+            "eligible_after": row.retention_until.isoformat(),
+        }
+        for row in db.scalars(
+            select(m.InternalMessage).where(m.InternalMessage.retention_until.is_not(None), m.InternalMessage.retention_until <= now)
+        ).all()
+        if row.sender_id not in held_users and row.recipient_id not in held_users
+    ]
+    return {
+        "accounts": accounts,
+        "resumes": resumes,
+        "interview_evidence": interview_evidence,
+        "employee_documents": employee_documents,
+        "candidate_documents": candidate_documents,
+        "notifications": notifications,
+        "messages": messages,
+    }
 
 
 def purge_expired_resumes(db, now=None) -> list[str]:
@@ -130,3 +206,75 @@ def purge_expired_interview_evidence(db, now=None) -> list[str]:
     if redacted:
         db.commit()
     return redacted
+
+
+def purge_expired_messages(db, now=None) -> list[str]:
+    """Redact expired message bodies and attachment references while retaining evidence."""
+    now = now or m.utcnow()
+    held_users = {
+        hold.subject_id
+        for hold in db.scalars(select(m.LegalHold).where(m.LegalHold.active.is_(True))).all()
+        if hold.subject_type == "USER"
+    }
+    rows = db.scalars(
+        select(m.InternalMessage).where(
+            m.InternalMessage.retention_until.is_not(None),
+            m.InternalMessage.retention_until <= now,
+        )
+    ).all()
+    redacted = []
+    for row in rows:
+        if row.sender_id in held_users or row.recipient_id in held_users:
+            continue
+        row.body = "[message content redacted by retention policy]"
+        row.attachments = []
+        row.retention_until = None
+        redacted.append(row.id)
+    if redacted:
+        db.commit()
+    return redacted
+
+
+def purge_expired_documents(db, now=None) -> list[str]:
+    """Delete expired document records and process their durable object cleanup."""
+    result = report(db, now=now)
+    deleted = []
+    cleanups = []
+    for item in [*result["employee_documents"], *result["candidate_documents"]]:
+        model = m.EmployeeDocument if item in result["employee_documents"] else m.CandidateDocument
+        row = db.get(model, item["document_id"])
+        if not row:
+            continue
+        cleanups.append(storage_cleanup.enqueue(db, row.storage_key, "retention_expired"))
+        deleted.append(row.id)
+        db.delete(row)
+    if deleted:
+        db.commit()
+    for cleanup in cleanups:
+        storage_cleanup.process(db, cleanup.id)
+    return deleted
+
+
+def purge_expired_notifications(db, now=None) -> list[str]:
+    """Remove non-security notification history after its configured period."""
+    result = report(db, now=now)
+    deleted = []
+    for item in result["notifications"]:
+        row = db.get(m.Notification, item["notification_id"])
+        if row:
+            deleted.append(row.id)
+            db.delete(row)
+    if deleted:
+        db.commit()
+    return deleted
+
+
+def purge_expired_data(db, now=None) -> dict[str, list[str]]:
+    """Run every local retention action while honoring active legal holds."""
+    return {
+        "resumes": purge_expired_resumes(db, now=now),
+        "interview_evidence": purge_expired_interview_evidence(db, now=now),
+        "messages": purge_expired_messages(db, now=now),
+        "documents": purge_expired_documents(db, now=now),
+        "notifications": purge_expired_notifications(db, now=now),
+    }

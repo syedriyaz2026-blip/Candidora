@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from backend import models as m
+
 CONTRACT_VERSION_FIELDS = (
     "title",
     "contract_type",
@@ -33,7 +34,11 @@ CONTRACT_VERSION_FIELDS = (
 
 
 def contract_snapshot(contract) -> dict:
-    return {field: getattr(contract, field) for field in CONTRACT_VERSION_FIELDS}
+    snapshot = {}
+    for field in CONTRACT_VERSION_FIELDS:
+        value = getattr(contract, field)
+        snapshot[field] = value.isoformat() if hasattr(value, "isoformat") else value
+    return snapshot
 
 
 def create_contract_version(db, contract, actor_user_id, *, status="DRAFT", change_note="", version_number=None):

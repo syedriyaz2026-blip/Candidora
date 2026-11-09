@@ -3,6 +3,16 @@ WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend ./
+
+# Vite embeds these values at build time so generated SEO assets match deployment.
+ARG VITE_SITE_URL=
+ARG VITE_CONTACT_EMAIL=
+ARG VITE_ANALYTICS_ENDPOINT=
+ARG REQUIRE_SEO_ORIGIN=false
+ENV VITE_SITE_URL=${VITE_SITE_URL}
+ENV VITE_CONTACT_EMAIL=${VITE_CONTACT_EMAIL}
+ENV VITE_ANALYTICS_ENDPOINT=${VITE_ANALYTICS_ENDPOINT}
+ENV REQUIRE_SEO_ORIGIN=${REQUIRE_SEO_ORIGIN}
 RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.28-alpine
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf

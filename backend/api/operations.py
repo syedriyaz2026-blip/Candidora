@@ -310,8 +310,17 @@ def retention_eligibility(user=Depends(require_permission("retention.read")), db
         **result,
         "account_count": len(result["accounts"]),
         "resume_count": len(result["resumes"]),
+        "message_count": len(result.get("messages", [])),
         "read_only": True,
     }
+
+
+@router.post("/admin/privacy/messages/purge")
+def purge_retained_messages(user=Depends(require_permission("retention.manage")), db=Depends(get_db)):
+    redacted = retention.purge_expired_messages(db)
+    audit(db, user.id, "privacy.messages.retention_purged", user.id, redacted_count=len(redacted))
+    db.commit()
+    return {"redacted": redacted, "count": len(redacted)}
 
 
 @router.get("/admin/privacy/legal-holds")
@@ -731,10 +740,26 @@ def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
         .join(m.Job, m.Job.id == m.Application.job_id)
         .where(m.Job.organization_id == user.organization_id)
     ).all()
+    offers = db.scalars(
+        select(m.Offer)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Job.organization_id == user.organization_id)
+    ).all()
+    interviews = db.scalars(
+        select(m.InterviewSession)
+        .join(m.Application, m.Application.id == m.InterviewSession.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Job.organization_id == user.organization_id)
+    ).all()
     funnel = {
         status: sum(row.status == status for row in applications)
         for status in {"SUBMITTED", "SHORTLISTED", "INTERVIEW_APPROVED", "OFFER", "HIRED", "REJECTED", "WITHDRAWN"}
     }
+    source_breakdown = {}
+    for application in applications:
+        source = application.source_type or "DIRECT"
+        source_breakdown[source] = source_breakdown.get(source, 0) + 1
     submitted = funnel["SUBMITTED"]
     return {
         "jobs": {
@@ -742,12 +767,22 @@ def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
             for status in {"DRAFT", "PENDING_REVIEW", "PUBLISHED", "PAUSED", "CLOSED", "EXPIRED"}
         },
         "applicants": len(applications),
+        "active_jobs": sum(job.lifecycle_status in {"ACTIVE", "PUBLISHED", "APPROVED"} for job in jobs),
+        "pending_job_approvals": sum(job.lifecycle_status == "PENDING_REVIEW" for job in jobs),
         "funnel": funnel,
+        "source_breakdown": source_breakdown,
         "conversion_rates": {
             "shortlisted_from_submitted": round(funnel["SHORTLISTED"] / submitted * 100, 1) if submitted else 0,
             "hired_from_submitted": round(funnel["HIRED"] / submitted * 100, 1) if submitted else 0,
         },
         "offers": funnel["OFFER"],
+        "pending_offer_approvals": sum(offer.approval_status == "PENDING" for offer in offers),
+        "offers_sent": sum(offer.status == "SENT" for offer in offers),
+        "interviews_upcoming": sum(
+            session.status in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"} for session in interviews
+        ),
+        "interviews_awaiting_review": sum(session.status == "AWAITING_REVIEW" for session in interviews),
+        "agency_applications": sum(row.source_type == "AGENCY" for row in applications),
         "hired": funnel["HIRED"],
     }
 
@@ -1210,6 +1245,8 @@ class Preferences(s.Input):
     daily_summary: bool = True
     high_match_notifications: bool = True
     email_notifications: bool = False
+    sms_notifications: bool = False
+    push_notifications: bool = False
     quiet_hours_start: str | None = s.Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     quiet_hours_end: str | None = s.Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 

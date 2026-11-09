@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text, update
 
 from backend import models as m
-from backend import storage_manifest
+from backend import retention, storage_manifest
 from backend.config import settings
 from backend.db import get_db
 from backend.platform_governance import record_security_event, verify_security_event_chain
@@ -635,6 +635,27 @@ def save_retention_policy(data_category: str, data: RetentionPolicyInput, user=D
     audit(db, user.id, "admin.retention_policy.updated", data_category, organization_id=organization_id, new_value=data.model_dump())
     db.commit()
     return public(row)
+
+
+@router.get("/privacy/retention-report")
+def retention_report(user=Depends(require_permission("retention.read")), db=Depends(get_db)):
+    """Return category-level retention eligibility without mutating data."""
+    return retention.report(db)
+
+
+@router.post("/privacy/retention-sweep")
+def retention_sweep(
+    dry_run: bool = Query(default=True),
+    user=Depends(require_permission("retention.manage")),
+    db=Depends(get_db),
+):
+    """Preview or execute the complete local retention sweep."""
+    if dry_run:
+        return {"dry_run": True, "eligible": retention.report(db)}
+    result = retention.purge_expired_data(db)
+    audit(db, user.id, "admin.retention.sweep", user.id, new_value={key: len(value) for key, value in result.items()})
+    db.commit()
+    return {"dry_run": False, "deleted_or_redacted": result}
 
 
 @router.get("/operations/jobs")

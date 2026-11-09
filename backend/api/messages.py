@@ -1,3 +1,4 @@
+from datetime import timezone
 from typing import Optional
 from uuid import uuid4
 
@@ -74,6 +75,76 @@ def _relationship_control(db, user_id: str, other_user_id: str):
     )
 
 
+def _context_participants(db, context_type, context_id):
+    """Return the people entitled to a bounded recruiting conversation."""
+    participants = set()
+    if context_type == "JOB":
+        job = db.get(m.Job, context_id)
+        if not job:
+            raise HTTPException(404, "Job context not found")
+        if job.user_id:
+            participants.add(job.user_id)
+        if job.organization_id:
+            participants.update(
+                db.scalars(select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))).all()
+            )
+        if job.agency_id:
+            participants.update(
+                db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == job.agency_id, m.AgencyMember.active.is_(True))).all()
+            )
+        participants.update(db.scalars(select(m.Application.user_id).where(m.Application.job_id == job.id)).all())
+    elif context_type == "APPLICATION":
+        application = db.get(m.Application, context_id)
+        if not application:
+            raise HTTPException(404, "Application context not found")
+        participants.update({application.user_id})
+        job = db.get(m.Job, application.job_id)
+        if job:
+            if job.user_id:
+                participants.add(job.user_id)
+            if job.organization_id:
+                participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))).all())
+            submission = db.scalar(select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application.id))
+            if submission:
+                participants.add(submission.recruiter_user_id)
+                participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == submission.agency_id, m.AgencyMember.active.is_(True))).all())
+    elif context_type == "PLACEMENT":
+        placement = db.get(m.AgencyPlacement, context_id)
+        if not placement:
+            raise HTTPException(404, "Placement context not found")
+        participants.add(placement.candidate_user_id)
+        participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == placement.company_organization_id, m.User.active.is_(True))).all())
+        participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == placement.agency_id, m.AgencyMember.active.is_(True))).all())
+    elif context_type == "CONTRACT":
+        contract = db.get(m.ClientContract, context_id)
+        if not contract:
+            raise HTTPException(404, "Contract context not found")
+        participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == contract.client_organization_id, m.User.active.is_(True))).all())
+        participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == contract.agency_id, m.AgencyMember.active.is_(True))).all())
+    elif context_type == "CANDIDATE":
+        candidate = db.get(m.User, context_id)
+        if not candidate or candidate.account_type != "candidate":
+            raise HTTPException(404, "Candidate context not found")
+        participants.add(candidate.id)
+        participants.update(
+            db.scalars(
+                select(m.AgencyMember.user_id).join(m.AgencyCandidate, m.AgencyCandidate.agency_id == m.AgencyMember.agency_id).where(
+                    m.AgencyCandidate.candidate_user_id == candidate.id, m.AgencyMember.active.is_(True)
+                )
+            ).all()
+        )
+        participants.update(
+            db.scalars(
+                select(m.User.id).join(m.Application, m.Application.user_id == candidate.id).join(m.Job, m.Job.id == m.Application.job_id).where(
+                    m.User.organization_id == m.Job.organization_id, m.User.active.is_(True)
+                )
+            ).all()
+        )
+    elif context_type != "WORKSPACE":
+        raise HTTPException(422, "Unsupported message context")
+    return participants
+
+
 @router.get("/controls")
 def list_message_controls(user=Depends(current_user), db=Depends(get_db)):
     rows = db.scalars(
@@ -147,6 +218,11 @@ def send_message(
         raise HTTPException(404, "Recipient not found")
     if data.recipient_id not in _messageable_ids(db, user):
         raise HTTPException(403, "This recipient is not part of your hiring or employment workspace")
+    if data.context_type != "WORKSPACE" and not data.context_id:
+        raise HTTPException(422, "A context id is required for bounded messages")
+    context_participants = _context_participants(db, data.context_type, data.context_id) if data.context_id else {user.id, recipient.id}
+    if user.id not in context_participants or recipient.id not in context_participants:
+        raise HTTPException(403, "Both participants must belong to the selected message context")
     outbound = _relationship_control(db, user.id, data.recipient_id)
     inbound = _relationship_control(db, data.recipient_id, user.id)
     if (outbound and outbound.blocked) or (inbound and inbound.blocked):
@@ -163,6 +239,17 @@ def send_message(
         job = db.get(m.Job, application.job_id)
         if application.user_id != user.id and (not job or job.organization_id != user.organization_id):
             raise HTTPException(403, "Application is outside your workspace")
+
+    for attachment in data.attachments:
+        if not isinstance(attachment, dict) or not attachment.get("name") or not attachment.get("mime_type"):
+            raise HTTPException(422, "Attachments require a name and MIME type")
+        if int(attachment.get("size", 0) or 0) < 0 or int(attachment.get("size", 0) or 0) > 25 * 1024 * 1024:
+            raise HTTPException(422, "Attachments must be 25 MB or smaller")
+        if attachment.get("storage_key"):
+            raise HTTPException(422, "Attachments must use an approved upload reference")
+    retention_until = (
+        data.retention_until.astimezone(timezone.utc).replace(tzinfo=None) if data.retention_until else None
+    )
 
     thread_id = data.thread_id
     if thread_id:
@@ -187,6 +274,10 @@ def send_message(
         body=data.body,
         related_job_id=data.related_job_id,
         related_application_id=data.related_application_id,
+        context_type=data.context_type,
+        context_id=data.context_id,
+        attachments=data.attachments,
+        retention_until=retention_until,
     )
     db.add(message)
     db.flush()

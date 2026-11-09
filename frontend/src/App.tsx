@@ -883,7 +883,7 @@ export default function App() {
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/applications" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/hr" element={<RoleGate user={user} allowed={["company_user", "manager", "admin", "super_admin"]}><HRWorkspace /></RoleGate>} />
-              <Route path="/people/self-service" element={<RoleGate user={user} allowed={["employee"]}><EmployeeSelfService /></RoleGate>} />
+              <Route path="/people/self-service" element={<RoleGate user={user} allowed={["employee", "company_admin", "hr_admin", "manager"]}><EmployeeSelfService /></RoleGate>} />
               <Route
                 path="/settings"
                 element={<Settings dark={dark} setDark={setDark} />}

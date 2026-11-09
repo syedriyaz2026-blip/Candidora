@@ -41,6 +41,7 @@ Authentication helpers, recovery, and email-verification states (`/login`, `/res
 - The FastAPI app provides dynamic `/robots.txt` and `/sitemap.xml`. The dynamic sitemap adds only currently eligible public jobs.
 - Set `FRONTEND_ORIGIN` to the production HTTPS origin. Dynamic canonical URLs and the sitemap use that value; do not leave the example origin in production.
 - Set `VITE_SITE_URL` to the same production origin before `npm run build`; the build hook rewrites the static robots and sitemap fallbacks with absolute URLs.
+- The frontend Dockerfile receives `VITE_SITE_URL`, `VITE_CONTACT_EMAIL`, `VITE_ANALYTICS_ENDPOINT`, and `REQUIRE_SEO_ORIGIN` as build arguments. Production Compose defaults `REQUIRE_SEO_ORIGIN` to `true`, so replace the example origin before building the image.
 - `npm run build` also prerenders route-aware HTML shells for all marketing routes under `dist/`, including route-specific titles, descriptions, canonicals, robots directives, and a no-JavaScript fallback heading.
 - The postbuild validation fails when `REQUIRE_SEO_ORIGIN=true` is set without a real `VITE_SITE_URL`, or when any public route, canonical, robots directive, or sitemap entry is missing.
 - The reverse proxy must route `/robots.txt`, `/sitemap.xml`, and the SPA fallback to the same application origin.

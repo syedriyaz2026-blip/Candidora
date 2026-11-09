@@ -23,6 +23,7 @@
 - [ ] Set `VITE_CONTACT_EMAIL` to the production support/legal address
 - [ ] Set an HTTPS `FRONTEND_ORIGIN` and verify canonical URLs in the deployed environment
 - [ ] Set `VITE_SITE_URL` during the frontend build so static robots/sitemap fallbacks use the production origin
+- [x] Pass frontend SEO, contact, and analytics build variables through the Dockerfile and production Compose build
 - [ ] Confirm the reverse proxy serves the dynamic sitemap/robots endpoints or intentionally uses the static build fallbacks
 - [ ] Configure an approved social-card image if the target social networks do not accept SVG previews
 - [ ] Run Lighthouse/PageSpeed against production and record LCP, INP, CLS, and mobile accessibility

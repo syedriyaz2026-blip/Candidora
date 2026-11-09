@@ -6,7 +6,7 @@ test("candidate workflow: resume, role, import, matching, manual application and
   page,
 }) => {
   const email = `browser-${Date.now()}@example.com`;
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Full name").fill("Browser Candidate");
   await page.getByLabel("Email address").fill(email);
@@ -182,7 +182,7 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   const password = credentials.match(/Candidate password: (.+)/)![1].trim();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByLabel("Email address").fill("demo@example.com");
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

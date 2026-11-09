@@ -69,13 +69,32 @@ def notify(db, user_id, title, body, href="/dashboard", category="info"):
         end = time.fromisoformat(quiet_end)
         in_quiet_hours = start <= current < end if start < end else current >= start or current < end
     if (
-        (values.get("email_notifications") or category == "account")
+        (values.get("email_notifications") or category in {"account", "security"})
         and settings().smtp_host
         and settings().smtp_from
         and not in_quiet_hours
     ):
         db.add(m.NotificationDelivery(notification_id=notification.id, channel="EMAIL", status="PENDING"))
         db.add(m.Task(user_id=user_id, kind="notification_email", target_id=notification.id))
+    force_delivery = category in {"account", "security"}
+    channel_preferences = {
+        "SMS": ("sms_notifications", "notification_sms"),
+        "PUSH": ("push_notifications", "notification_push"),
+    }
+    for channel, (preference_key, task_kind) in channel_preferences.items():
+        if not (force_delivery or values.get(preference_key)):
+            continue
+        endpoints = db.scalars(
+            select(m.NotificationEndpoint).where(
+                m.NotificationEndpoint.user_id == user_id,
+                m.NotificationEndpoint.channel == channel,
+                m.NotificationEndpoint.active.is_(True),
+            )
+        ).all()
+        for endpoint in endpoints:
+            db.add(m.NotificationDelivery(notification_id=notification.id, channel=channel, status="PENDING"))
+            db.add(m.Task(user_id=user_id, kind=task_kind, target_id=notification.id))
+            break
     return notification
 
 

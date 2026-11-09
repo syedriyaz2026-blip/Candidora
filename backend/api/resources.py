@@ -10,8 +10,7 @@ from sqlalchemy import select, update
 
 from backend import models as m
 from backend import schemas as s
-from backend import storage
-from backend import storage_manifest
+from backend import storage, storage_manifest
 from backend.candidate_lifecycle import profile_completeness, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
@@ -228,6 +227,8 @@ def download_resume(resume_id: str, user=Depends(workspace_user), db=Depends(get
     row = owned(db, m.Resume, resume_id, user.id)
     if not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is missing; upload it again")
+    audit(db, user.id, "resume.downloaded", row.id, delivery="authenticated")
+    db.commit()
     from urllib.parse import quote
 
     return Response(
@@ -269,6 +270,8 @@ def download_resume_by_token(token: str, db=Depends(get_db)):
     )
     if not row or row.deleted_at or not storage.exists(row.storage_key):
         raise HTTPException(404, "Resume file is unavailable")
+    audit(db, row.user_id, "resume.downloaded", row.id, delivery="signed_link")
+    db.commit()
     from urllib.parse import quote
 
     return Response(

@@ -8,8 +8,13 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend.agency_operations import (
+    activate_contract_version,
+    apply_invoice_action,
+    company_pipeline_projection,
+    create_contract_version,
+)
 from backend.agency_portal_services import fee_for_submission
-from backend.agency_operations import activate_contract_version, create_contract_version
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.hr_access import job_scope_predicate
@@ -211,6 +216,96 @@ def company_client_contract_versions(contract_id: str, user=Depends(company_user
     return {"items": [public(row) for row in rows]}
 
 
+@router.get("/agency-invoices")
+def company_agency_invoices(user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    rows = db.scalars(
+        select(m.AgencyInvoice)
+        .where(m.AgencyInvoice.company_organization_id == user.organization_id)
+        .order_by(m.AgencyInvoice.issue_date.desc())
+    ).all()
+    return {"items": [public(row) for row in rows]}
+
+
+@router.post("/agency-invoices/{invoice_id}/action")
+def company_agency_invoice_action(
+    invoice_id: str,
+    data: s.AgencyInvoiceDecisionInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    current_company(db, user)
+    invoice = db.scalar(
+        select(m.AgencyInvoice).where(
+            m.AgencyInvoice.id == invoice_id,
+            m.AgencyInvoice.company_organization_id == user.organization_id,
+        )
+    )
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    if data.action == "SEND":
+        raise HTTPException(403, "Agency finance must send the invoice")
+    try:
+        apply_invoice_action(
+            invoice,
+            data.action,
+            user.id,
+            amount=data.amount,
+            provider=data.provider,
+            provider_invoice_id=data.provider_invoice_id,
+            note=data.note,
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    audit(db, user.id, "company.agency_invoice.updated", invoice.id, invoice_action=data.action)
+    db.commit()
+    return public(invoice)
+
+
+@router.put("/client-contracts/{contract_id}/sla")
+def save_client_sla(
+    contract_id: str,
+    data: s.ClientSLAInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    current_company(db, user)
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == contract_id,
+            m.ClientContract.client_organization_id == user.organization_id,
+        )
+    )
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    row = db.scalar(
+        select(m.ClientSLA).where(m.ClientSLA.contract_id == contract.id, m.ClientSLA.metric == data.metric)
+    )
+    if not row:
+        row = m.ClientSLA(contract_id=contract.id, **data.model_dump())
+        db.add(row)
+    else:
+        for field, value in data.model_dump().items():
+            setattr(row, field, value)
+    audit(db, user.id, "company.client_contract.sla_saved", row.id, contract_id=contract.id, metric=data.metric)
+    db.commit()
+    return public(row)
+
+
+@router.get("/client-contracts/{contract_id}/sla")
+def list_client_slas(contract_id: str, user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == contract_id,
+            m.ClientContract.client_organization_id == user.organization_id,
+        )
+    )
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    return {"items": [public(row) for row in db.scalars(select(m.ClientSLA).where(m.ClientSLA.contract_id == contract.id)).all()]}
+
+
 @router.post("/jobs/{job_id}/agency-shares", status_code=201)
 def share_company_job_with_agency(
     job_id: str,
@@ -338,6 +433,12 @@ def current_company(db, user):
     if not organization:
         raise HTTPException(403, "Company organization not found")
     return organization
+
+
+def _configured_reviewers(round_row):
+    config = (round_row.config or {}) if round_row else {}
+    values = config.get("reviewer_user_ids", []) if isinstance(config, dict) else []
+    return list(dict.fromkeys(str(value) for value in values if value))
 
 
 @router.post("/jobs", status_code=201)
@@ -491,41 +592,157 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
         .where(m.Job.organization_id == user.organization_id, job_scope_predicate(db, user))
         .order_by(m.Application.updated_at.desc())
     ).all()
-    return [
-        {
-            "id": row.id,
-            "job_id": row.job_id,
-            "candidate_user_id": row.user_id,
-            "status": row.status,
-            "applied_at": row.applied_at,
-            "source_type": row.source_type,
-            "submitted_by": row.submitted_by,
-            "current_owner": row.current_owner,
-            "candidate_consent": row.candidate_consent,
-            "agency_id": (
-                db.scalar(
-                    select(m.CandidateShareConsent.agency_id).where(
-                        m.CandidateShareConsent.application_id == row.id,
-                        m.CandidateShareConsent.status == "GRANTED",
-                        m.CandidateShareConsent.target_type == "AGENCY",
+    result = []
+    for row in rows:
+        offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
+        interview = db.scalar(
+            select(m.InterviewSession)
+            .where(m.InterviewSession.application_id == row.id)
+            .order_by(m.InterviewSession.created_at.desc())
+        )
+        round_row = db.get(m.InterviewRound, interview.round_id) if interview else None
+        report = (
+            db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == interview.id))
+            if interview
+            else None
+        )
+        reviews = (
+            db.scalars(
+                select(m.InterviewReview)
+                .where(m.InterviewReview.session_id == interview.id)
+                .order_by(m.InterviewReview.created_at)
+            ).all()
+            if interview
+            else []
+        )
+        configured_reviewers = _configured_reviewers(round_row)
+        result.append(
+            {
+                "id": row.id,
+                "job_id": row.job_id,
+                "candidate_user_id": row.user_id,
+                "status": row.status,
+                "applied_at": row.applied_at,
+                "source_type": row.source_type,
+                "submitted_by": row.submitted_by,
+                "current_owner": row.current_owner,
+                "candidate_consent": row.candidate_consent,
+                "agency_id": (
+                    db.scalar(
+                        select(m.CandidateShareConsent.agency_id).where(
+                            m.CandidateShareConsent.application_id == row.id,
+                            m.CandidateShareConsent.status == "GRANTED",
+                            m.CandidateShareConsent.target_type == "AGENCY",
+                        )
                     )
-                )
-                if row.source_type == "AGENCY"
-                else None
-            ),
-            "offer": (
-                {
-                    "id": offer.id,
-                    "status": offer.status,
-                    "approval_status": offer.approval_status,
-                    "title": offer.title,
-                }
-                if (offer := db.scalar(select(m.Offer).where(m.Offer.application_id == row.id)))
-                else None
-            ),
-        }
-        for row in rows
-    ]
+                    if row.source_type == "AGENCY"
+                    else None
+                ),
+                "offer": (
+                    {
+                        "id": offer.id,
+                        "status": offer.status,
+                        "approval_status": offer.approval_status,
+                        "title": offer.title,
+                    }
+                    if offer
+                    else None
+                ),
+                "interview": (
+                    {
+                        **public(interview),
+                        "round": public(round_row) if round_row else None,
+                        "report": public(report) if report else None,
+                        "panel": {
+                            "required_reviewers": configured_reviewers,
+                            "submitted_reviewers": sorted({review.reviewer_user_id for review in reviews}),
+                            "pending_reviewers": sorted(
+                                set(configured_reviewers)
+                                - {review.reviewer_user_id for review in reviews}
+                            ),
+                            "complete": not configured_reviewers
+                            or interview.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"},
+                        },
+                    }
+                    if interview
+                    else None
+                ),
+            }
+        )
+    return result
+
+
+@router.get("/jobs/{job_id}/agency-pipeline")
+def company_agency_pipeline(job_id: str, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return company_pipeline_projection(db, job, organization.id)
+
+
+@router.get("/applications/{application_id}/agency-scorecards")
+def list_agency_scorecards(application_id: str, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not application or not job or job.organization_id != organization.id:
+        raise HTTPException(404, "Application not found")
+    rows = db.scalars(
+        select(m.AgencyScorecard)
+        .where(m.AgencyScorecard.application_id == application.id)
+        .order_by(m.AgencyScorecard.created_at.desc())
+    ).all()
+    return {"items": [public(row) for row in rows]}
+
+
+@router.post("/applications/{application_id}/agency-scorecard", status_code=201)
+def save_agency_scorecard(
+    application_id: str,
+    data: s.AgencyScorecardInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    organization = current_company(db, user)
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    submission = db.scalar(
+        select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application_id)
+    )
+    if not application or not job or job.organization_id != organization.id or not submission:
+        raise HTTPException(404, "Agency submission not found")
+    row = db.scalar(
+        select(m.AgencyScorecard).where(
+            m.AgencyScorecard.submission_id == submission.id,
+            m.AgencyScorecard.reviewer_user_id == user.id,
+        )
+    )
+    if not row:
+        row = m.AgencyScorecard(
+            submission_id=submission.id,
+            application_id=application.id,
+            agency_id=submission.agency_id,
+            company_organization_id=organization.id,
+            job_id=job.id,
+            candidate_user_id=application.user_id,
+            reviewer_user_id=user.id,
+            reviewer_role="COMPANY",
+        )
+        db.add(row)
+    row.score = data.score
+    row.dimensions = data.dimensions
+    row.feedback = data.feedback
+    row.responded_at = m.utcnow()
+    audit(db, user.id, "company.agency_scorecard.saved", row.id, application_id=application.id, score=data.score)
+    db.commit()
+    db.refresh(row)
+    return public(row)
 
 
 @router.post("/applications/{application_id}/decision")
@@ -842,6 +1059,27 @@ def configure_company_interview_workflow(
     )
     if not job:
         raise HTTPException(404, "Job not found")
+    active_reviewer_ids = set(
+        db.scalars(
+            select(m.User.id).where(
+                m.User.organization_id == organization.id,
+                m.User.active.is_(True),
+            )
+        ).all()
+    )
+    for item in data.rounds:
+        config = dict(item.config or {})
+        reviewer_ids = config.get("reviewer_user_ids", [])
+        if not isinstance(reviewer_ids, list) or len(reviewer_ids) > 20 or any(not str(value) for value in reviewer_ids):
+            raise HTTPException(422, "reviewer_user_ids must be a list of at most 20 user IDs")
+        reviewer_ids = list(dict.fromkeys(str(value) for value in reviewer_ids))
+        if set(reviewer_ids) - active_reviewer_ids:
+            raise HTTPException(422, "Every interview reviewer must be an active company member")
+        config["reviewer_user_ids"] = reviewer_ids
+        config["decision_rule"] = str(config.get("decision_rule") or "UNANIMOUS_PASS").upper()
+        if config["decision_rule"] not in {"UNANIMOUS_PASS", "MAJORITY_PASS"}:
+            raise HTTPException(422, "decision_rule must be UNANIMOUS_PASS or MAJORITY_PASS")
+        item.config = config
     existing = db.scalars(select(m.InterviewRound).where(m.InterviewRound.job_id == job.id)).all()
     for row in existing:
         row.active = False
@@ -863,4 +1101,128 @@ def configure_company_interview_workflow(
                 .order_by(m.InterviewRound.position)
             ).all()
         ],
+    }
+
+
+@router.get("/jobs/{job_id}/interview-workflow")
+def company_interview_workflow(job_id: str, user=Depends(company_user), db=Depends(get_db)):
+    organization = current_company(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    rows = db.scalars(
+        select(m.InterviewRound)
+        .where(m.InterviewRound.job_id == job.id, m.InterviewRound.active.is_(True))
+        .order_by(m.InterviewRound.position)
+    ).all()
+    return {"job_id": job.id, "rounds": [public(row) for row in rows]}
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/review")
+def company_review_interview(
+    application_id: str,
+    session_id: str,
+    data: s.InterviewReviewInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    organization = current_company(db, user)
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, application_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if (
+        not session
+        or not application
+        or session.application_id != application.id
+        or not job
+        or job.organization_id != organization.id
+        or not db.scalar(select(m.Job.id).where(m.Job.id == job.id, job_scope_predicate(db, user)))
+        or session.status != "AWAITING_REVIEW"
+    ):
+        raise HTTPException(409, "This interview is not available for review")
+    round_row = db.get(m.InterviewRound, session.round_id)
+    configured_reviewers = _configured_reviewers(round_row)
+    if configured_reviewers and user.id not in configured_reviewers:
+        raise HTTPException(403, "You are not assigned to review this interview panel")
+    if db.scalar(
+        select(m.InterviewReview).where(
+            m.InterviewReview.session_id == session.id,
+            m.InterviewReview.reviewer_user_id == user.id,
+        )
+    ):
+        raise HTTPException(409, "You have already submitted feedback for this interview")
+    if data.conflict_declared:
+        raise HTTPException(409, "A reviewer with a declared conflict cannot submit an interview decision")
+    required_scorecard = (round_row.config or {}).get("scorecard", []) if round_row else []
+    missing_scorecard = [str(item) for item in required_scorecard if str(item) not in data.scorecard]
+    if missing_scorecard:
+        raise HTTPException(422, "Complete the interview scorecard: " + ", ".join(missing_scorecard))
+    db.add(
+        m.InterviewReview(
+            session_id=session.id,
+            reviewer_user_id=user.id,
+            decision=data.decision,
+            reason=data.reason,
+            feedback=data.feedback,
+            score=data.score,
+            scorecard=data.scorecard,
+            conflict_declared=data.conflict_declared,
+        )
+    )
+    db.flush()
+    required_reviewers = configured_reviewers or [user.id]
+    reviews = db.scalars(
+        select(m.InterviewReview)
+        .where(m.InterviewReview.session_id == session.id)
+        .order_by(m.InterviewReview.created_at)
+    ).all()
+    submitted = {review.reviewer_user_id for review in reviews}
+    if len(submitted) < len(required_reviewers):
+        add_event(db, session, "PANEL_REVIEW_SUBMITTED", user.id, {"reviewer_count": len(reviews)})
+        audit(db, user.id, "company.interview.review_submitted", session.id, note=data.reason)
+        db.commit()
+        return {
+            "session": public(session),
+            "report": None,
+            "next_session": None,
+            "application_status": application.status,
+            "panel": {
+                "required_reviewers": required_reviewers,
+                "submitted_reviewers": sorted(submitted),
+                "pending_reviewers": sorted(set(required_reviewers) - submitted),
+                "complete": False,
+            },
+        }
+    decisions = [review.decision for review in reviews if review.reviewer_user_id in required_reviewers]
+    decision_rule = str((round_row.config or {}).get("decision_rule") or "UNANIMOUS_PASS").upper()
+    passes = sum(decision == "PASS" for decision in decisions)
+    passed = passes == len(required_reviewers) if decision_rule == "UNANIMOUS_PASS" else passes > len(required_reviewers) / 2
+    scored = [review.score for review in reviews if review.score is not None]
+    panel_result = {
+        "decision_rule": decision_rule,
+        "required_reviewers": required_reviewers,
+        "submitted_reviewers": sorted(submitted),
+        "decision_counts": {decision: decisions.count(decision) for decision in sorted(set(decisions))},
+        "average_score": round(sum(scored) / len(scored), 2) if scored else None,
+    }
+    session.result = {**(session.result or {}), "panel_review": panel_result}
+    session.status = "COMPLETED" if passed else "FAILED"
+    report = build_report(db, session, application)
+    reason = f"Panel review complete: {panel_result['decision_counts']}"
+    next_session = advance_after_review(db, session, application, user.id, passed, reason)
+    audit(db, user.id, "company.interview.panel_reviewed", session.id, note=reason, panel=panel_result)
+    db.commit()
+    return {
+        "session": public(session),
+        "report": public(report),
+        "next_session": public(next_session) if next_session else None,
+        "application_status": application.status,
+        "panel": {**panel_result, "complete": True},
     }

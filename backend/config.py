@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_tls: bool = True
     email_daily_limit: int = 30
+    sms_provider: str = ""
+    sms_api_url: str = ""
+    sms_api_token: str = ""
+    push_provider: str = ""
+    push_api_url: str = ""
+    push_api_token: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     microsoft_client_id: str = ""

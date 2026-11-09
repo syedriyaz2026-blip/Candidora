@@ -15,9 +15,12 @@ from backend import schemas as s
 from backend.agency_access import agency_job_has_active_contract, current_agency
 from backend.agency_operations import (
     agency_invoice_for_placement,
-    apply_invoice_action,
     agency_metrics,
-    reconcile_replacement_periods,
+    apply_invoice_action,
+    recruiter_has_assignment,
+)
+from backend.agency_operations import (
+    reconcile_replacement_periods as reconcile_expired_replacement_periods,
 )
 from backend.db import get_db
 from backend.security import agency_user, audit, public
@@ -263,6 +266,115 @@ def update_agency_member(
     return {**public(member), "user": public(db.get(m.User, member.user_id))}
 
 
+@router.get("/agency/assignments")
+def agency_assignments(user=Depends(agency_user), db=Depends(get_db)):
+    agency, membership = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER", "SOURCER"})
+    query = select(m.AgencyAssignment).where(m.AgencyAssignment.agency_id == agency.id)
+    if membership.role not in {"OWNER", "MANAGER"}:
+        query = query.where(m.AgencyAssignment.recruiter_user_id == user.id)
+    rows = db.scalars(query.order_by(m.AgencyAssignment.updated_at.desc())).all()
+    return {
+        "items": [
+            {
+                **public(row),
+                "recruiter": public(db.get(m.User, row.recruiter_user_id)),
+                "job": public(db.get(m.Job, row.job_id)) if row.job_id else None,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/agency/assignments", status_code=201)
+def create_agency_assignment(
+    data: s.AgencyAssignmentInput, user=Depends(agency_user), db=Depends(get_db)
+):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER"})
+    recruiter = db.scalar(
+        select(m.AgencyMember).where(
+            m.AgencyMember.agency_id == agency.id,
+            m.AgencyMember.user_id == data.recruiter_user_id,
+            m.AgencyMember.active.is_(True),
+        )
+    )
+    if not recruiter or recruiter.role not in {"OWNER", "RECRUITER", "SOURCER", "MANAGER"}:
+        raise HTTPException(422, "The assigned recruiter must be an active recruiting member")
+    job = db.get(m.Job, data.job_id) if data.job_id else None
+    if data.scope_type == "JOB":
+        if not job or not agency_job_has_active_contract(db, job, agency.id):
+            raise HTTPException(422, "A job assignment requires an active contract and job share")
+    if data.client_organization_id and job and job.organization_id != data.client_organization_id:
+        raise HTTPException(422, "The job does not belong to the selected client")
+    if data.candidate_user_id:
+        sourced = db.scalar(
+            select(m.AgencyCandidate).where(
+                m.AgencyCandidate.agency_id == agency.id,
+                m.AgencyCandidate.candidate_user_id == data.candidate_user_id,
+            )
+        )
+        if not sourced:
+            raise HTTPException(422, "The candidate must be in the agency sourcing workspace")
+    duplicate = db.scalar(
+        select(m.AgencyAssignment).where(
+            m.AgencyAssignment.agency_id == agency.id,
+            m.AgencyAssignment.recruiter_user_id == data.recruiter_user_id,
+            m.AgencyAssignment.job_id == data.job_id,
+            m.AgencyAssignment.candidate_user_id == data.candidate_user_id,
+        )
+    )
+    if duplicate and duplicate.status not in {"REVOKED", "REJECTED"}:
+        raise HTTPException(409, "This recruiter assignment already exists")
+    assignment = duplicate or m.AgencyAssignment(
+        agency_id=agency.id,
+        recruiter_user_id=data.recruiter_user_id,
+        client_organization_id=data.client_organization_id or (job.organization_id if job else None),
+        job_id=data.job_id,
+        candidate_user_id=data.candidate_user_id,
+        scope_type=data.scope_type,
+        scope_ids=data.scope_ids,
+        assigned_by_user_id=user.id,
+    )
+    assignment.status = "PENDING"
+    assignment.note = data.note
+    assignment.revoked_at = None
+    db.add(assignment)
+    audit(db, user.id, "agency.assignment.created", assignment.id, recruiter_user_id=data.recruiter_user_id)
+    db.commit()
+    db.refresh(assignment)
+    return public(assignment)
+
+
+@router.post("/agency/assignments/{assignment_id}/decision")
+def decide_agency_assignment(
+    assignment_id: str,
+    data: s.AgencyAssignmentDecisionInput,
+    user=Depends(agency_user),
+    db=Depends(get_db),
+):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER"})
+    assignment = db.scalar(
+        select(m.AgencyAssignment).where(
+            m.AgencyAssignment.id == assignment_id,
+            m.AgencyAssignment.agency_id == agency.id,
+        )
+    )
+    if not assignment:
+        raise HTTPException(404, "Assignment not found")
+    if data.decision == "APPROVE":
+        assignment.status = "APPROVED"
+        assignment.approved_by_user_id = user.id
+        assignment.approved_at = m.utcnow()
+    elif data.decision == "REJECT":
+        assignment.status = "REJECTED"
+    else:
+        assignment.status = "REVOKED"
+        assignment.revoked_at = m.utcnow()
+    assignment.note = data.note
+    audit(db, user.id, "agency.assignment.decided", assignment.id, decision=data.decision)
+    db.commit()
+    return public(assignment)
+
+
 @router.get("/agency/candidates")
 def agency_candidates(user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user)
@@ -377,7 +489,7 @@ def request_candidate_consent(
     user=Depends(agency_user),
     db=Depends(get_db),
 ):
-    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER"})
+    agency, membership = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER"})
     sourced = db.scalar(
         select(m.AgencyCandidate).where(
             m.AgencyCandidate.id == candidate_id,
@@ -391,6 +503,10 @@ def request_candidate_consent(
         raise HTTPException(404, "Candidate, role, or job not found")
     if not agency_job_has_active_contract(db, job, agency.id):
         raise HTTPException(403, "An active contract and job assignment are required")
+    if membership.role == "RECRUITER" and not recruiter_has_assignment(
+        db, agency.id, user.id, job_id=job.id, candidate_user_id=candidate.id, client_organization_id=job.organization_id
+    ):
+        raise HTTPException(403, "A manager-approved recruiter assignment is required for this candidate and job")
     pending = db.scalar(
         select(m.AgencyConsentRequest).where(
             m.AgencyConsentRequest.agency_id == agency.id,
@@ -456,6 +572,29 @@ def agency_metrics_report(days: int = 30, user=Depends(agency_user), db=Depends(
         raise HTTPException(422, "days must be between 1 and 365")
     agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
     return agency_metrics(db, agency.id, days)
+
+
+@router.get("/agency/scorecards")
+def agency_scorecards(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER"})
+    rows = db.scalars(
+        select(m.AgencyScorecard)
+        .where(m.AgencyScorecard.agency_id == agency.id)
+        .order_by(m.AgencyScorecard.created_at.desc())
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "submission_id": row.submission_id,
+                "score": row.score,
+                "reviewer_role": row.reviewer_role,
+                "created_at": row.created_at,
+                "feedback_available": False,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/agency/invoices")
@@ -538,7 +677,7 @@ def agency_invoice_action(
 def reconcile_replacement_periods(user=Depends(agency_user), db=Depends(get_db)):
     """Advance expired replacement periods into a fee-reviewable local state."""
     agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
-    rows = reconcile_replacement_periods(db, agency_id=agency.id, actor_user_id=user.id)
+    rows = reconcile_expired_replacement_periods(db, agency_id=agency.id, actor_user_id=user.id)
     for placement in rows:
         audit(db, user.id, "agency.placement.replacement_period_expired", placement.id)
     db.commit()

@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend import storage_manifest
 from backend.candidate_lifecycle import (
     canonical_application_status,
     onboarding_progress,
@@ -24,7 +25,6 @@ from backend.rbac import user_has_role
 from backend.security import audit, current_user, owned, public
 from backend.services import create_application, event, notify
 from backend.storage import put
-from backend import storage_manifest
 from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/candidate", tags=["Candidate lifecycle"])

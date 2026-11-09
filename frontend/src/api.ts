@@ -43,6 +43,7 @@ export async function api<T = any>(
     if (
       response.status === 401 &&
       typeof window !== "undefined" &&
+      !path.startsWith("/auth/me") &&
       !path.startsWith("/auth/login") &&
       !path.startsWith("/auth/register")
     ) {

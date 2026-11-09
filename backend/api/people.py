@@ -3916,6 +3916,112 @@ def leave_calendar(
     }
 
 
+@router.get("/workforce/calendar")
+def workforce_calendar(
+    from_date: str | None = Query(default=None),
+    to_date: str | None = Query(default=None),
+    user=Depends(require_permission("reports.read")),
+    db=Depends(get_db),
+):
+    """Return one tenant-scoped calendar feed for leave, attendance, and interviews."""
+    now = datetime.utcnow()
+
+    def parse_bound(value, fallback):
+        if not value:
+            return fallback
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(422, "Calendar bounds must be ISO timestamps") from exc
+        return parsed.replace(tzinfo=None)
+
+    start = parse_bound(from_date, now - timedelta(days=30))
+    end = parse_bound(to_date, now + timedelta(days=30))
+    if end <= start or (end - start).days > 366:
+        raise HTTPException(422, "Calendar range must be positive and no longer than 366 days")
+    organization_id = org_id(user)
+    employee_filter = employee_scope_predicate(db, user)
+    leave_rows = db.execute(
+        select(m.LeaveRequest, m.Employee.employee_number)
+        .join(m.Employee, m.Employee.id == m.LeaveRequest.employee_id)
+        .where(
+            m.Employee.organization_id == organization_id,
+            employee_filter,
+            m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+            m.LeaveRequest.start_date < end,
+            m.LeaveRequest.end_date >= start,
+        )
+        .order_by(m.LeaveRequest.start_date)
+    ).all()
+    attendance_rows = db.execute(
+        select(m.AttendanceRecord, m.Employee.employee_number)
+        .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
+        .where(
+            m.Employee.organization_id == organization_id,
+            employee_filter,
+            m.AttendanceRecord.work_date >= start,
+            m.AttendanceRecord.work_date < end,
+        )
+        .order_by(m.AttendanceRecord.work_date)
+    ).all()
+    interview_rows = db.execute(
+        select(m.InterviewSession, m.Application, m.Job)
+        .join(m.Application, m.Application.id == m.InterviewSession.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(
+            m.Job.organization_id == organization_id,
+            m.InterviewSession.scheduled_for.is_not(None),
+            m.InterviewSession.scheduled_for >= start,
+            m.InterviewSession.scheduled_for < end,
+        )
+        .order_by(m.InterviewSession.scheduled_for)
+    ).all()
+    return {
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "items": [
+            {
+                "id": row.id,
+                "type": "LEAVE",
+                "employee_id": row.employee_id,
+                "employee_number": number,
+                "start": row.start_date.isoformat(),
+                "end": row.end_date.isoformat(),
+                "status": row.status,
+                "title": "Leave",
+            }
+            for row, number in leave_rows
+        ]
+        + [
+            {
+                "id": row.id,
+                "type": "ATTENDANCE",
+                "employee_id": row.employee_id,
+                "employee_number": number,
+                "start": row.work_date.isoformat(),
+                "end": row.work_date.isoformat(),
+                "status": row.status,
+                "hours": row.hours,
+                "title": "Attendance",
+            }
+            for row, number in attendance_rows
+        ]
+        + [
+            {
+                "id": row.id,
+                "type": "INTERVIEW",
+                "application_id": application.id,
+                "job_id": job.id,
+                "start": row.scheduled_for.isoformat(),
+                "end": row.scheduled_for.isoformat(),
+                "status": row.status,
+                "title": job.title,
+            }
+            for row, application, job in interview_rows
+        ],
+    }
+
+
 @router.post("/leave/{leave_id}/cancel")
 def cancel_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)):
     """Cancel an owned or HR-managed pending/approved leave request."""

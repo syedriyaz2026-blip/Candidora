@@ -84,6 +84,11 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL:-http://localhost:28778}
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-}
+        VITE_ANALYTICS_ENDPOINT: ${VITE_ANALYTICS_ENDPOINT:-}
+        REQUIRE_SEO_ORIGIN: ${REQUIRE_SEO_ORIGIN:-false}
     ports: ["127.0.0.1:28778:8080"]
     depends_on:
       api: {condition: service_healthy}

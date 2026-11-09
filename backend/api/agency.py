@@ -799,6 +799,15 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
             .where(m.InterviewSession.application_id == row.id)
             .order_by(m.InterviewSession.created_at.desc())
         )
+        interview_round = db.get(m.InterviewRound, interview.round_id) if interview else None
+        interview_reviews = (
+            db.scalars(
+                select(m.InterviewReview).where(m.InterviewReview.session_id == interview.id)
+            ).all()
+            if interview
+            else []
+        )
+        configured_reviewers = _configured_reviewers(interview_round)
         result.append(
             {
                 **public(row),
@@ -816,9 +825,20 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
                 "interview": (
                     {
                         **public(interview),
+                        "round": public(interview_round) if interview_round else None,
                         "report": public(
                             db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == interview.id))
                         ),
+                        "panel": {
+                            "required_reviewers": configured_reviewers,
+                            "submitted_reviewers": sorted({review.reviewer_user_id for review in interview_reviews}),
+                            "pending_reviewers": sorted(
+                                set(configured_reviewers)
+                                - {review.reviewer_user_id for review in interview_reviews}
+                            ),
+                            "complete": not configured_reviewers
+                            or interview.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"},
+                        },
                     }
                     if interview
                     else None
@@ -1174,6 +1194,27 @@ def configure_interview_workflow(
             ).all()
         ],
     }
+
+
+@router.get("/agency/jobs/{job_id}/interview-workflow")
+def agency_interview_workflow(job_id: str, user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = current_agency(db, user)
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.agency_id == agency.id,
+            m.Job.posting_type == "AGENCY",
+        )
+    )
+    if not job:
+        raise HTTPException(404, "Job not found")
+    agency_membership(db, user, agency.id, {"OWNER", "MANAGER", "RECRUITER"})
+    rows = db.scalars(
+        select(m.InterviewRound)
+        .where(m.InterviewRound.job_id == job.id, m.InterviewRound.active.is_(True))
+        .order_by(m.InterviewRound.position)
+    ).all()
+    return {"job_id": job.id, "rounds": [public(row) for row in rows]}
 
 
 @router.get("/agency/workflows")

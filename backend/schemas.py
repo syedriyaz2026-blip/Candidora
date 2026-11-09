@@ -1291,6 +1291,7 @@ class ClientContractInput(Input):
 
 class CompanyClientContractInput(ClientContractInput):
     agency_id: str
+    client_organization_id: str | None = None
 
 
 class ContractRevisionInput(Input):

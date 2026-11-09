@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://candidora.example/</loc></url>
-  <url><loc>https://candidora.example/for-candidates</loc></url>
-  <url><loc>https://candidora.example/for-companies</loc></url>
-  <url><loc>https://candidora.example/for-agencies</loc></url>
-  <url><loc>https://candidora.example/hr-platform</loc></url>
-  <url><loc>https://candidora.example/payroll-compliance</loc></url>
-  <url><loc>https://candidora.example/features</loc></url>
-  <url><loc>https://candidora.example/pricing</loc></url>
-  <url><loc>https://candidora.example/about</loc></url>
-  <url><loc>https://candidora.example/contact</loc></url>
-  <url><loc>https://candidora.example/resources</loc></url>
-  <url><loc>https://candidora.example/jobs</loc></url>
-  <url><loc>https://candidora.example/faq</loc></url>
-  <url><loc>https://candidora.example/privacy</loc></url>
-  <url><loc>https://candidora.example/terms</loc></url>
+  <url><loc>https://seo-validation.example.org/</loc></url>
+  <url><loc>https://seo-validation.example.org/for-candidates</loc></url>
+  <url><loc>https://seo-validation.example.org/for-companies</loc></url>
+  <url><loc>https://seo-validation.example.org/for-agencies</loc></url>
+  <url><loc>https://seo-validation.example.org/hr-platform</loc></url>
+  <url><loc>https://seo-validation.example.org/payroll-compliance</loc></url>
+  <url><loc>https://seo-validation.example.org/features</loc></url>
+  <url><loc>https://seo-validation.example.org/pricing</loc></url>
+  <url><loc>https://seo-validation.example.org/about</loc></url>
+  <url><loc>https://seo-validation.example.org/contact</loc></url>
+  <url><loc>https://seo-validation.example.org/resources</loc></url>
+  <url><loc>https://seo-validation.example.org/jobs</loc></url>
+  <url><loc>https://seo-validation.example.org/faq</loc></url>
+  <url><loc>https://seo-validation.example.org/privacy</loc></url>
+  <url><loc>https://seo-validation.example.org/terms</loc></url>
 </urlset>

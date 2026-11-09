@@ -12,8 +12,15 @@ from backend.adapters import NotSupported, SourceUnavailable, adapter_for
 from backend.config import settings
 from backend.db import SessionLocal
 from backend.emailer import deliver
+from backend.notification_channels import deliver_push, deliver_sms
 from backend.outreach_drafts import draft_for_match
-from backend.retention import purge_expired_interview_evidence, purge_expired_resumes
+from backend.retention import (
+    purge_expired_documents,
+    purge_expired_interview_evidence,
+    purge_expired_messages,
+    purge_expired_notifications,
+    purge_expired_resumes,
+)
 from backend.schemas import JobInput
 from backend.services import (
     create_application,
@@ -42,9 +49,19 @@ def run_retention_if_due(now=None):
     with SessionLocal() as db:
         deleted = purge_expired_resumes(db, now=now)
         redacted = purge_expired_interview_evidence(db, now=now) if hasattr(db, "scalars") else []
+        messages = purge_expired_messages(db, now=now) if hasattr(db, "scalars") else []
+        documents = purge_expired_documents(db, now=now) if hasattr(db, "scalars") else []
+        notifications = purge_expired_notifications(db, now=now) if hasattr(db, "scalars") else []
     _last_retention_run = now
-    logger.info("retention sweep completed deleted_resumes=%s redacted_interviews=%s", len(deleted), len(redacted))
-    return deleted + redacted
+    logger.info(
+        "retention sweep completed deleted_resumes=%s redacted_interviews=%s redacted_messages=%s deleted_documents=%s deleted_notifications=%s",
+        len(deleted),
+        len(redacted),
+        len(messages),
+        len(documents),
+        len(notifications),
+    )
+    return deleted + redacted + messages + documents + notifications
 
 
 def discovery(db, run):
@@ -219,7 +236,7 @@ def execute_task(task_id):
                     )
                 )
                 if not user.active or (
-                    notification.category != "account"
+                    notification.category not in {"account", "security"}
                     and not (preferences and preferences.value.get("email_notifications"))
                 ):
                     delivery.status = "SUPPRESSED"
@@ -228,6 +245,36 @@ def execute_task(task_id):
                 else:
                     deliver_notification(user.email, notification.title, notification.body)
                     delivery.status, delivery.attempts = "DELIVERED", delivery.attempts + 1
+                    delivery.delivered_at = m.utcnow()
+            elif task.kind in {"notification_sms", "notification_push"}:
+                notification = db.get(m.Notification, task.target_id)
+                channel = "SMS" if task.kind == "notification_sms" else "PUSH"
+                delivery = db.scalar(
+                    select(m.NotificationDelivery).where(
+                        m.NotificationDelivery.notification_id == task.target_id,
+                        m.NotificationDelivery.channel == channel,
+                    )
+                )
+                endpoint = db.scalar(
+                    select(m.NotificationEndpoint).where(
+                        m.NotificationEndpoint.user_id == task.user_id,
+                        m.NotificationEndpoint.channel == channel,
+                        m.NotificationEndpoint.active.is_(True),
+                    )
+                )
+                if not notification or not delivery or delivery.status != "PENDING" or not endpoint:
+                    raise ValueError("Notification channel endpoint is unavailable")
+                delivery.attempts += 1
+                receipt = (
+                    deliver_sms(endpoint.address, notification.body)
+                    if channel == "SMS"
+                    else deliver_push(endpoint.address, notification.title, notification.body, {"href": notification.href})
+                )
+                delivery.status = "DELIVERED"
+                delivery.provider_id = receipt.provider_id
+                delivery.response_code = receipt.response_code
+                delivery.delivery_metadata = receipt.metadata
+                delivery.delivered_at = m.utcnow()
             elif task.kind == "compliance_todo":
                 # The authoritative ToDo rows are generated from the worker's
                 # tenant-scoped database session when the status is requested.
@@ -274,11 +321,16 @@ def execute_task(task_id):
                 email = db.get(m.EmailMessage, task.target_id)
                 if email and email.status not in {"SENT", "ACTION_REQUIRED"}:
                     email.status, email.error = "FAILED", reason
-            if task.kind == "notification_email" and task.status == "DEAD":
+            if task.kind in {"notification_email", "notification_sms", "notification_push"} and task.status == "DEAD":
+                channel = {
+                    "notification_email": "EMAIL",
+                    "notification_sms": "SMS",
+                    "notification_push": "PUSH",
+                }[task.kind]
                 delivery = db.scalar(
                     select(m.NotificationDelivery).where(
                         m.NotificationDelivery.notification_id == task.target_id,
-                        m.NotificationDelivery.channel == "EMAIL",
+                        m.NotificationDelivery.channel == channel,
                     )
                 )
                 if delivery:

@@ -1494,7 +1494,9 @@ class StorageManifest(Record, Base):
     retention_category: Mapped[str] = mapped_column(String(80), default="documents", index=True)
     byte_size: Mapped[int] = mapped_column(Integer, default=0)
     content_sha256: Mapped[str | None] = mapped_column(String(64))
-    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    # The table-level index below provides the named status index; avoid
+    # generating a second index with SQLAlchemy's default name.
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
     deleted_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
