@@ -3,7 +3,6 @@
 import sqlalchemy as sa
 from alembic import op
 
-
 revision = "ba12345678901"
 down_revision = "az12345678901"
 branch_labels = None

@@ -1,8 +1,7 @@
 """Add candidate lifecycle, consent, and offer-to-onboarding bridge records."""
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "as12345678901"
 down_revision = "ar12345678901"

@@ -3,7 +3,6 @@
 import sqlalchemy as sa
 from alembic import op
 
-
 revision = "au12345678901"
 down_revision = "at12345678901"
 branch_labels = None
@@ -12,7 +11,8 @@ depends_on = None
 
 def upgrade():
     inspector = sa.inspect(op.get_bind())
-    columns = lambda table: {item["name"] for item in inspector.get_columns(table)}
+    def columns(table):
+        return {item["name"] for item in inspector.get_columns(table)}
 
     if "scope_type" not in columns("agency_members"):
         with op.batch_alter_table("agency_members") as batch:
