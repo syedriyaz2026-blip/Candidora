@@ -25,4 +25,8 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("marketing_leads")
+    # The later reconcile migration may already have removed this table when
+    # downgrading a locally bootstrapped schema. Keep the original migration
+    # idempotent across both clean and reconciled upgrade paths.
+    if "marketing_leads" in sa.inspect(op.get_bind()).get_table_names():
+        op.drop_table("marketing_leads")

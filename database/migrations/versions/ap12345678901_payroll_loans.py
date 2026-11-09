@@ -33,7 +33,7 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_payroll_loans_status", table_name="payroll_loans")
-    op.drop_index("ix_payroll_loans_employee_id", table_name="payroll_loans")
-    op.drop_index("ix_payroll_loans_organization_id", table_name="payroll_loans")
+    # Dropping the table removes its indexes and foreign keys together. MySQL
+    # rejects dropping the employee index first because the employee foreign
+    # key requires that index.
     op.drop_table("payroll_loans")

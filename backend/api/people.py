@@ -4907,8 +4907,12 @@ def calculate_payroll(
     user=Depends(require_organization_permission("payroll.manage")),
     db=Depends(get_db),
 ):
-    run = db.get(m.PayrollRun, run_id)
-    if not run or run.organization_id != org_id(user):
+    run = db.scalar(
+        select(m.PayrollRun)
+        .where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user))
+        .with_for_update()
+    )
+    if not run:
         raise HTTPException(404, "Payroll run not found")
     if run.status in {"APPROVED", "PAID"}:
         raise HTTPException(409, "Approved or paid payroll cannot be recalculated")
@@ -7808,7 +7812,11 @@ def reopen_payroll(
     db=Depends(get_db),
 ):
     """Reopen an approved payroll only through an explicitly authorized HR/finance action."""
-    run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
+    run = db.scalar(
+        select(m.PayrollRun)
+        .where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user))
+        .with_for_update()
+    )
     if not run:
         raise HTTPException(404, "Payroll run not found")
     if run.status not in {"APPROVED", "REJECTED"}:
@@ -7835,7 +7843,11 @@ def payroll_property_action(
     run_id: str, data: dict, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
 ):
     """Apply a local payroll property lock/release marker."""
-    run = db.scalar(select(m.PayrollRun).where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user)))
+    run = db.scalar(
+        select(m.PayrollRun)
+        .where(m.PayrollRun.id == run_id, m.PayrollRun.organization_id == org_id(user))
+        .with_for_update()
+    )
     if not run:
         raise HTTPException(404, "Payroll run not found")
     action = str(data.get("action_type") or "").strip().upper()

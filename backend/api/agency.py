@@ -428,7 +428,9 @@ def accept_agency_job_share(share_id: str, user=Depends(agency_user), db=Depends
     if membership.role not in {"OWNER", "MANAGER", "RECRUITER"}:
         raise HTTPException(403, "You cannot accept agency job assignments")
     share = db.scalar(
-        select(m.AgencyJobShare).where(m.AgencyJobShare.id == share_id, m.AgencyJobShare.agency_id == agency.id)
+        select(m.AgencyJobShare)
+        .where(m.AgencyJobShare.id == share_id, m.AgencyJobShare.agency_id == agency.id)
+        .with_for_update()
     )
     job = db.get(m.Job, share.job_id) if share else None
     contract = (
@@ -483,7 +485,7 @@ def submit_company_job_candidate(
             m.AgencyJobShare.job_id == job.id,
             m.AgencyJobShare.agency_id == agency.id,
             m.AgencyJobShare.status == "ACTIVE",
-        )
+        ).with_for_update()
     )
     if share.submission_deadline and share.submission_deadline <= m.utcnow():
         raise HTTPException(409, "The agency submission deadline has passed")
@@ -494,7 +496,9 @@ def submit_company_job_candidate(
     if not role:
         raise HTTPException(422, "Candidate role not found or disabled")
     application = db.scalar(
-        select(m.Application).where(m.Application.user_id == candidate.id, m.Application.job_id == job.id)
+        select(m.Application)
+        .where(m.Application.user_id == candidate.id, m.Application.job_id == job.id)
+        .with_for_update()
     )
     if not application:
         raise HTTPException(409, "Candidate consent must be granted before agency submission")
