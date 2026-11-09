@@ -13,6 +13,7 @@ Authentication returns `{user, csrf}` and sets an HTTP-only SameSite=Strict cook
 | `/api/sources` | configure, test public discovery capability, delete |
 | `/api/connections` | encrypted SMTP credentials, Gmail/Outlook OAuth start/callback, provider availability, authentication tests, disconnect |
 | `/api/jobs` | paginated filtered listing, import, details, public role-mailbox suggestions, ignore toggle |
+| `/api/public/jobs` | canonical SEO-safe public job listing and detail projection (including slug-plus-ID links) |
 | `/api/matching` | get/save seven weights totaling 100 |
 | `/api/matches/{role_id}/recalculate` | recalculate existing jobs |
 | `/api/applications` | shortlist, prepare, evidence-backed status updates and history |

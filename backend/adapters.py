@@ -3,6 +3,7 @@
 import html
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -26,6 +27,7 @@ class JobSourceAdapter:
     config: dict
     supports_search: bool = False
     supports_submit: bool = False
+    allowed_fetch_hosts = frozenset()
 
     def search_jobs(self):
         raise NotSupported("NOT_SUPPORTED: import a job or open this platform manually")
@@ -50,6 +52,15 @@ class JobSourceAdapter:
 
     def fetch(self, url, params=None):
         # Destinations are constructed from fixed provider origins and a validated board slug.
+        parsed = urlsplit(url)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or parsed.username
+            or parsed.password
+            or hostname not in self.allowed_fetch_hosts
+        ):
+            raise SourceUnavailable("Source URL is not an approved HTTPS provider")
         try:
             with httpx.Client(timeout=20, follow_redirects=False, trust_env=False) as client:
                 with client.stream("GET", url, params=params) as response:
@@ -77,6 +88,8 @@ class JobSourceAdapter:
 
 
 class GreenhouseAdapter(JobSourceAdapter):
+    allowed_fetch_hosts = frozenset({"boards-api.greenhouse.io"})
+
     def search_jobs(self):
         board = self.board()
         payload = self.fetch(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs", {"content": "true"})
@@ -102,6 +115,8 @@ class GreenhouseAdapter(JobSourceAdapter):
 
 
 class LeverAdapter(JobSourceAdapter):
+    allowed_fetch_hosts = frozenset({"api.lever.co"})
+
     def search_jobs(self):
         board = self.board()
         jobs = self.fetch(f"https://api.lever.co/v0/postings/{board}", {"mode": "json"})

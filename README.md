@@ -55,6 +55,8 @@ Bootstrap preserves an existing `.env`. Without `--sqlite` it generates a MySQL 
 
 The normal local launcher verifies that the API and frontend are healthy before it reports success. It uses the dedicated local ports API `28777`, frontend `28778`, MySQL `28779`, and Redis `28780`. For an isolated SQLite-only run, use `.\scripts\start-local-fallback.ps1`; this avoids requiring the portable MySQL process.
 
+For the full browser suite without touching the development database, run `.\scripts\run-e2e-isolated.ps1`. It creates a disposable SQLite database under `.runtime/tests/e2e`, starts an isolated API/frontend pair on ports `28887`/`28888`, runs Playwright, and stops only the processes it started. A failed run keeps its database and logs for diagnosis; a successful run removes the disposable database.
+
 ## Docker
 
 ```powershell

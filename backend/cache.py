@@ -395,7 +395,7 @@ def cached(
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
         @wraps(func)
         async def async_wrapper(*args, **kwargs) -> T:
-            cache = cache_manager.get_backend()
+            cache = cache_manager.get_backend(backend)
 
             # Build cache key
             if key_builder:
@@ -406,15 +406,15 @@ def cached(
                 )
 
             # Try to get from cache
-            cached = await cache.get_async(cache_key)
-            if cached is not None:
-                return cached
+            cached_value = await cache.get(cache_key)
+            if cached_value is not None:
+                return cached_value
 
             # Call function
             result = await func(*args, **kwargs)
 
             # Store in cache
-            await cache.set_async(cache_key, result, ttl)
+            await cache.set(cache_key, result, ttl)
             return result
 
         @wraps(func)
@@ -439,10 +439,10 @@ class CacheInvalidator:
 
     async def invalidate_pattern(self, pattern: str, backend: Optional[str] = None):
         """Invalidate all keys matching pattern."""
-        backend_obj = cache_manager.get_backend(backend)
+        backend_obj = self.cache.get_backend(backend)
         keys = await backend_obj.get_keys(pattern)
         for key in keys:
-            await backend_obj.delete_async(key)
+            await backend_obj.delete(key)
 
     async def invalidate_prefix(self, prefix: str, backend: Optional[str] = None):
         """Invalidate all keys with prefix."""
@@ -450,9 +450,9 @@ class CacheInvalidator:
 
     async def invalidate_keys(self, keys: List[str], backend: Optional[str] = None):
         """Invalidate specific keys."""
-        backend_obj = cache_manager.get_backend(backend)
+        backend_obj = self.cache.get_backend(backend)
         for key in keys:
-            await backend_obj.delete_async(key)
+            await backend_obj.delete(key)
 
     async def invalidate_user_cache(self, user_id: str, backend: Optional[str] = None):
         """Invalidate all cache entries for a user."""

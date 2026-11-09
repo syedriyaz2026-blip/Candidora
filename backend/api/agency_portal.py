@@ -138,6 +138,7 @@ def agency_dashboard(user=Depends(agency_user), db=Depends(get_db)):
         )
     ).all()
     applications = [row for row in applications if agency_can_access_application(db, row, agency.id)]
+    application_ids = [row.id for row in applications]
     submissions = db.scalars(
         select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.agency_id == agency.id)
     ).all()
@@ -173,8 +174,16 @@ def agency_dashboard(user=Depends(agency_user), db=Depends(get_db)):
         "applications_awaiting_review": sum(1 for row in applications if row.status in {"SUBMITTED", "SHORTLISTED"}),
         "interviews_upcoming": db.scalar(
             select(func.count(m.InterviewSession.id)).where(
+                m.InterviewSession.application_id.in_(application_ids or ["__none__"]),
                 m.InterviewSession.scheduled_for > m.utcnow(),
                 m.InterviewSession.status == "SCHEDULED",
+            )
+        )
+        or 0,
+        "reports_awaiting_review": db.scalar(
+            select(func.count(m.InterviewSession.id)).where(
+                m.InterviewSession.application_id.in_(application_ids or ["__none__"]),
+                m.InterviewSession.status == "AWAITING_REVIEW",
             )
         )
         or 0,

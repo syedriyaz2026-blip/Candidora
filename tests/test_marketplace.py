@@ -83,7 +83,15 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
         json={"decision": "PUBLISHED", "note": "Verified agency listing"},
     )
     assert decision.status_code == 200
-    assert client.get("/api/public/jobs").json()["total"] == 1
+    public_listing = client.get("/api/public/jobs")
+    assert public_listing.status_code == 200
+    assert public_listing.json()["total"] == 1
+    assert public_listing.json()["items"][0]["canonical_path"].endswith(f"-{job_id}")
+    assert "agency" not in public_listing.json()["items"][0]
+    public_detail = client.get(f"/api/public/jobs/{job_id}")
+    assert public_detail.status_code == 200
+    assert public_detail.json()["id"] == job_id
+    assert "similar_jobs" in public_detail.json()
 
     candidate = client.post(
         "/api/auth/register",

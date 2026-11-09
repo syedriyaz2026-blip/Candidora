@@ -672,7 +672,11 @@ def dashboard(days: int = Query(default=7, ge=1, le=90), user=Depends(current_us
     }
 
 
-@router.get("/agency/dashboard")
+# ``/api/agency/dashboard`` is owned by the completion-focused agency portal
+# router.  Retain this older projection only as an explicitly named internal
+# compatibility endpoint; duplicate paths previously made the selected
+# implementation depend on router registration order.
+@router.get("/agency/dashboard/legacy", include_in_schema=False)
 def agency_dashboard(user=Depends(current_user), db=Depends(get_db)):
     if (
         user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")

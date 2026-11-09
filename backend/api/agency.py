@@ -190,7 +190,10 @@ def agency_job_query(agency_id, q="", status=None):
     return statement
 
 
-@router.get("/public/jobs")
+# The SEO/public router owns ``/api/public/jobs``.  Keep the legacy agency
+# projection available under an explicit namespace so it cannot shadow the
+# canonical public contract or generate duplicate OpenAPI operation IDs.
+@router.get("/agency/public/jobs", include_in_schema=False)
 def public_jobs(
     q: str = "",
     location: str = "",
@@ -226,7 +229,7 @@ def public_jobs(
     return {"items": [agency_job_view(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
-@router.get("/public/jobs/{job_id}")
+@router.get("/agency/public/jobs/{job_id}", include_in_schema=False)
 def public_job(job_id: str, db=Depends(get_db)):
     job = db.scalar(
         select(m.Job).where(
