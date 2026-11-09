@@ -57,14 +57,21 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_jobs_approval_status", table_name="jobs")
-    with op.batch_alter_table("jobs") as batch:
-        batch.drop_constraint("fk_jobs_agency_id", type_="foreignkey")
-    op.drop_index("ix_jobs_agency_id", table_name="jobs")
-    op.drop_column("jobs", "agency_id")
-    op.drop_column("jobs", "published_at")
-    op.drop_column("jobs", "approval_status")
-    op.drop_column("jobs", "posting_type")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    job_indexes = {index["name"] for index in inspector.get_indexes("jobs")}
+    if "ix_jobs_approval_status" in job_indexes:
+        op.drop_index("ix_jobs_approval_status", table_name="jobs")
+    if bind.dialect.name != "sqlite" and "fk_jobs_agency_id" in {
+        fk.get("name") for fk in inspector.get_foreign_keys("jobs")
+    }:
+        op.drop_constraint("fk_jobs_agency_id", "jobs", type_="foreignkey")
+    if "ix_jobs_agency_id" in job_indexes:
+        op.drop_index("ix_jobs_agency_id", table_name="jobs")
+    job_columns = {column["name"] for column in inspector.get_columns("jobs")}
+    for column_name in ("agency_id", "published_at", "approval_status", "posting_type"):
+        if column_name in job_columns:
+            op.drop_column("jobs", column_name)
     op.drop_table("agency_members")
     op.drop_table("agencies")
     op.drop_index("ix_users_agency_status", table_name="users")

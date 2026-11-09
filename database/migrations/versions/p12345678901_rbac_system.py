@@ -492,6 +492,14 @@ def downgrade():
             batch_op.drop_index("ix_agency_members_role_id")
             batch_op.drop_column("role_id")
     else:
+        inspector = sa.inspect(op.get_bind())
+        for table_name, columns in {
+            "users": {"primary_role_id", "organization_id"},
+            "agency_members": {"role_id"},
+        }.items():
+            for foreign_key in inspector.get_foreign_keys(table_name):
+                if foreign_key.get("name") and columns.intersection(foreign_key.get("constrained_columns", [])):
+                    op.drop_constraint(foreign_key["name"], table_name, type_="foreignkey")
         op.drop_column("users", "primary_role_id")
         op.drop_column("users", "organization_id")
         op.drop_column("agency_members", "role_id")

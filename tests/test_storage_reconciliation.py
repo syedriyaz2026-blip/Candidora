@@ -43,5 +43,6 @@ def test_reconcile_backfills_only_referenced_readable_objects(db, user):
 def test_reconcile_reports_unknown_objects_without_claiming_them(db):
     storage.put("operator-review.bin", b"not linked to a record")
     result = reconcile(db, apply=True)
-    assert result["orphaned"] == ["operator-review.bin"]
+    assert "operator-review.bin" in result["orphaned"]
     assert result["registered"] == []
+    assert db.scalar(m.StorageManifest.__table__.select().where(m.StorageManifest.storage_key == "operator-review.bin")) is None

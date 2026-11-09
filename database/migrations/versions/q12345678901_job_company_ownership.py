@@ -26,8 +26,13 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_jobs_organization_id", table_name="jobs")
     bind = op.get_bind()
-    if bind.dialect.name != "sqlite":
+    inspector = inspect(bind)
+    if "ix_jobs_organization_id" in {index["name"] for index in inspector.get_indexes("jobs")}:
+        op.drop_index("ix_jobs_organization_id", table_name="jobs")
+    if bind.dialect.name != "sqlite" and "fk_jobs_organization_id" in {
+        fk.get("name") for fk in inspector.get_foreign_keys("jobs")
+    }:
         op.drop_constraint("fk_jobs_organization_id", "jobs", type_="foreignkey")
-    op.drop_column("jobs", "organization_id")
+    if "organization_id" in {column["name"] for column in inspector.get_columns("jobs")}:
+        op.drop_column("jobs", "organization_id")

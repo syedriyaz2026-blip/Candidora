@@ -85,3 +85,16 @@ def test_admin_workflow_configuration_is_role_protected(client, db, user):
         client.post(f"/api/admin/workflows/{created.json()['id']}/decision", json={"status": "ACTIVATE"}).status_code
         == 200
     )
+
+
+def test_platform_operations_role_uses_workflow_domain_permissions(client, db, user):
+    from backend.rbac import assign_role_to_user
+
+    assign_role_to_user(db, user["id"], "platform_operations_admin", is_primary=True)
+    db.commit()
+    assert client.get("/api/admin/workflows").status_code == 200
+    created = client.post(
+        "/api/admin/workflows",
+        json={"name": "Operations reminder", "trigger": "job_published", "definition": {"steps": []}, "policy": {}},
+    )
+    assert created.status_code == 201, created.text

@@ -1,4 +1,4 @@
-"""Read-only comparison of object storage with database references."""
+"""Compare object storage with database references and optionally backfill manifests."""
 
 import argparse
 import json

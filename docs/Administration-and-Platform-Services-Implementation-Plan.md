@@ -16,8 +16,10 @@ those primitives. The implementation therefore uses additive slices:
    preferences, consent records, retention policy, and operations controls.
 3. **Runtime evidence:** login-failure events, worker timestamps/heartbeats,
    idempotent usage accounting, workflow review metadata, and health counters.
-4. **Operator experience:** a role-aware platform control center and API client
-   methods, while leaving legacy Operations routes available during extraction.
+4. **Operator experience:** a role-aware platform control center, dedicated
+   security/operations/privacy/workflow/usage/storage workspaces, and API
+   client methods, while leaving legacy Operations routes available during
+   compatibility migration.
 5. **Verification:** focused tests, existing regression tests, TypeScript
    typecheck, Python compilation/lint, forward MySQL migration/drift checks,
    and migration-graph review. The destructive legacy rollback rehearsal is
@@ -30,13 +32,14 @@ those primitives. The implementation therefore uses additive slices:
 
 | Slice | Repository changes | Acceptance evidence |
 |---|---|---|
-| Role separation and scopes | `backend/rbac.py`, `backend/security.py`, `backend/api/admin.py` | New role and permission definitions; platform endpoints use `require_permission`; role escalation tests retained. |
+| Role separation and scopes | `backend/rbac.py`, `backend/security.py`, `backend/api/admin.py`, legacy operations/billing routes | New role and permission definitions; platform endpoints and compatibility routes use domain permissions; role escalation tests retained. |
 | Lifecycle governance | `backend/models.py`, `backend/api/platform_admin.py` | Transition maps reject invalid transitions; suspension/deactivation revokes sessions; owner self-approval is rejected. |
 | Audit/security evidence | `backend/security.py`, `backend/platform_governance.py`, new models/routes | Hash-chain integrity endpoints; append-only security resolutions; failed login event recording. |
 | Billing/metering | `backend/platform_governance.py`, `backend/subscription_service.py`, `backend/api/billing.py` | Unique subscriber/idempotency key; duplicate usage request returns `duplicate=true`; unlimited plans handle `-1`. |
 | Operations | `backend/models.py`, `workers/runner.py`, `backend/api/platform_admin.py` | Task start/completion/heartbeat metadata; retry/cancel endpoints; queue and service health summaries. |
 | Privacy/retention | `backend/api/platform_admin.py`, existing retention/legal-hold routes | Purpose/data-category consent and revocation events; policy upsert; existing legal-hold protections retained. |
-| Frontend | `frontend/src/pages/PlatformAdministration.tsx`, `frontend/src/App.tsx`, `frontend/src/api.ts` | New `/admin/platform` page; role-aware navigation; TypeScript build passes. |
+| Frontend | `frontend/src/pages/PlatformAdministration.tsx`, `frontend/src/pages/PlatformModules.tsx`, `frontend/src/App.tsx`, `frontend/src/api.ts` | New `/admin/platform` page and dedicated governance workspaces; role-aware module links; TypeScript build passes. |
+| Storage reconciliation | `backend/storage.py`, `backend/storage_manifest.py`, `backend/api/platform_admin.py`, `scripts/reconcile_storage.py` | Provider-neutral inventory, dry-run report, safe referenced-object backfill, unknown-object preservation, and regression coverage. |
 
 ## Audit of the existing implementation
 
@@ -63,8 +66,14 @@ those primitives. The implementation therefore uses additive slices:
 - tenant-owned/versioned webhooks, provider-neutral SMS/push delivery with
   receipts, storage ownership manifests, and multi-category retention sweeps
   are now implemented;
+- legacy storage references can be reconciled through an auditable dry-run/apply
+  path without deleting or auto-claiming unknown objects;
+- legacy analytics, workflow, and billing administration routes now enforce
+  their domain permissions, so platform roles can use their intended modules
+  without receiving unrelated access;
 - the worker records timestamps needed for long-running-job inspection;
-- platform operators have a dedicated frontend entry point.
+- platform operators have a dedicated frontend entry point and focused module
+  workspaces.
 
 ### Remaining risks and planned next increments
 
@@ -72,14 +81,15 @@ those primitives. The implementation therefore uses additive slices:
 |---|---|---|
 | P0 release gate | Run Alembic migration and clean MySQL/Redis/Celery/Nginx deployment | Hosted-service startup and deployment evidence are external; the local MySQL migration rehearsal is part of this repository verification. |
 | P0 release gate | Integrate and verify a payment provider | Provider credentials and webhook events are external state. |
-| P1 | Extract Operations into dedicated frontend modules | Compatibility UI is still large; extraction should be incremental to avoid route regressions. |
-| P1 | Reconcile legacy/unmanifested storage objects | New upload paths register ownership/category; existing historical keys need an operator-approved import mapping. |
+| P1 | Resolve unknown/unreadable storage findings | The reconciliation tool safely preserves objects that lack an authoritative database reference or cannot be decrypted; operator mapping or approved cleanup is required for those findings. |
+| P2 | Complete remaining compatibility-route UI extraction | New focused workspaces cover the governance domains; the older Operations/Admin shells remain for unrelated legacy features and can be retired incrementally. |
 | P2 | Configure live SMS/push and backup/alert providers | The repository contains adapters and evidence fields, but no provider account or secret can be inferred locally. |
 
 ## Release checklist
 
 - [x] Formal requirements and traceability added.
 - [x] Focused governance tests added.
+- [x] Storage reconciliation and dedicated platform module workspaces implemented and verified locally.
 - [x] Python modules compile.
 - [x] Frontend TypeScript typecheck passes.
 - [ ] Run `alembic upgrade head` against the hosted clean MySQL instance (the isolated local MySQL migration rehearsal is automated by `scripts/check-migrations.py`).
