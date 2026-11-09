@@ -1259,7 +1259,7 @@ def save_settings(data: Preferences, user=Depends(current_user), db=Depends(get_
     if not row:
         row = m.SystemSetting(user_id=user.id, key="preferences")
         db.add(row)
-    row.value = data.model_dump()
+    row.value = data.model_dump(exclude_unset=True)
     if not data.email_notifications:
         row.value.pop("email_notifications", None)
     for key in ("quiet_hours_start", "quiet_hours_end"):

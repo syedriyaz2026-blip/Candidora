@@ -68,7 +68,6 @@ INDEXES = (
     ("ix_security_events_resolution_status", "security_events", ("resolution_status",)),
     ("ix_security_events_severity", "security_events", ("severity",)),
     ("ix_usage_events_created_at", "usage_events", ("created_at",)),
-    ("ix_offer_approvals_created_at", "offer_approvals", ("created_at",)),
 )
 
 
@@ -79,6 +78,14 @@ def _set_json_defaults():
     for table, columns in JSON_OBJECT_COLUMNS.items():
         for column in columns:
             op.execute(sa.text(f"UPDATE {table} SET {column} = '{{}}' WHERE {column} IS NULL"))
+
+
+def _drop_index_if_exists(name, table):
+    """Keep downgrade safe when a prior repair already removed an index."""
+    bind = op.get_bind()
+    existing = {index["name"] for index in sa.inspect(bind).get_indexes(table)}
+    if name in existing:
+        op.drop_index(name, table_name=table)
 
 
 def upgrade():
@@ -123,6 +130,7 @@ def upgrade():
     op.create_index("ix_offer_approvals_requested_by", "offer_approvals", ["requested_by"], unique=False)
     op.create_index("ix_offer_approvals_approver_user_id", "offer_approvals", ["approver_user_id"], unique=False)
     op.create_index("ix_offer_approvals_org_status", "offer_approvals", ["organization_id", "status"], unique=False)
+    op.create_index("ix_offer_approvals_created_at", "offer_approvals", ["created_at"], unique=False)
     _set_json_defaults()
     for table, columns in JSON_LIST_COLUMNS.items():
         with op.batch_alter_table(table) as batch:
@@ -137,8 +145,9 @@ def upgrade():
 
 
 def downgrade():
+    _drop_index_if_exists("ix_offer_approvals_created_at", "offer_approvals")
     for name, table, _ in reversed(INDEXES):
-        op.drop_index(name, table_name=table)
+        _drop_index_if_exists(name, table)
     for table, columns in JSON_OBJECT_COLUMNS.items():
         with op.batch_alter_table(table) as batch:
             for column in columns:

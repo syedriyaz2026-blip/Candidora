@@ -33,8 +33,8 @@ Completed hardening in the current branch:
 Remaining hardening:
 
 - Add concurrency tests around share acceptance, max-submission limits, and duplicate application creation.
-- Add scheduled agency removal and contract-expiry revocation jobs.
-- Finish dedicated Company “Agency Partners” and agency “Assigned Jobs” screens.
+- Scheduled agency removal and contract-expiry revocation are now handled by the scheduler tick; add production worker monitoring and race tests.
+- Company “Agency Partners” and agency share/assignment controls are now available in the workspace UI; richer agency-directory selection remains a UX improvement.
 
 ## Phase 2 — typed company identity and authorization
 
@@ -42,7 +42,7 @@ Deliverables:
 
 - Normalize legal identity, brand identity, office, location, department, position, public benefits, policy, statutory, payroll, banking, and vendor domains.
 - Add typed public/internal serializers with field-level redaction.
-- Replace broad company route guards with resource/action/scope dependencies.
+- Replace the remaining broad company route guards with resource/action/scope dependencies; the main job and employee query/mutation paths now use fail-closed scoped predicates.
 - Enforce organization, department, location, assigned-job, and assigned-employee scopes in query builders.
 
 Exit criteria:
@@ -57,7 +57,7 @@ Deliverables:
 
 - Typed job requirements and versioned job snapshots.
 - Pipeline stage owners, SLAs, reminders, rejection reasons, rollback permissions, and notifications.
-- Structured scorecards, conflict declarations, and configurable recommendation rules.
+- Structured scorecards, conflict declarations, independently assigned reviewers, blind in-progress feedback, duplicate-review protection, and configurable unanimous/majority panel aggregation.
 - Offer draft, recruiter approval, manager approval, finance compensation approval, HR approval, send, acceptance, decline, correction, and expiry states.
 
 Exit criteria:
@@ -83,10 +83,10 @@ Exit criteria:
 
 Deliverables:
 
-- Unified workforce calendar and complete leave/attendance state model.
+- Tenant-scoped unified workforce calendar endpoint and complete leave/attendance state model.
 - Payroll state machine, validation gate, immutable input snapshots, approval history, authorized reopen, and recalculation audit.
 - Statutory filing lifecycle, immutable snapshots, reconciliation, restricted credentials, and correction workflow.
-- Modular Company/HR navigation and a unified KPI dashboard.
+- Company dashboard recruitment metrics and modular agency/offer/interview controls are implemented; the final unified HR KPI surface remains.
 
 Exit criteria:
 

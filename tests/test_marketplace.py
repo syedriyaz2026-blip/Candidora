@@ -129,13 +129,21 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
                     "position": 1,
                     "name": "Recruiter screen",
                     "interview_type": "RECRUITER_SCREEN",
-                    "config": {"human_review": True},
+                    "config": {
+                        "human_review": True,
+                        "reviewer_user_ids": [db.scalar(select(m.User).where(m.User.email == "agency@example.com")).id],
+                        "scorecard": ["communication"],
+                    },
                 },
                 {
                     "position": 2,
                     "name": "Technical task",
                     "interview_type": "CODING_TASK",
-                    "config": {"human_review": True},
+                    "config": {
+                        "human_review": True,
+                        "reviewer_user_ids": [db.scalar(select(m.User).where(m.User.email == "agency@example.com")).id],
+                        "scorecard": ["technical_depth"],
+                    },
                 },
             ]
         },
@@ -196,6 +204,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
             "reason": "Screen completed successfully",
             "feedback": "Strong communication and relevant experience.",
             "score": 82,
+            "scorecard": {"communication": "Strong"},
         },
     )
     assert review.status_code == 200 and review.json()["next_session"] is not None
@@ -279,6 +288,7 @@ def test_agency_review_public_board_and_candidate_application(client, db, monkey
             "reason": "Technical assessment passed.",
             "feedback": "Strong implementation and explanation.",
             "score": 91,
+            "scorecard": {"technical_depth": "Strong"},
         },
     )
     assert final_review.status_code == 200 and final_review.json()["next_session"] is None

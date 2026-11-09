@@ -140,3 +140,92 @@ def test_agency_can_post_for_company_only_after_contract_approval(client, db):
     )
     assert posting.status_code == 201, posting.text
     assert posting.json()["organization_id"] == organization.id
+
+
+def test_company_can_complete_an_independent_interview_panel_review(client, db):
+    registered = client.post(
+        "/api/auth/register",
+        json={
+            "email": "panel-company@example.com",
+            "name": "Panel Company",
+            "password": "Panel-company-password-31415!",
+            "account_type": "company",
+            "organization_name": "Panel Company Ltd",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    client.headers["X-CSRF-Token"] = registered.json()["csrf"]
+    company_user = db.scalar(select(m.User).where(m.User.email == "panel-company@example.com"))
+    organization = db.get(m.Organization, company_user.organization_id)
+    organization.status = "VERIFIED"
+    db.commit()
+
+    created = client.post(
+        "/api/company/jobs",
+        json={
+            "title": "Panel Backend Engineer",
+            "company": organization.name,
+            "description": "Build reliable Python APIs for the independent panel review test.",
+            "url": "https://panel.example/jobs/backend",
+        },
+    )
+    assert created.status_code == 201, created.text
+    job = db.get(m.Job, created.json()["id"])
+    candidate = m.User(
+        email="panel-candidate@example.com",
+        name="Panel Candidate",
+        password_hash="fixture",
+        account_type="candidate",
+    )
+    role = m.Role(user_id=company_user.id, name="Backend Engineer")
+    db.add_all([candidate, role])
+    db.flush()
+    application = m.Application(
+        user_id=candidate.id,
+        job_id=job.id,
+        role_id=role.id,
+        status="INTERVIEW",
+        applied_at=m.utcnow(),
+    )
+    db.add(application)
+    db.flush()
+    round_row = m.InterviewRound(
+        job_id=job.id,
+        position=1,
+        name="Company panel",
+        interview_type="HUMAN_INTERVIEW",
+        config={
+            "reviewer_user_ids": [company_user.id],
+            "decision_rule": "UNANIMOUS_PASS",
+            "scorecard": ["technical_depth"],
+        },
+    )
+    db.add(round_row)
+    db.flush()
+    session = m.InterviewSession(
+        application_id=application.id,
+        round_id=round_row.id,
+        session_key="panel-session-key",
+        status="AWAITING_REVIEW",
+        evidence={"completed": True, "responses": {"q1": "answer"}},
+        result={},
+    )
+    db.add(session)
+    db.commit()
+
+    listed = client.get("/api/company/applications")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["interview"]["status"] == "AWAITING_REVIEW"
+    review = client.post(
+        f"/api/company/applications/{application.id}/interviews/{session.id}/review",
+        json={
+            "decision": "PASS",
+            "reason": "Panel evidence is sufficient",
+            "feedback": "Strong technical depth",
+            "score": 90,
+            "scorecard": {"technical_depth": "Strong"},
+        },
+    )
+    assert review.status_code == 200, review.text
+    assert review.json()["panel"]["complete"] is True
+    assert review.json()["application_status"] == "INTERVIEW_APPROVED"

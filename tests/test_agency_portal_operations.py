@@ -217,3 +217,51 @@ def test_expired_message_retention_is_redacted_but_legal_hold_is_preserved(clien
     assert message.id in redacted
     assert message.body.startswith("[message content redacted")
     assert message.attachments == []
+
+
+def test_scheduler_expires_contract_bound_agency_access(client, db, user, role):
+    from scheduler.service import expire_agency_authorizations
+
+    company_user, company_password, organization, agency, agency_user, _ = setup_company_agency(client, db, user)
+    login(client, company_user.email, company_password)
+    contract = client.post(
+        "/api/company/client-contracts",
+        json={
+            "agency_id": agency.id,
+            "title": "Expiring scheduler contract",
+            "contract_type": "contingency",
+            "start_date": "2026-01-01T00:00:00+05:30",
+            "end_date": "2026-12-31T00:00:00+05:30",
+            "fee_type": "FIXED",
+            "fixed_placement_fee": 1000,
+        },
+    )
+    assert contract.status_code == 201, contract.text
+    contract_id = contract.json()["id"]
+    assert client.post(f"/api/company/client-contracts/{contract_id}/approve").status_code == 200
+    job = client.post(
+        "/api/company/jobs",
+        json={
+            "title": "Scheduler access job",
+            "company": organization.name,
+            "description": "A sufficiently detailed scheduler test job for access expiry.",
+            "url": "https://scheduler.example/jobs/access",
+            "hiring_mode": "AGENCY_ONLY",
+        },
+    )
+    assert job.status_code == 201, job.text
+    share = client.post(
+        f"/api/company/jobs/{job.json()['id']}/agency-shares",
+        json={"agency_id": agency.id, "contract_id": contract_id},
+    )
+    assert share.status_code == 201, share.text
+    contract_row = db.get(m.ClientContract, contract_id)
+    contract_row.end_date = m.utcnow() - timedelta(minutes=1)
+    db.commit()
+
+    result = expire_agency_authorizations(db, m.utcnow())
+    db.expire_all()
+    assert result == {"contracts_expired": 1, "shares_expired": 1}
+    assert db.get(m.ClientContract, contract_id).status == "EXPIRED"
+    assert db.get(m.AgencyJobShare, share.json()["id"]).status == "EXPIRED"
+    assert expire_agency_authorizations(db, m.utcnow()) == {"contracts_expired": 0, "shares_expired": 0}
