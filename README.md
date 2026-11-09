@@ -94,4 +94,4 @@ Browser tests require the application and demo account running. The database fix
 
 ## Documentation
 
-[Architecture](docs/Architecture.md) · [Scaling plan](docs/Scaling.md) · [Database](docs/Database.md) · [API](docs/API.md) · [Setup](docs/Setup.md) · [Configuration](docs/Configuration.md) · [Scheduler](docs/Scheduler.md) · [Source adapters](docs/SourceAdapters.md) · [Security](docs/Security.md) · [Testing](docs/Testing.md) · [Deployment](docs/Deployment.md) · [Troubleshooting](docs/Troubleshooting.md)
+[Architecture](docs/Architecture.md) · [Scaling plan](docs/Scaling.md) · [Database](docs/Database.md) · [API](docs/API.md) · [Complete requirements traceability](docs/roadmap/Complete-Platform-Requirements-Traceability.md) · [Setup](docs/Setup.md) · [Configuration](docs/Configuration.md) · [Scheduler](docs/Scheduler.md) · [Source adapters](docs/SourceAdapters.md) · [Security](docs/Security.md) · [Testing](docs/Testing.md) · [Deployment](docs/Deployment.md) · [Troubleshooting](docs/Troubleshooting.md)

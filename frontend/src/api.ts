@@ -181,6 +181,11 @@ export const adminApi = {
   updateWorkflow: (workflowId: string, data: unknown) => send(`/admin/workflows/${workflowId}`, data, "PUT"),
   decideWorkflow: (workflowId: string, status: "ACTIVATE" | "PAUSE" | "RETIRE") =>
     send(`/admin/workflows/${workflowId}/decision`, { status }),
+  listLeads: (params?: { status?: string; lead_type?: string; search?: string; page?: number; page_size?: number }) =>
+    api(withQuery("/admin/leads", params)),
+  getLeadSummary: () => api("/admin/leads/summary"),
+  updateLead: (leadId: string, data: unknown) => api(`/admin/leads/${leadId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  addLeadActivity: (leadId: string, data: unknown) => send(`/admin/leads/${leadId}/activities`, data),
 };
 
 export function workflowDefinitionPayload(workflow: {

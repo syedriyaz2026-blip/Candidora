@@ -24862,7 +24862,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MarketingLeadInput"
+                "$ref": "#/components/schemas/MarketingLeadCreate"
               }
             }
           },
@@ -25801,6 +25801,324 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/leads": {
+      "get": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "List Leads",
+        "operationId": "list_leads_api_admin_leads_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "lead_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lead Type"
+            }
+          },
+          {
+            "name": "assigned_to_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assigned To User Id"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 160
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/leads/summary": {
+      "get": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "Lead Summary",
+        "operationId": "lead_summary_api_admin_leads_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/leads/{lead_id}": {
+      "get": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "Get Lead",
+        "operationId": "get_lead_api_admin_leads__lead_id__get",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Lead Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "Update Lead",
+        "operationId": "update_lead_api_admin_leads__lead_id__patch",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Lead Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketingLeadUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/leads/{lead_id}/activities": {
+      "post": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "Add Lead Activity",
+        "operationId": "add_lead_activity_api_admin_leads__lead_id__activities_post",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Lead Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketingLeadActivityCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Lead CRM"
+        ],
+        "summary": "List Lead Activities",
+        "operationId": "list_lead_activities_api_admin_leads__lead_id__activities_get",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Lead Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -33972,7 +34290,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File"
           }
         },
@@ -37294,12 +37612,91 @@
         ],
         "title": "ManualReviewRequest"
       },
-      "MarketingLeadInput": {
+      "MarketingLeadActivityCreate": {
+        "properties": {
+          "activity_type": {
+            "type": "string",
+            "enum": [
+              "CALL",
+              "EMAIL",
+              "MEETING",
+              "NOTE",
+              "FOLLOW_UP",
+              "STATUS_CHANGE"
+            ],
+            "title": "Activity Type"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Note"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "activity_type",
+          "note"
+        ],
+        "title": "MarketingLeadActivityCreate"
+      },
+      "MarketingLeadCreate": {
         "properties": {
           "email": {
             "type": "string",
             "format": "email",
             "title": "Email"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Name",
+            "default": ""
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Phone",
+            "default": ""
+          },
+          "company_name": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Company Name",
+            "default": ""
+          },
+          "job_title": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Job Title",
+            "default": ""
+          },
+          "lead_type": {
+            "type": "string",
+            "enum": [
+              "CANDIDATE",
+              "COMPANY",
+              "AGENCY",
+              "HR",
+              "PAYROLL",
+              "COMPLIANCE",
+              "GENERAL"
+            ],
+            "title": "Lead Type",
+            "default": "GENERAL"
           },
           "interested_in": {
             "type": "string",
@@ -37312,13 +37709,130 @@
             "maxLength": 200,
             "title": "Source",
             "default": "/"
+          },
+          "campaign": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Campaign",
+            "default": ""
+          },
+          "landing_path": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Landing Path",
+            "default": "/"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 5000,
+            "title": "Message",
+            "default": ""
+          },
+          "consent": {
+            "type": "boolean",
+            "title": "Consent",
+            "default": false
+          },
+          "consent_version": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Consent Version",
+            "default": "website-v1"
+          },
+          "website": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Website",
+            "default": ""
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "email"
         ],
-        "title": "MarketingLeadInput"
+        "title": "MarketingLeadCreate"
+      },
+      "MarketingLeadUpdate": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "NEW",
+                  "CONTACTED",
+                  "QUALIFIED",
+                  "PROPOSAL",
+                  "WON",
+                  "LOST",
+                  "NURTURE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "assigned_to_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned To User Id"
+          },
+          "next_follow_up_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Follow Up At"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 3000,
+            "title": "Note",
+            "default": ""
+          },
+          "converted_entity_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converted Entity Type"
+          },
+          "converted_entity_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converted Entity Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MarketingLeadUpdate"
       },
       "MessagingControlInput": {
         "properties": {
@@ -40736,13 +41250,6 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",

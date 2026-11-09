@@ -14,6 +14,8 @@ Authentication returns `{user, csrf}` and sets an HTTP-only SameSite=Strict cook
 | `/api/connections` | encrypted SMTP credentials, Gmail/Outlook OAuth start/callback, provider availability, authentication tests, disconnect |
 | `/api/jobs` | paginated filtered listing, import, details, public role-mailbox suggestions, ignore toggle |
 | `/api/public/jobs` | canonical SEO-safe public job listing and detail projection (including slug-plus-ID links) |
+| `/api/public/marketing-leads` | consent-required, rate-limited website lead capture with bounded, non-sensitive fields |
+| `/api/admin/leads` | permissioned CRM lead listing, summary, status/assignment/follow-up updates, and append-only activities |
 | `/api/matching` | get/save seven weights totaling 100 |
 | `/api/matches/{role_id}/recalculate` | recalculate existing jobs |
 | `/api/applications` | shortlist, prepare, evidence-backed status updates and history |

@@ -268,20 +268,43 @@ function AboutPage() {
 function ContactPage() {
   const meta = pageMeta.contact;
   const [sent, setSent] = useState(false);
-  const email = siteConfig.contactEmail;
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const audience = String(form.get("audience") || "general");
-    const message = String(form.get("message") || "");
+    const leadType = ({ company: "COMPANY", agency: "AGENCY", candidate: "CANDIDATE", hr: "HR", general: "GENERAL" } as Record<string, string>)[audience] || "GENERAL";
     const contactEvent = audience === "company" ? "company_contact_click" : audience === "agency" ? "agency_contact_click" : "contact_form_submission";
     trackMarketingEvent(contactEvent, { audience });
-    if (email) {
-      window.location.href = `${contactHref("Candidora enquiry")}\u0026body=${encodeURIComponent(message)}`;
+    setSubmitting(true);
+    setError("");
+    try {
+      await api("/public/marketing-leads", {
+        method: "POST",
+        body: JSON.stringify({
+          email: String(form.get("email") || ""),
+          name: String(form.get("name") || ""),
+          phone: String(form.get("phone") || ""),
+          company_name: String(form.get("company_name") || ""),
+          lead_type: leadType,
+          interested_in: audience,
+          source: "website-contact",
+          landing_path: typeof window === "undefined" ? "/contact" : window.location.pathname,
+          message: String(form.get("message") || ""),
+          consent: form.get("consent") === "on",
+        }),
+      });
       setSent(true);
+      formElement.reset();
+    } catch (submissionError) {
+      setError(submissionError instanceof Error ? submissionError.message : "We could not record your request. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
-  return <MarketingLayout><SEO {...meta} structuredData={webPageSchema({ name: meta.title, description: meta.description, path: meta.path, type: "ContactPage" })} /><section className="marketing-container marketing-inner-hero"><span className="eyebrow">LET’S TALK</span><h1>Bring us the workflow you want to make clearer.</h1><p>Tell us whether you are exploring candidate tools, recruitment operations, agency collaboration, or HR and payroll workflows.</p>{email ? <a className="button primary marketing-cta" href={contactHref()} onClick={() => trackMarketingEvent("company_contact_click", { audience: "general" })}>Email Candidora <Mail size={16} /></a> : <p className="marketing-config-note">Contact details are configured by the production deployment.</p>}</section><section className="marketing-container contact-grid"><article className="marketing-card"><Mail className="marketing-icon" /><h2>Send a message</h2><form className="marketing-contact-form" onSubmit={submit}><label htmlFor="contact-audience">I’m asking about</label><select id="contact-audience" name="audience" defaultValue="general"><option value="general">Getting started</option><option value="company">Company or HR workflows</option><option value="agency">Agency partnerships</option><option value="candidate">Candidate workspace</option></select><label htmlFor="contact-message">Message</label><textarea id="contact-message" name="message" required minLength={10} rows={5} placeholder="Tell us what you want to make clearer." />{sent && <p className="form-success" role="status">Your email draft is ready.</p>}<button className="button primary" type="submit" disabled={!email}>Open email draft <ArrowUpRight size={15} /></button></form></article><article className="marketing-card"><Building2 className="marketing-icon" /><h2>Company and HR teams</h2><p>Share the size of your team and the workflow you want to connect so we can point you in the right direction.</p></article><article className="marketing-card"><UsersRound className="marketing-icon" /><h2>Agency partnerships</h2><p>Tell us how your recruiters source, submit, and coordinate today. We will start from that reality.</p></article></section></MarketingLayout>;
+  return <MarketingLayout><SEO {...meta} structuredData={webPageSchema({ name: meta.title, description: meta.description, path: meta.path, type: "ContactPage" })} /><section className="marketing-container marketing-inner-hero"><span className="eyebrow">LET’S TALK</span><h1>Bring us the workflow you want to make clearer.</h1><p>Tell us whether you are exploring candidate tools, recruitment operations, agency collaboration, or HR and payroll workflows.</p>{siteConfig.contactEmail && <a className="button secondary marketing-cta" href={contactHref()} onClick={() => trackMarketingEvent("company_contact_click", { audience: "general" })}>Email Candidora <Mail size={16} /></a>}</section><section className="marketing-container contact-grid"><article className="marketing-card"><Mail className="marketing-icon" /><h2>Send a message</h2><form className="marketing-contact-form" onSubmit={(event) => void submit(event)}><label htmlFor="contact-name">Name</label><input id="contact-name" name="name" required maxLength={160} autoComplete="name" /><label htmlFor="contact-email">Work or personal email</label><input id="contact-email" name="email" type="email" required maxLength={254} autoComplete="email" /><label htmlFor="contact-phone">Phone (optional)</label><input id="contact-phone" name="phone" maxLength={40} autoComplete="tel" /><label htmlFor="contact-company">Company (optional)</label><input id="contact-company" name="company_name" maxLength={160} autoComplete="organization" /><label htmlFor="contact-audience">I’m asking about</label><select id="contact-audience" name="audience" defaultValue="general"><option value="general">Getting started</option><option value="company">Company hiring and HR workflows</option><option value="agency">Agency partnerships</option><option value="candidate">Candidate workspace</option><option value="hr">Payroll and compliance</option></select><label htmlFor="contact-message">Message</label><textarea id="contact-message" name="message" required minLength={10} rows={5} placeholder="Tell us what you want to make clearer." /><label className="marketing-consent-check"><input name="consent" type="checkbox" required /> I agree that Candidora may use these details to respond to this request.</label>{error && <p className="error-box" role="alert">{error}</p>}{sent && <p className="form-success" role="status">Thanks — your request is recorded and our team can follow up.</p>}<button className="button primary" type="submit" disabled={submitting}>{submitting ? "Sending…" : "Send request"} <ArrowUpRight size={15} /></button></form></article><article className="marketing-card"><Building2 className="marketing-icon" /><h2>Company and HR teams</h2><p>Share the size of your team and the workflow you want to connect so we can point you in the right direction.</p></article><article className="marketing-card"><UsersRound className="marketing-icon" /><h2>Agency partnerships</h2><p>Tell us how your recruiters source, submit, and coordinate today. We will start from that reality.</p></article></section></MarketingLayout>;
 }
 
 function ResourcesPage() {

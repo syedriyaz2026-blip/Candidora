@@ -1799,6 +1799,52 @@ class CareerAdviceInput(Input):
     resume_id: str | None = None
 
 
+class MarketingLeadCreate(Input):
+    email: EmailStr
+    name: str = Field(default="", max_length=160)
+    phone: str = Field(default="", max_length=40)
+    company_name: str = Field(default="", max_length=160)
+    job_title: str = Field(default="", max_length=160)
+    lead_type: Literal["CANDIDATE", "COMPANY", "AGENCY", "HR", "PAYROLL", "COMPLIANCE", "GENERAL"] = "GENERAL"
+    interested_in: str = Field(default="", max_length=80)
+    source: str = Field(default="/", max_length=200)
+    campaign: str = Field(default="", max_length=120)
+    landing_path: str = Field(default="/", max_length=500)
+    message: str = Field(default="", max_length=5000)
+    consent: bool = False
+    consent_version: str = Field(default="website-v1", min_length=1, max_length=40)
+    website: str = Field(default="", max_length=200)
+
+
+class MarketingLeadUpdate(Input):
+    status: Literal["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL", "WON", "LOST", "NURTURE"] | None = None
+    assigned_to_user_id: str | None = None
+    next_follow_up_at: datetime | None = None
+    note: str = Field(default="", max_length=3000)
+    converted_entity_type: str | None = Field(default=None, max_length=30)
+    converted_entity_id: str | None = Field(default=None, max_length=36)
+
+    @field_validator("next_follow_up_at")
+    @classmethod
+    def follow_up_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Follow-up time must include a timezone")
+        return value
+
+
+class MarketingLeadActivityCreate(Input):
+    activity_type: Literal["CALL", "EMAIL", "MEETING", "NOTE", "FOLLOW_UP", "STATUS_CHANGE"]
+    note: str = Field(min_length=1, max_length=3000)
+    occurred_at: datetime | None = None
+
+    @field_validator("occurred_at")
+    @classmethod
+    def activity_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Activity time must include a timezone")
+        return value
+
+
 class InternalMessageCreate(Input):
     recipient_id: str
     subject: str = Field(min_length=1, max_length=200)

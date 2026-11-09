@@ -1404,7 +1404,7 @@ export function Admin() {
   const routeTab = location.pathname.split("/")[2];
   const [tab, setTab] = useState(routeTab || "users");
   useEffect(() => {
-    if (["users", "organizations", "agencies", "audit-logs", "workflows"].includes(routeTab)) {
+    if (["users", "organizations", "agencies", "audit-logs", "workflows", "leads"].includes(routeTab)) {
       setTab(routeTab);
     }
   }, [routeTab]);
@@ -1413,6 +1413,8 @@ export function Admin() {
   const agenciesQuery = useQuery(tab === "agencies" ? "/admin/agencies" : "");
   const auditLogsQuery = useQuery(tab === "audit-logs" ? "/admin/audit-logs" : "");
   const workflowsQuery = useQuery(tab === "workflows" ? "/admin/workflows" : "");
+  const leadsQuery = useQuery(tab === "leads" ? "/admin/leads?page_size=50" : "");
+  const leadsSummaryQuery = useQuery(tab === "leads" ? "/admin/leads/summary" : "");
 
   const queries: Record<string, any> = {
     users: usersQuery,
@@ -1420,6 +1422,7 @@ export function Admin() {
     agencies: agenciesQuery,
     "audit-logs": auditLogsQuery,
     workflows: workflowsQuery,
+    leads: leadsQuery,
   };
 
   const activeQuery = queries[tab];
@@ -1450,7 +1453,7 @@ export function Admin() {
     <>
       <PageHeader
         title="Platform Administration"
-        description="Manage users, organizations, agencies, workflows, and view audit logs."
+        description="Manage users, organizations, agencies, CRM leads, workflows, and view audit logs."
       >
         {tab === "workflows" && (
           <Button onClick={() => setEditingWorkflow({ id: "", name: "", trigger: "application_created", steps: [], policy: {} })}>
@@ -1462,7 +1465,7 @@ export function Admin() {
         </Button>
       </PageHeader>
       <div className="tabs">
-        {["users", "organizations", "agencies", "audit-logs", "workflows"].map((v) => (
+        {["users", "organizations", "agencies", "leads", "audit-logs", "workflows"].map((v) => (
           <button
             key={v}
             className={tab === v ? "active capitalize" : "capitalize"}
@@ -1491,6 +1494,7 @@ export function Admin() {
                     {tab === "agencies" && <><th>Name</th><th>Owner</th><th>Status</th><th>Created</th><th>Actions</th></>}
                     {tab === "audit-logs" && <><th>Action</th><th>Actor</th><th>Target</th><th>Details</th><th>Created</th></>}
                     {tab === "workflows" && <><th>Name</th><th>Trigger</th><th>Version</th><th>Status</th><th>Steps</th><th>Created</th><th>Actions</th></>}
+                    {tab === "leads" && <><th>Lead</th><th>Type</th><th>Interest</th><th>Source</th><th>Status</th><th>Follow-up</th><th>Actions</th></>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1567,6 +1571,17 @@ export function Admin() {
                           </td>
                         </>
                       )}
+                      {tab === "leads" && (
+                        <>
+                          <td><strong>{row.name || "Unnamed"}</strong><br /><span className="muted">{row.email}{row.company_name ? ` · ${row.company_name}` : ""}</span></td>
+                          <td><Badge>{row.lead_type}</Badge></td>
+                          <td>{row.interested_in || "—"}</td>
+                          <td>{row.source || "—"}</td>
+                          <td><select aria-label={`Status for ${row.email}`} value={row.status} onChange={(event) => void act(async () => { await adminApi.updateLead(row.id, { status: event.target.value, note: `CRM status set to ${event.target.value}` }); leadsQuery.reload(); leadsSummaryQuery.reload(); }, "Lead status updated")}><option value="NEW">New</option><option value="CONTACTED">Contacted</option><option value="QUALIFIED">Qualified</option><option value="PROPOSAL">Proposal</option><option value="NURTURE">Nurture</option><option value="LOST">Lost</option></select></td>
+                          <td>{row.next_follow_up_at ? date(row.next_follow_up_at, true) : "—"}</td>
+                          <td><Button variant="ghost" busy={busy} onClick={() => void act(async () => { await adminApi.addLeadActivity(row.id, { activity_type: "NOTE", note: "Reviewed from CRM lead board" }); leadsQuery.reload(); }, "Lead activity recorded")}>Log note</Button></td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -1580,6 +1595,7 @@ title="No records yet"
           )}
         </LoadState>
       </Panel>
+      {tab === "leads" && <Panel title="Lead pipeline summary" subtitle="Consent-scoped website enquiries are stored here without resumes or application data."><div className="stat-grid">{Object.entries(leadsSummaryQuery.data?.by_status || {}).map(([status, count]) => <div className="stat-card" key={status}><span className="muted">{status.replaceAll("_", " ")}</span><strong>{String(count)}</strong></div>)}{leadsSummaryQuery.data && <div className="stat-card"><span className="muted">Unassigned</span><strong>{leadsSummaryQuery.data.unassigned}</strong></div>}</div></Panel>}
       {editingWorkflow && (
         <WorkflowBuilder
           workflow={editingWorkflow}

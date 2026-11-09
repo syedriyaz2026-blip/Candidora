@@ -367,6 +367,7 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
     { label: "Organizations", hint: "Manage organizations", path: "/admin/organizations", icon: Building2 },
     { label: "Agencies", hint: "Manage agencies", path: "/admin/agencies", icon: BriefcaseBusiness },
     { label: "Audit Logs", hint: "View system audit logs", path: "/admin/audit-logs", icon: FileText },
+    { label: "CRM Leads", hint: "Manage website enquiries", path: "/admin/leads", icon: UsersRound },
   ];
   const systemHealthItem = { label: "System Health", hint: "Monitor system health", path: "/system-health", icon: Activity };
 
@@ -644,15 +645,15 @@ export default function App() {
   const visibleNavigation = isSuperAdminUser
     ? [
         { section: "PLATFORM", items: [["/admin", "Super Admin", ShieldCheck], ["/system-health", "System health", Activity]] as const },
-        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
+        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
       ]
     : isAdminUser
     ? [
-        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
+        { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
     : isPlatformAdminUser
-    ? [{ section: "PLATFORM", items: [["/admin/platform", "Platform control center", ShieldCheck], ["/system-health", "System health", Activity]] as const }, { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const }]
+    ? [{ section: "PLATFORM", items: [["/admin/platform", "Platform control center", ShieldCheck], ["/system-health", "System health", Activity]] as const }, { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const }]
     : isAgency
     ? [
         { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
@@ -899,6 +900,7 @@ export default function App() {
               <Route path="/admin/organizations" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/agencies" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/leads" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformAdministration /></RoleGate>} />
               <Route path="/admin/platform/security" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformSecurity /></RoleGate>} />

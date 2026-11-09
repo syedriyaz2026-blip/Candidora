@@ -75,13 +75,48 @@ class Organization(Record, Base):
 
 
 class MarketingLead(Record, Base):
-    """Minimal public lead record; never store resumes or sensitive application data."""
+    """Consent-scoped CRM lead; never store resumes or sensitive application data."""
 
     __tablename__ = "marketing_leads"
+    __table_args__ = (
+        Index("ix_marketing_leads_status_created", "status", "created_at"),
+        Index("ix_marketing_leads_type_status", "lead_type", "status"),
+        Index("ix_marketing_leads_assignee_follow_up", "assigned_to_user_id", "next_follow_up_at"),
+    )
     email: Mapped[str] = mapped_column(String(254), index=True)
+    name: Mapped[str] = mapped_column(String(160), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    company_name: Mapped[str] = mapped_column(String(160), default="")
+    job_title: Mapped[str] = mapped_column(String(160), default="")
+    lead_type: Mapped[str] = mapped_column(String(30), default="GENERAL", index=True)
     interested_in: Mapped[str] = mapped_column(String(80), default="")
     source: Mapped[str] = mapped_column(String(200), default="/")
+    campaign: Mapped[str] = mapped_column(String(120), default="")
+    landing_path: Mapped[str] = mapped_column(String(500), default="/")
+    message: Mapped[str] = mapped_column(Text, default="")
     consent: Mapped[bool] = mapped_column(Boolean, default=True)
+    consent_version: Mapped[str] = mapped_column(String(40), default="website-v1")
+    status: Mapped[str] = mapped_column(String(30), default="NEW", index=True)
+    assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    next_follow_up_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    last_contacted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    converted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    converted_entity_type: Mapped[str | None] = mapped_column(String(30))
+    converted_entity_id: Mapped[str | None] = mapped_column(String(36))
+    metadata_json: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
+
+
+class MarketingLeadActivity(Record, Base):
+    """Append-only CRM activity history for a marketing lead."""
+
+    __tablename__ = "marketing_lead_activities"
+    __table_args__ = (Index("ix_marketing_lead_activities_lead_occurred", "lead_id", "occurred_at"),)
+    lead_id: Mapped[str] = mapped_column(ForeignKey("marketing_leads.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    activity_type: Mapped[str] = mapped_column(String(30), index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    occurred_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class OrganizationUnit(Record, Base):
