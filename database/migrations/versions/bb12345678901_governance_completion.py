@@ -34,6 +34,7 @@ def upgrade():
     )
     op.create_index("ix_notification_endpoints_user_id", "notification_endpoints", ["user_id"])
     op.create_index("ix_notification_endpoints_active", "notification_endpoints", ["active"])
+    op.create_index("ix_notification_endpoints_created_at", "notification_endpoints", ["created_at"])
     op.create_index(
         "ix_notification_endpoints_user_channel",
         "notification_endpoints",
@@ -140,6 +141,7 @@ def downgrade():
         batch.drop_column("organization_id")
     op.drop_index("ix_notification_endpoints_user_channel", table_name="notification_endpoints")
     op.drop_index("ix_notification_endpoints_active", table_name="notification_endpoints")
+    op.drop_index("ix_notification_endpoints_created_at", table_name="notification_endpoints")
     op.drop_index("ix_notification_endpoints_user_id", table_name="notification_endpoints")
     op.drop_table("notification_endpoints")
     with op.batch_alter_table("notification_deliveries") as batch:

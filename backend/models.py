@@ -1541,7 +1541,7 @@ class NotificationDelivery(Record, Base):
     provider_id: Mapped[str | None] = mapped_column(String(200))
     response_code: Mapped[int | None] = mapped_column(Integer)
     delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    delivery_metadata: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    delivery_metadata: Mapped[dict | None] = mapped_column("metadata", JSON, default=dict, nullable=True)
 
 
 class NotificationEndpoint(Record, Base):
@@ -1558,7 +1558,7 @@ class NotificationEndpoint(Record, Base):
     provider: Mapped[str] = mapped_column(String(40), default="generic")
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    endpoint_metadata: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    endpoint_metadata: Mapped[dict | None] = mapped_column("metadata", JSON, default=dict, nullable=True)
 
 
 class InternalMessage(Record, Base):
@@ -1584,7 +1584,7 @@ class InternalMessage(Record, Base):
     )
     context_type: Mapped[str] = mapped_column(String(30), default="WORKSPACE", index=True)
     context_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    attachments: Mapped[list] = mapped_column(JSON, default=list)
+    attachments: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
     retention_until: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
 
 
