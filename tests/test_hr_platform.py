@@ -878,6 +878,18 @@ def test_statutory_upload_template_lifecycle_is_local(client, db):
         },
     )
     assert saved.status_code == 200, saved.text
+    blocked = client.put(
+        "/api/statutory/upload-templates",
+        json={
+            "code": "MALWARE",
+            "name": "Blocked template",
+            "file_name": "suspicious.txt",
+            "content_base64": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+        },
+    )
+    assert blocked.status_code == 422 and "security scanner" in blocked.json()["detail"]
     template_id = saved.json()["id"]
     listed = client.get("/api/statutory/upload-templates")
     assert listed.status_code == 200
@@ -2028,6 +2040,19 @@ def test_it_declaration_submission_and_hr_review(client, db):
         },
     )
     assert proof.status_code == 201, proof.text
+    blocked_proof = client.post(
+        "/api/people/self-service/it-declarations/proofs",
+        json={
+            "declaration_id": submitted.json()["id"],
+            "component": "section_80c",
+            "file_name": "suspicious.txt",
+            "content_base64": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+            "vouched_amount": 150000,
+        },
+    )
+    assert blocked_proof.status_code == 422 and "security scanner" in blocked_proof.json()["detail"]
     proof_zip = client.get(f"/api/people/it-declarations/{submitted.json()['id']}/proofs/download")
     assert proof_zip.status_code == 200 and proof_zip.headers["content-type"] == "application/zip"
     released = client.post(
@@ -2945,6 +2970,16 @@ def test_purchase_order_register_employees_and_attachments_are_local(client, db)
         json={"file_name": "contract.pdf", "content_base64": "cGRm"},
     )
     assert attachment.status_code == 200 and attachment.json()["file_name"] == "contract.pdf"
+    blocked_attachment = client.post(
+        f"/api/people/purchase-orders/{po['id']}/attachments",
+        json={
+            "file_name": "suspicious.txt",
+            "content_base64": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+        },
+    )
+    assert blocked_attachment.status_code == 422 and "security scanner" in blocked_attachment.json()["detail"]
     detail = client.get(f"/api/people/purchase-orders/{po['id']}")
     assert detail.status_code == 200 and len(detail.json()["employees"]) == 1 and len(detail.json()["attachments"]) == 1
     assert client.delete(f"/api/people/purchase-orders/{po['id']}").json()["deleted"] is True

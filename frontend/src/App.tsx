@@ -511,11 +511,14 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="app-loading" role="alert">
-        <h1>We hit a temporary problem</h1>
-        <p>Reload this workspace to continue. Your saved data is still protected.</p>
-        <button className="button primary" onClick={() => window.location.reload()}>Reload workspace</button>
-      </div>
+      <>
+        <SEO title="Temporary error | Candidora" description="Candidora could not render this page." robots="noindex,nofollow,noarchive" canonicalPath="/" />
+        <div className="app-loading" role="alert">
+          <h1>We hit a temporary problem</h1>
+          <p>Reload this workspace to continue. Your saved data is still protected.</p>
+          <button className="button primary" onClick={() => window.location.reload()}>Reload workspace</button>
+        </div>
+      </>
     );
   }
 }
@@ -592,8 +595,8 @@ export default function App() {
   const publicJobPath = location.pathname.startsWith("/jobs/");
   const publicJobRef = location.pathname.slice("/jobs/".length);
   const isLegacyJobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(publicJobRef);
-  if (marketingPage) return <MarketingSite page={marketingPage} />;
-  if (publicJobPath && !isLegacyJobId) return <PublicJobDetail />;
+  if (marketingPage) return <AppErrorBoundary><MarketingSite page={marketingPage} /></AppErrorBoundary>;
+  if (publicJobPath && !isLegacyJobId) return <AppErrorBoundary><PublicJobDetail /></AppErrorBoundary>;
   if (loading)
     return (
       <div className="app-loading">

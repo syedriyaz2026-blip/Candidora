@@ -107,6 +107,17 @@ def test_candidate_onboarding_hr_review_documents_and_activation(client, db):
             },
         )
         assert uploaded.status_code == 201, uploaded.text
+    blocked = client.post(
+        f"/api/candidate/onboarding/{case.id}/documents",
+        json={
+            "document_type": "TAX",
+            "file_name": "suspicious.txt",
+            "base64_data": base64.b64encode(
+                b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+            ).decode(),
+        },
+    )
+    assert blocked.status_code == 422 and "security scanner" in blocked.json()["detail"]
     typed = client.put(
         f"/api/candidate/onboarding/{case.id}/details",
         json={

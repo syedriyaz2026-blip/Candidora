@@ -2598,6 +2598,12 @@ def submit_it_proof(data: s.ItProofDocumentInput, user=Depends(current_user), db
         raise HTTPException(404, "IT declaration not found")
     if declaration.status not in {"SUBMITTED", "APPROVED"}:
         raise HTTPException(409, "Submit the IT declaration before uploading proof")
+    try:
+        proof_content = base64.b64decode(data.content_base64, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, "content_base64 must contain valid base64") from None
+    if scan_error := scan_upload(proof_content, data.file_name):
+        raise HTTPException(422, f"Proof rejected by the security scanner: {scan_error}")
     proof_values = data.model_dump(exclude={"declaration_id"})
     row = m.ItProofDocument(
         organization_id=org_id(user), declaration_id=declaration.id, employee_id=employee.id, **proof_values
@@ -4551,6 +4557,12 @@ def add_purchase_order_attachment(
     content = str(data.get("content_base64") or "").strip()
     if not name or not content:
         raise HTTPException(422, "file_name and content_base64 are required")
+    try:
+        attachment_bytes = base64.b64decode(content, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, "content_base64 must contain valid base64") from None
+    if scan_error := scan_upload(attachment_bytes, name):
+        raise HTTPException(422, f"Attachment rejected by the security scanner: {scan_error}")
     attachment = {
         "id": str(uuid4()),
         "file_name": name,

@@ -47,7 +47,7 @@ Regression testing found and fixed MySQL timestamp rounding, foreign-key-backed 
 This is a working local end-to-end implementation, **not a claim that every production requirement in the master brief is complete**.
 
 1. No application-submission adapter is enabled. Greenhouse/Lever provide discovery; LinkedIn, Naukri and other unsupported portals remain MANUAL. There is no CAPTCHA/MFA/anti-bot bypass.
-2. Matching and resume extraction are deterministic heuristics, not a configured LLM/semantic service. OCR, malware scanning and isolated hostile-document processing are not implemented.
+2. Matching and resume extraction are deterministic heuristics, not a configured LLM/semantic service. Local malware scanning/quarantine gates are implemented for supported upload paths; OCR and isolated hostile-document processing are not implemented.
 3. Live SMTP/Gmail/Outlook delivery needs your provider configuration and account consent. OAuth and send behavior are fixture-tested, not live-account verified. Provider acceptance is not delivery/open/reply tracking.
 4. Discovery drafts use an existing saved contact at the same company and one selected template. Broader contact enrichment, automated follow-up sequences and summary emails are not implemented. Contact follow-up dates can be stored; messages can be individually scheduled.
 5. Structured skills/profile/configuration data uses validated JSON alongside relational ownership tables; there is no normalized enterprise skills taxonomy.

@@ -24,6 +24,7 @@ from backend.rbac import user_has_role
 from backend.security import audit, current_user, owned, public
 from backend.services import create_application, event, notify
 from backend.storage import put
+from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/candidate", tags=["Candidate lifecycle"])
 
@@ -668,6 +669,8 @@ def upload_onboarding_document(
         raise HTTPException(422, "base64_data must contain valid base64") from error
     if len(content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Document exceeds the configured upload limit")
+    if scan_error := scan_upload(content, data.file_name):
+        raise HTTPException(422, f"Document rejected by the security scanner: {scan_error}")
     extension = data.file_name.rsplit(".", 1)[-1].casefold() if "." in data.file_name else ""
     if extension not in {"pdf", "doc", "docx", "txt", "png", "jpg", "jpeg"}:
         raise HTTPException(422, "Unsupported document type")

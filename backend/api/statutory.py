@@ -1518,6 +1518,8 @@ def save_upload_template_document(data: dict, user=Depends(require_permission("d
         raise HTTPException(422, "content_base64 is invalid") from None
     if len(decoded_content) > settings().max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Upload template exceeds the configured upload limit")
+    if scan_error := scan_upload(decoded_content, str(data.get("file_name") or f"{code}.csv")):
+        raise HTTPException(422, f"Upload template rejected by the security scanner: {scan_error}")
     organization_id = organization_id_for(user)
     row = db.scalar(
         select(m.StatutoryConfiguration).where(

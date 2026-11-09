@@ -20,8 +20,8 @@
 
 - Production secret management and rotation are not configured in this workspace.
 - The local `.env` is development configuration; its values were not printed in this report.
-- Account recovery, verified email, MFA/SSO, and distributed ingress rate limiting are not implemented as verified production controls.
-- Malware scanning, quarantine, OCR, and isolated hostile-document parsing are unavailable.
+- Account recovery, verified email, MFA/SSO, and distributed ingress rate limiting are implemented locally but are not verified as production controls.
+- Local malware scanning/quarantine gates and EICAR regression coverage are implemented for resume, employee, statutory, vendor, and bulk document uploads. OCR and isolated hostile-document parsing remain unavailable.
 - Live Redis/Celery, provider delivery, backup encryption/key recovery, and independent security review are unverified.
 - Full adversarial cross-tenant matrix remains incomplete even though focused role and ownership tests pass.
 
