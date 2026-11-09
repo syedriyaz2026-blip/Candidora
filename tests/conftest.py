@@ -69,8 +69,16 @@ def database():
             Base.metadata.create_all(connection)
             connection.exec_driver_sql("PRAGMA foreign_keys=ON")
     else:
-        Base.metadata.drop_all(engine)
-        Base.metadata.create_all(engine)
+        # MySQL cannot topologically sort the intentional organizations/users
+        # ownership cycle during DROP. This fixture is already guarded to an
+        # isolated *_test database, so disable FK checks and drop only the
+        # application tables explicitly before recreating the schema.
+        with engine.begin() as connection:
+            connection.exec_driver_sql("SET FOREIGN_KEY_CHECKS=0")
+            for table in reversed(list(Base.metadata.tables.values())):
+                connection.exec_driver_sql(f"DROP TABLE IF EXISTS `{table.name.replace('`', '``')}`")
+            connection.exec_driver_sql("SET FOREIGN_KEY_CHECKS=1")
+            Base.metadata.create_all(connection)
     yield
 
 

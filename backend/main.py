@@ -4,7 +4,7 @@ import time
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -45,6 +45,7 @@ from backend.api_gateway import limiter, rate_limit_exceeded_handler
 from backend.config import settings
 from backend.db import SessionLocal
 from backend.oauth import router as oauth_router
+from backend.platform_governance import record_security_event
 from backend.rbac import init_rbac
 from backend.semantic_search import setup_semantic_api_routes
 from backend.seo import public_job_path, public_job_predicate
@@ -210,9 +211,16 @@ async def bounded_body(request: Request, max_bytes: int):
 @app.middleware("http")
 async def guard_and_log(request: Request, call_next):
     request_id, started = str(uuid4()), time.monotonic()
+    request.state.request_id = request_id
+
+    def rejected(detail, status_code):
+        response = JSONResponse({"detail": detail}, status_code=status_code)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
     origin = request.headers.get("origin")
     if request.method not in {"GET", "HEAD", "OPTIONS"} and origin and origin != settings().frontend_origin:
-        return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+        return rejected("Origin not allowed", 403)
     # Enforce both Content-Length and the actual streamed body so chunked requests cannot bypass the cap.
     max_bytes = request_size_limit()
     length = request.headers.get("content-length")
@@ -220,14 +228,14 @@ async def guard_and_log(request: Request, call_next):
         try:
             parsed_length = int(length)
             if parsed_length < 0:
-                return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
+                return rejected("Invalid Content-Length", 400)
             if parsed_length > max_bytes:
-                return JSONResponse({"detail": "Request is too large"}, status_code=413)
+                return rejected("Request is too large", 413)
         except ValueError:
-            return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
+            return rejected("Invalid Content-Length", 400)
     body = await bounded_body(request, max_bytes)
     if body is None:
-        return JSONResponse({"detail": "Request is too large"}, status_code=413)
+        return rejected("Request is too large", 413)
 
     async def replay():
         return {"type": "http.request", "body": body, "more_body": False}
@@ -261,6 +269,31 @@ async def guard_and_log(request: Request, call_next):
         )
     )
     return response
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    # Preserve authorization failures as typed, correlated security evidence without
+    # changing the response contract or exposing request credentials.
+    if exc.status_code in {401, 403} and request.url.path.startswith("/api/"):
+        try:
+            with SessionLocal() as db:
+                record_security_event(
+                    db,
+                    event_type="auth.unauthorized_request" if exc.status_code == 401 else "auth.forbidden_request",
+                    severity="MEDIUM" if exc.status_code == 401 else "LOW",
+                    target_type="HTTP_REQUEST",
+                    target_id=request.url.path,
+                    ip_address=request.client.host if request.client else None,
+                    user_agent=request.headers.get("user-agent"),
+                    request_id=getattr(request.state, "request_id", None),
+                    action_taken=f"HTTP {exc.status_code}",
+                )
+                db.commit()
+        except Exception:
+            logger.exception("security_event_persist_failed path=%s", request.url.path)
+    detail = exc.detail if isinstance(exc.detail, (str, list, dict)) else str(exc.detail)
+    return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)

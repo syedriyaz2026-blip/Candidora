@@ -73,6 +73,24 @@ def test_login_decorator_rate_limit_is_enforced(client):
     assert responses[10].status_code == 429
 
 
+def test_rate_limit_denial_is_persisted_as_security_event(client, db):
+    responses = [
+        client.post(
+            "/api/auth/login",
+            json={"email": "rate-event-missing@example.com", "password": "Wrong-password-31415!"},
+        )
+        for _ in range(11)
+    ]
+    assert responses[-1].status_code == 429
+    event = db.scalar(
+        select(m.SecurityEvent)
+        .where(m.SecurityEvent.event_type == "rate_limit.exceeded")
+        .order_by(m.SecurityEvent.created_at.desc())
+    )
+    assert event is not None
+    assert event.target_id == "/api/auth/login"
+
+
 def test_company_admin_cannot_cross_tenants_or_assign_platform_roles(client, user, db):
     own_org = m.Organization(name="Own", normalized_name="own", status="ACTIVE")
     other_org = m.Organization(name="Other", normalized_name="other", status="ACTIVE")

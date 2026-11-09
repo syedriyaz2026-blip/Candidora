@@ -9,6 +9,8 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from backend.config import settings
+from backend.db import SessionLocal
+from backend.platform_governance import record_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,22 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
         request.client.host if request.client else "unknown",
         request.url.path,
     )
+    try:
+        with SessionLocal() as db:
+            record_security_event(
+                db,
+                event_type="rate_limit.exceeded",
+                severity="LOW",
+                target_type="HTTP_REQUEST",
+                target_id=request.url.path,
+                ip_address=request.client.host if request.client else None,
+                user_agent=request.headers.get("user-agent"),
+                request_id=getattr(request.state, "request_id", None),
+                action_taken="HTTP 429",
+            )
+            db.commit()
+    except Exception:
+        logger.exception("security_event_persist_failed rate_limit path=%s", request.url.path)
     return JSONResponse(
         status_code=429,
         content={

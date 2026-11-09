@@ -94,7 +94,7 @@ Observed results: Alembic head `l12345678901`; backend tests, the isolated 114-t
 |---|---|---|---|
 | Business audit records | PARTIAL | `Audit` model and shared `audit()` helper | Complete event inventory and outcome/correlation policy |
 | Admin authorization/accountability | PASS locally | Admin dependencies and audit calls; protected endpoint tests | Verify full failure-event coverage |
-| Security event logging | PARTIAL | Sanitized request logger and auth guards | Add approved typed failed-auth/denial events without sensitive data |
+| Security event logging | IMPROVED / LOCALLY VERIFIED | Sanitized request logger, auth guards, and global correlated 401/403 `SecurityEvent` persistence in `backend/main.py`; focused regression covers request ID correlation and chain compatibility | Validate event volume, trusted-proxy identity, and alert routing in the approved deployment |
 | Tamper resistance/retention | MISSING | No hash chain, WORM sink, or retention policy | Choose operational storage, access, retention, and legal policy |
 
 ## Prompt 159 — API abuse prevention

@@ -36,6 +36,27 @@ def test_platform_security_events_are_scoped_and_chain_verified(client, db, user
     assert client.get("/api/admin/audit/integrity").json()["valid"] is True
 
 
+def test_forbidden_api_requests_are_persisted_with_request_correlation(client, db, user):
+    response = client.get("/api/admin")
+    assert response.status_code == 403
+    request_id = response.headers.get("x-request-id")
+    assert request_id
+    event = db.scalar(
+        select(m.SecurityEvent)
+        .where(m.SecurityEvent.event_type == "auth.forbidden_request")
+        .order_by(m.SecurityEvent.created_at.desc())
+    )
+    assert event is not None
+    assert event.target_id == "/api/admin"
+    assert event.request_id == request_id
+
+
+def test_early_request_rejections_include_request_correlation(client):
+    response = client.post("/api/auth/login", headers={"Origin": "https://untrusted.example"}, json={})
+    assert response.status_code == 403
+    assert response.headers.get("x-request-id")
+
+
 def test_user_lifecycle_revokes_sessions_and_preserves_account_record(client, db, user):
     _super(db, user)
     response = client.post(
