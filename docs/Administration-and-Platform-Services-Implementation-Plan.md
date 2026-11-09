@@ -20,6 +20,9 @@ those primitives. The implementation therefore uses additive slices:
    methods, while leaving legacy Operations routes available during extraction.
 5. **Verification:** focused tests, existing regression tests, TypeScript
    typecheck, Python compilation/lint, and migration-graph review.
+6. **Release gates:** provider credentials, clean hosted-service startup,
+   backup restore rehearsal, monitoring delivery, and legal/security approval
+   remain evidence-based gates outside a source-only implementation pass.
 
 ## Implementation register
 
@@ -55,6 +58,9 @@ those primitives. The implementation therefore uses additive slices:
 - usage can be recorded exactly once with an idempotency key;
 - notifications, consent, retention policy, jobs, and health have governed
   administration endpoints;
+- tenant-owned/versioned webhooks, provider-neutral SMS/push delivery with
+  receipts, storage ownership manifests, and multi-category retention sweeps
+  are now implemented;
 - the worker records timestamps needed for long-running-job inspection;
 - platform operators have a dedicated frontend entry point.
 
@@ -62,13 +68,11 @@ those primitives. The implementation therefore uses additive slices:
 
 | Priority | Next increment | Why it remains open |
 |---|---|---|
-| P0 release gate | Run Alembic migration and clean MySQL/Redis/Celery/Nginx deployment | Local SQLite `create_all` proves model compatibility, not production startup. |
+| P0 release gate | Run Alembic migration and clean MySQL/Redis/Celery/Nginx deployment | Hosted-service startup and deployment evidence are external; the local MySQL migration rehearsal is part of this repository verification. |
 | P0 release gate | Integrate and verify a payment provider | Provider credentials and webhook events are external state. |
-| P1 | Add tenant ownership/versioning to `WebhookConfig` and migrate delivery filtering | Existing webhooks are secure but platform-admin scoped rather than tenant-owned. |
-| P1 | Add authoritative document manifest by organization/user/category | Storage byte attribution cannot be safely inferred from arbitrary object keys. |
 | P1 | Extract Operations into dedicated frontend modules | Compatibility UI is still large; extraction should be incremental to avoid route regressions. |
-| P1 | Add policy-backed retention sweeps for each record category | Existing worker currently covers the implemented resume/interview evidence paths. |
-| P2 | Add SMS/push channels and provider delivery receipts | No provider adapters are configured in this repository. |
+| P1 | Reconcile legacy/unmanifested storage objects | New upload paths register ownership/category; existing historical keys need an operator-approved import mapping. |
+| P2 | Configure live SMS/push and backup/alert providers | The repository contains adapters and evidence fields, but no provider account or secret can be inferred locally. |
 
 ## Release checklist
 
@@ -76,7 +80,7 @@ those primitives. The implementation therefore uses additive slices:
 - [x] Focused governance tests added.
 - [x] Python modules compile.
 - [x] Frontend TypeScript typecheck passes.
-- [ ] Run `alembic upgrade head` against a clean MySQL instance.
+- [ ] Run `alembic upgrade head` against the hosted clean MySQL instance (the isolated local MySQL migration rehearsal is automated by `scripts/check-migrations.py`).
 - [ ] Start production compose and verify all health checks.
 - [ ] Configure and test payment, email, webhook, backup, and alert providers.
 - [ ] Perform external security/legal acceptance.

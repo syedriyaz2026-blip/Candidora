@@ -103,49 +103,32 @@ def upgrade():
 
 
 def downgrade():
-    for name in (
-        "ix_storage_manifests_user_category",
-        "ix_storage_manifests_org_category",
-        "ix_storage_manifests_status",
-        "ix_storage_manifests_retention_category",
-        "ix_storage_manifests_document_category",
-        "ix_storage_manifests_source_id",
-        "ix_storage_manifests_owner_id",
-        "ix_storage_manifests_user_id",
-        "ix_storage_manifests_agency_id",
-        "ix_storage_manifests_organization_id",
-        "ix_storage_manifests_storage_key",
-        "ix_storage_manifests_created_at",
-    ):
-        op.drop_index(name, table_name="storage_manifests")
+    # Dropping the table also removes its indexes and foreign keys.  Explicitly
+    # dropping the FK-backed indexes first fails on MySQL with error 1553.
     op.drop_table("storage_manifests")
     with op.batch_alter_table("webhook_deliveries") as batch:
-        batch.drop_index("ix_webhook_deliveries_agency_id")
-        batch.drop_index("ix_webhook_deliveries_organization_id")
         batch.drop_constraint("fk_webhook_deliveries_agency_id", type_="foreignkey")
         batch.drop_constraint("fk_webhook_deliveries_organization_id", type_="foreignkey")
+        batch.drop_index("ix_webhook_deliveries_agency_id")
+        batch.drop_index("ix_webhook_deliveries_organization_id")
         batch.drop_column("event_version")
         batch.drop_column("agency_id")
         batch.drop_column("organization_id")
     with op.batch_alter_table("webhook_configs") as batch:
-        batch.drop_index("ix_webhook_configs_created_by_user_id")
-        batch.drop_index("ix_webhook_configs_agency_id")
-        batch.drop_index("ix_webhook_configs_organization_id")
         batch.drop_constraint("fk_webhook_configs_created_by_user_id", type_="foreignkey")
         batch.drop_constraint("fk_webhook_configs_agency_id", type_="foreignkey")
         batch.drop_constraint("fk_webhook_configs_organization_id", type_="foreignkey")
+        batch.drop_index("ix_webhook_configs_created_by_user_id")
+        batch.drop_index("ix_webhook_configs_agency_id")
+        batch.drop_index("ix_webhook_configs_organization_id")
         batch.drop_column("version")
         batch.drop_column("event_version")
         batch.drop_column("created_by_user_id")
         batch.drop_column("agency_id")
         batch.drop_column("organization_id")
-    op.drop_index("ix_notification_endpoints_user_channel", table_name="notification_endpoints")
-    op.drop_index("ix_notification_endpoints_active", table_name="notification_endpoints")
-    op.drop_index("ix_notification_endpoints_created_at", table_name="notification_endpoints")
-    op.drop_index("ix_notification_endpoints_user_id", table_name="notification_endpoints")
     op.drop_table("notification_endpoints")
     with op.batch_alter_table("notification_deliveries") as batch:
-        batch.drop_column("delivery_metadata")
+        batch.drop_column("metadata")
         batch.drop_column("delivered_at")
         batch.drop_column("response_code")
         batch.drop_column("provider_id")
