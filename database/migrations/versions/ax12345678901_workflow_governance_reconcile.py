@@ -48,8 +48,16 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_workflow_definitions_approval_status", table_name="workflow_definitions")
-    op.drop_index("ix_workflow_definitions_owner_user_id", table_name="workflow_definitions")
-    op.drop_constraint("fk_workflow_definitions_owner_user_id", "workflow_definitions", type_="foreignkey")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    indexes = {index["name"] for index in inspector.get_indexes("workflow_definitions")}
+    foreign_keys = {fk["name"] for fk in inspector.get_foreign_keys("workflow_definitions")}
+    if "fk_workflow_definitions_owner_user_id" in foreign_keys:
+        op.drop_constraint("fk_workflow_definitions_owner_user_id", "workflow_definitions", type_="foreignkey")
+    for name in ("ix_workflow_definitions_approval_status", "ix_workflow_definitions_owner_user_id"):
+        if name in indexes:
+            op.drop_index(name, table_name="workflow_definitions")
+    columns = {column["name"] for column in inspector.get_columns("workflow_definitions")}
     for name in ("idempotency_scope", "timeout_seconds", "retry_policy", "error_policy", "test_mode", "approval_status", "owner_user_id"):
-        op.drop_column("workflow_definitions", name)
+        if name in columns:
+            op.drop_column("workflow_definitions", name)

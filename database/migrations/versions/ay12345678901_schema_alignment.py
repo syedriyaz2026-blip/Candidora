@@ -85,7 +85,31 @@ def _drop_index_if_exists(name, table):
     bind = op.get_bind()
     existing = {index["name"] for index in sa.inspect(bind).get_indexes(table)}
     if name in existing:
-        op.drop_index(name, table_name=table)
+        try:
+            op.drop_index(name, table_name=table)
+        except sa.exc.OperationalError as error:
+            # MySQL refuses to drop an index that is currently backing a
+            # foreign key.  Such an index is part of the earlier schema and
+            # must remain in place during this alignment downgrade.
+            if not getattr(error.orig, "args", ()) or error.orig.args[0] != 1553:
+                raise
+
+
+def _create_index_if_missing(name, table, columns):
+    bind = op.get_bind()
+    existing = {index["name"] for index in sa.inspect(bind).get_indexes(table)}
+    if name not in existing:
+        op.create_index(name, table, list(columns), unique=False)
+
+
+def _drop_columns_if_present(table, columns):
+    bind = op.get_bind()
+    existing = {column["name"] for column in sa.inspect(bind).get_columns(table)}
+    present = [column for column in columns if column in existing]
+    if present:
+        with op.batch_alter_table(table) as batch:
+            for column in present:
+                batch.drop_column(column)
 
 
 def upgrade():
@@ -130,7 +154,7 @@ def upgrade():
     op.create_index("ix_offer_approvals_requested_by", "offer_approvals", ["requested_by"], unique=False)
     op.create_index("ix_offer_approvals_approver_user_id", "offer_approvals", ["approver_user_id"], unique=False)
     op.create_index("ix_offer_approvals_org_status", "offer_approvals", ["organization_id", "status"], unique=False)
-    op.create_index("ix_offer_approvals_created_at", "offer_approvals", ["created_at"], unique=False)
+    _create_index_if_missing("ix_offer_approvals_created_at", "offer_approvals", ("created_at",))
     _set_json_defaults()
     for table, columns in JSON_LIST_COLUMNS.items():
         with op.batch_alter_table(table) as batch:
@@ -141,7 +165,7 @@ def upgrade():
             for column in columns:
                 batch.alter_column(column, existing_type=sa.JSON(), nullable=False)
     for name, table, columns in INDEXES:
-        op.create_index(name, table, list(columns), unique=False)
+        _create_index_if_missing(name, table, columns)
 
 
 def downgrade():
@@ -157,11 +181,6 @@ def downgrade():
             for column in columns:
                 batch.alter_column(column, existing_type=sa.JSON(), nullable=True)
     op.drop_table("offer_approvals")
-    with op.batch_alter_table("application_offers") as batch:
-        batch.drop_index("ix_application_offers_approval_status")
-        batch.drop_column("sent_at")
-        batch.drop_column("approval_history")
-        batch.drop_column("approval_status")
-    with op.batch_alter_table("interview_reviews") as batch:
-        batch.drop_column("conflict_declared")
-        batch.drop_column("scorecard")
+    _drop_index_if_exists("ix_application_offers_approval_status", "application_offers")
+    _drop_columns_if_present("application_offers", ("sent_at", "approval_history", "approval_status"))
+    _drop_columns_if_present("interview_reviews", ("conflict_declared", "scorecard"))

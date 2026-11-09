@@ -18,7 +18,7 @@ sys.path.insert(0, str(WORKSPACE))
 
 from backend import models as m  # noqa: E402
 from backend.config import ROOT, settings  # noqa: E402
-from backend.db import SessionLocal  # noqa: E402
+from backend.db import Base, SessionLocal  # noqa: E402
 
 TEST_EMAIL = re.compile(r"^recruitment-browser-[a-z0-9-]+@example\.com$")
 DISPOSABLE_NAME_PREFIX = "Recruitment Browser "
@@ -119,6 +119,16 @@ def cleanup(db, email: str) -> None:
         select(m.Subscription).where(m.Subscription.subscriber_id.in_(subscriber_ids))
     ).all():
         db.delete(subscription)
+    # Disposable browser users can be reviewers, decision actors, recruiters,
+    # or contract authors. Those audit/provenance FKs intentionally use
+    # RESTRICT, so remove only the user's restricted child rows before the
+    # user itself is deleted. Cascading rows remain owned by their normal
+    # parent records and are handled by the database.
+    for table in Base.metadata.tables.values():
+        for foreign_key in table.foreign_keys:
+            if foreign_key.target_fullname != "users.id" or foreign_key.ondelete not in {None, "RESTRICT", "NO ACTION"}:
+                continue
+            db.execute(table.delete().where(table.c[foreign_key.parent.name] == user.id))
     db.delete(user)
     db.flush()
     if organization and db.get(m.Organization, organization.id):
