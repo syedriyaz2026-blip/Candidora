@@ -15,13 +15,21 @@ def upgrade():
         batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
         batch.add_column(sa.Column("approval_status", sa.String(20), nullable=False, server_default="DRAFT"))
         batch.add_column(sa.Column("test_mode", sa.Boolean(), nullable=False, server_default=sa.true()))
-        batch.add_column(sa.Column("error_policy", sa.JSON(), nullable=False, server_default="{}"))
-        batch.add_column(sa.Column("retry_policy", sa.JSON(), nullable=False, server_default="{}"))
+        # MySQL rejects defaults on JSON/TEXT columns. Add nullable columns,
+        # backfill them below, then enforce the non-null contract.
+        batch.add_column(sa.Column("error_policy", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("retry_policy", sa.JSON(), nullable=True))
         batch.add_column(sa.Column("timeout_seconds", sa.Integer(), nullable=False, server_default="300"))
         batch.add_column(sa.Column("idempotency_scope", sa.String(40), nullable=False, server_default="event"))
         batch.create_foreign_key("fk_workflow_definitions_owner_user_id", "users", ["owner_user_id"], ["id"], ondelete="SET NULL")
         batch.create_index("ix_workflow_definitions_owner_user_id", ["owner_user_id"], unique=False)
         batch.create_index("ix_workflow_definitions_approval_status", ["approval_status"], unique=False)
+
+    op.execute(sa.text("UPDATE workflow_definitions SET error_policy = '{}' WHERE error_policy IS NULL"))
+    op.execute(sa.text("UPDATE workflow_definitions SET retry_policy = '{}' WHERE retry_policy IS NULL"))
+    with op.batch_alter_table("workflow_definitions") as batch:
+        batch.alter_column("error_policy", existing_type=sa.JSON(), nullable=False)
+        batch.alter_column("retry_policy", existing_type=sa.JSON(), nullable=False)
 
     with op.batch_alter_table("organizations") as batch:
         batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))

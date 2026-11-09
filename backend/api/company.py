@@ -18,6 +18,7 @@ from backend.agency_portal_services import fee_for_submission
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.hr_access import job_scope_predicate
+from backend.interviews import add_event, advance_after_review, build_report
 from backend.matching import analyze_job_description
 from backend.offer_workflow import (
     approval_chain_complete,

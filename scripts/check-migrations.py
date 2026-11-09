@@ -1,6 +1,7 @@
 """Exercise reversible migrations against only the workspace test database."""
 
 import os
+import sys
 from pathlib import Path
 
 from alembic import command
@@ -10,6 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
 values = dotenv_values(root / ".env")
 source = make_url(values["DATABASE_URL"])
 if (
@@ -25,8 +27,11 @@ from backend import models  # noqa: E402, F401
 from backend.db import Base  # noqa: E402
 
 test_engine = create_engine(test_url)
-Base.metadata.drop_all(test_engine)
 with test_engine.begin() as connection:
+    connection.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+    for table in reversed(list(Base.metadata.tables.values())):
+        connection.execute(text(f"DROP TABLE IF EXISTS `{table.name.replace('`', '``')}`"))
+    connection.execute(text("SET FOREIGN_KEY_CHECKS=1"))
     connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
 config = Config(str(root / "alembic.ini"))
 command.upgrade(config, "head")

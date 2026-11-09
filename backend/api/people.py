@@ -2882,7 +2882,12 @@ def confirmation_letters(employee_id: str, user=Depends(require_permission("empl
 
 @router.get("/confirmation/report")
 def confirmation_report(user=Depends(require_permission("reports.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user))).all()
+    rows = db.scalars(
+        select(m.Employee).where(
+            m.Employee.organization_id == org_id(user),
+            employee_scope_predicate(db, user),
+        )
+    ).all()
     decisions = {"CONFIRM": 0, "EXTEND": 0, "DO_NOT_CONFIRM": 0, "PENDING": 0}
     released = 0
     for row in rows:
@@ -3207,7 +3212,10 @@ def payroll_loans(employee_id: str | None = None, user=Depends(require_permissio
 def payroll_service_enablements(
     employee_id: str | None = None, user=Depends(require_permission("payroll.read")), db=Depends(get_db)
 ):
-    query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
+    query = select(m.Employee).where(
+        m.Employee.organization_id == org_id(user),
+        employee_scope_predicate(db, user),
+    )
     if employee_id:
         query = query.where(m.Employee.id == employee_id)
     rows = db.scalars(query.order_by(m.Employee.employee_number)).all()
@@ -4067,7 +4075,9 @@ def withdraw_leave(leave_id: str, user=Depends(current_user), db=Depends(get_db)
 @router.get("/leave/balances")
 def leave_balances(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
     employees = db.scalars(
-        select(m.Employee).where(m.Employee.organization_id == org_id(user)).order_by(m.Employee.employee_number)
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
+        .order_by(m.Employee.employee_number)
     ).all()
     policies = db.scalars(
         select(m.LeavePolicy)
@@ -4692,7 +4702,10 @@ def salary_card_employees(
 ):
     """Return the local employee list used by salary-card consumers."""
     organization_id = org_id(user)
-    query = select(m.Employee).where(m.Employee.organization_id == organization_id).order_by(m.Employee.employee_number)
+    query = select(m.Employee).where(
+        m.Employee.organization_id == organization_id,
+        employee_scope_predicate(db, user),
+    ).order_by(m.Employee.employee_number)
     requested = (data or {}).get("employee_ids") or []
     if requested:
         query = query.where(m.Employee.id.in_(requested))
@@ -4719,7 +4732,11 @@ def salary_card_details(data: dict, user=Depends(require_permission("payroll.rea
     rows = db.execute(
         select(m.Employee, m.SalaryStructure)
         .outerjoin(m.SalaryStructure, m.SalaryStructure.employee_id == m.Employee.id)
-        .where(m.Employee.organization_id == org_id(user), m.Employee.id.in_(employee_ids))
+        .where(
+            m.Employee.organization_id == org_id(user),
+            employee_scope_predicate(db, user),
+            m.Employee.id.in_(employee_ids),
+        )
         .order_by(m.Employee.employee_number, m.SalaryStructure.effective_from.desc())
     ).all()
     result = {}
@@ -5754,7 +5771,9 @@ def self_service_time_tracker(user=Depends(current_user), db=Depends(get_db)):
 
 @router.get("/attendance/time-tracker")
 def time_tracker_queue(user=Depends(require_permission("leave.read")), db=Depends(get_db)):
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user))).all()
+    rows = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
+    ).all()
     return {
         "items": [
             {"employee_id": row.id, "employee_number": row.employee_number, **entry}
@@ -5770,7 +5789,9 @@ def decide_time_tracker(
 ):
     if data.decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "Invalid time tracker decision")
-    rows = db.scalars(select(m.Employee).where(m.Employee.organization_id == org_id(user))).all()
+    rows = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
+    ).all()
     for employee in rows:
         entries = list((employee.profile or {}).get("time_tracker_entries", []))
         for index, entry in enumerate(entries):
@@ -5943,7 +5964,11 @@ def release_workflow_release(data: dict, user=Depends(require_permission("employ
         raise HTTPException(422, "employee_ids is required")
     organization_id = org_id(user)
     rows = db.scalars(
-        select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))
+        select(m.Employee).where(
+            m.Employee.organization_id == organization_id,
+            employee_scope_predicate(db, user),
+            m.Employee.id.in_(employee_ids),
+        )
     ).all()
     if len(rows) != len(set(employee_ids)):
         raise HTTPException(404, "One or more employees were not found")
@@ -5969,7 +5994,11 @@ def release_workflow_assign(data: dict, user=Depends(require_permission("employe
     if not manager:
         raise HTTPException(404, "Manager was not found")
     rows = db.scalars(
-        select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.id.in_(employee_ids))
+        select(m.Employee).where(
+            m.Employee.organization_id == organization_id,
+            employee_scope_predicate(db, user),
+            m.Employee.id.in_(employee_ids),
+        )
     ).all()
     if len(rows) != len(set(employee_ids)):
         raise HTTPException(404, "One or more employees were not found")

@@ -335,6 +335,13 @@ class WebhookManager:
         organization_id = organization_id or payload.get("organization_id") or payload.get("organizationId")
         agency_id = agency_id or payload.get("agency_id") or payload.get("agencyId")
         with SessionLocal() as db:
+            # Never persist arbitrary payload strings into tenant foreign keys.
+            # Unknown context cannot match a tenant-owned subscription and is
+            # therefore treated as a platform/unscoped event.
+            if organization_id and not db.get(m.Organization, organization_id):
+                organization_id = None
+            if agency_id and not db.get(m.Agency, agency_id):
+                agency_id = None
             candidates = db.scalars(
                 select(m.WebhookConfig).where(
                     m.WebhookConfig.is_active, m.WebhookConfig.events.contains([event_type.value])

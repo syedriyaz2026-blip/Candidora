@@ -3,7 +3,6 @@
 import sqlalchemy as sa
 from alembic import op
 
-
 revision = "bd12345678901"
 down_revision = "bc12345678901"
 branch_labels = None
@@ -15,7 +14,7 @@ def upgrade():
         batch.add_column(sa.Column("provider_id", sa.String(length=200), nullable=True))
         batch.add_column(sa.Column("response_code", sa.Integer(), nullable=True))
         batch.add_column(sa.Column("delivered_at", sa.DateTime(), nullable=True))
-        batch.add_column(sa.Column("metadata", sa.JSON(), nullable=False, server_default="{}"))
+        batch.add_column(sa.Column("metadata", sa.JSON(), nullable=True))
 
     op.create_table(
         "notification_endpoints",
@@ -28,7 +27,7 @@ def upgrade():
         sa.Column("provider", sa.String(length=40), nullable=False, server_default="generic"),
         sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("verified_at", sa.DateTime(), nullable=True),
-        sa.Column("metadata", sa.JSON(), nullable=False, server_default="{}"),
+        sa.Column("metadata", sa.JSON(), nullable=True),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("user_id", "channel", "address"),

@@ -34,7 +34,18 @@ export function AgencyDashboard() {
   const [creating, setCreating] = useState(false);
   const emptyForm = { title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "", round1_mode: "VIRTUAL" };
   const [form, setForm] = useState(emptyForm);
-  const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
+  const interviewWorkflow = useQuery<{ rounds: Row[] }>(selectedJobId ? `/agency/jobs/${selectedJobId}/interview-workflow` : "");
+  const [panelReviewerIds, setPanelReviewerIds] = useState("");
+  const [panelDecisionRule, setPanelDecisionRule] = useState("UNANIMOUS_PASS");
+  const [panelScorecard, setPanelScorecard] = useState("");
+  useEffect(() => {
+    const round = interviewWorkflow.data?.rounds?.[0];
+    const config = round?.config || {};
+    setPanelReviewerIds(Array.isArray(config.reviewer_user_ids) ? config.reviewer_user_ids.join(", ") : "");
+    setPanelDecisionRule(config.decision_rule || "UNANIMOUS_PASS");
+    setPanelScorecard(Array.isArray(config.scorecard) ? config.scorecard.join(", ") : "");
+  }, [interviewWorkflow.data]);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string; scorecard: Record<string, string> }>>({});
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("RECRUITER");
@@ -166,12 +177,14 @@ export function AgencyDashboard() {
               <td>{application.interview ? <><span>{`${application.interview.status} ${application.interview.report?.objective_summary || ""}`}</span>{application.interview.status === "SCHEDULED" && <div className="inline-actions"><a className="button ghost compact" href={`/api/agency/interviews/${application.interview.id}/calendar.ics`}>Calendar</a><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); applications.reload(); }, "Google Calendar event created")}>Google sync</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); applications.reload(); }, "Outlook Calendar event created")}>Outlook sync</Button></div>}</> : "Not started"}</td>
               <td>{explanation.mandatory_missing?.join(", ") || "None recorded"}</td>
               <td>{application.interview?.status === "AWAITING_REVIEW" ? (() => {
-                const draft = reviewDrafts[application.interview.id] || { score: "", feedback: "" };
+                const draft = reviewDrafts[application.interview.id] || { score: "", feedback: "", scorecard: {} };
                 const updateDraft = (next: Partial<typeof draft>) => setReviewDrafts((current) => ({ ...current, [application.interview.id]: { ...draft, ...next } }));
+                const scorecardKeys = Array.isArray(application.interview.round?.config?.scorecard) ? application.interview.round.config.scorecard.map(String) : [];
                 return <div className="review-controls">
                   <input aria-label={`Score for ${application.candidate?.name || "candidate"}`} type="number" min="0" max="100" placeholder="Score /100" value={draft.score} onChange={(event) => updateDraft({ score: event.target.value })} />
+                  {scorecardKeys.map((key: string) => <input key={key} aria-label={`Scorecard ${key}`} placeholder={key} value={draft.scorecard[key] || ""} onChange={(event) => updateDraft({ scorecard: { ...draft.scorecard, [key]: event.target.value } })} />)}
                   <textarea aria-label={`Feedback for ${application.candidate?.name || "candidate"}`} rows={2} placeholder="Evidence-based feedback" value={draft.feedback} onChange={(event) => updateDraft({ feedback: event.target.value })} />
-                  <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "PASS", reason: draft.feedback || "Approved after recruiter review", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score) }); applications.reload(); }, "Interview advanced")}>Advance</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "RETRY", reason: draft.feedback || "Additional evidence required", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score) }); applications.reload(); }, "Retry requested")}>Retry</Button></div>
+                  <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "PASS", reason: draft.feedback || "Approved after recruiter review", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Interview advanced")}>Advance</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "RETRY", reason: draft.feedback || "Additional evidence required", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Retry requested")}>Retry</Button></div>
                 </div>;
               })() : application.status === "INTERVIEW_APPROVED" && !application.offer ? (() => {
                 const draft = offerDrafts[application.id] || { title: application.job?.title || "Offer", salary: "", terms: "" };
@@ -254,6 +267,27 @@ export function AgencyDashboard() {
               pipeline.reload();
             }, "Recruitment workflow saved")}>Save workflow</Button>
           </div>
+        </div>
+      </Panel>
+      <Panel title="Interview panel policy" subtitle="Assign independent reviewers, choose the decision rule, and require structured scorecard fields before a panel can close a round.">
+        <div className="form-grid compact-grid">
+          <Field label="Reviewers" hint="Comma-separated active agency member IDs"><input value={panelReviewerIds} onChange={(event) => setPanelReviewerIds(event.target.value)} placeholder="user-id-1, user-id-2" /></Field>
+          <Field label="Decision rule"><select value={panelDecisionRule} onChange={(event) => setPanelDecisionRule(event.target.value)}><option value="UNANIMOUS_PASS">Unanimous pass</option><option value="MAJORITY_PASS">Majority pass</option></select></Field>
+          <Field label="Scorecard fields" hint="Comma-separated criteria"><input value={panelScorecard} onChange={(event) => setPanelScorecard(event.target.value)} placeholder="communication, technical_depth" /></Field>
+          <Button busy={busy} disabled={!selectedJobId} onClick={() => act(async () => {
+            const current = interviewWorkflow.data?.rounds || [];
+            const rounds = current.length ? current : [{ position: 1, name: "Round 1", interview_type: "HUMAN_INTERVIEW", config: {} }];
+            await send(`/agency/jobs/${selectedJobId}/interview-workflow`, {
+              rounds: rounds.map((round, index) => ({
+                name: round.name || `Round ${index + 1}`,
+                position: round.position || index + 1,
+                interview_type: round.interview_type || "HUMAN_INTERVIEW",
+                config: { ...(round.config || {}), reviewer_user_ids: panelReviewerIds.split(",").map((value) => value.trim()).filter(Boolean), decision_rule: panelDecisionRule, scorecard: panelScorecard.split(",").map((value) => value.trim()).filter(Boolean) },
+              })),
+            }, "PUT");
+            interviewWorkflow.reload();
+            applications.reload();
+          }, "Interview panel policy saved")}>Save panel policy</Button>
         </div>
       </Panel>
     </div>
