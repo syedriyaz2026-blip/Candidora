@@ -7,7 +7,7 @@ from backend import models as m
 from backend import schemas as s
 from backend.db import SessionLocal, get_db
 from backend.rbac import can_access_agency, can_access_organization, get_admin_scopes, user_has_role
-from backend.security import admin_user, current_user, public, super_admin_user
+from backend.security import current_user, public, require_permission, super_admin_user
 from backend.subscription_service import PaymentProviderUnavailable, SubscriptionService
 
 router = APIRouter(prefix="/api/billing", tags=["Billing & Subscriptions"])
@@ -336,7 +336,7 @@ def admin_list_subscriptions(
     status: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user=Depends(admin_user),
+    user=Depends(require_permission("billing.read")),
     db=Depends(get_db),
 ):
     query = select(m.Subscription)
@@ -382,7 +382,7 @@ def admin_list_subscriptions(
 def admin_change_plan(
     subscription_id: str,
     data: s.SubscriptionPlanChange,
-    user=Depends(admin_user),
+    user=Depends(require_permission("billing.manage")),
     db=Depends(get_db),
 ):
     existing = db.get(m.Subscription, subscription_id)
@@ -401,7 +401,7 @@ def admin_change_plan(
 def admin_cancel_subscription(
     subscription_id: str,
     data: s.SubscriptionCancel,
-    user=Depends(admin_user),
+    user=Depends(require_permission("billing.manage")),
     db=Depends(get_db),
 ):
     existing = db.get(m.Subscription, subscription_id)
@@ -419,7 +419,7 @@ def admin_cancel_subscription(
 @router.post("/admin/usage/consume")
 def admin_consume_allotment(
     data: s.AdminUsageConsume,
-    user=Depends(admin_user),
+    user=Depends(require_permission("usage.manage")),
     db=Depends(get_db),
 ):
     if not _can_access_subscriber(user, db, data.subscriber_type, data.subscriber_id):

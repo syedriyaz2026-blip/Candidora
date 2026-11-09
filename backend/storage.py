@@ -1,5 +1,6 @@
 """Private file storage boundary with encrypted local and S3-compatible backends."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.config import settings
@@ -48,6 +49,48 @@ def remove(key: str) -> None:
         _client().delete_object(Bucket=settings().s3_bucket, Key=key)
         return
     _path(key).unlink(missing_ok=True)
+
+
+def list_objects() -> list[dict[str, object]]:
+    """Return a provider-neutral inventory without reading object contents.
+
+    The inventory is intentionally read-only.  Local storage is kept flat to
+    match the storage-key validation used by ``get``/``put``; S3-compatible
+    providers may return arbitrary keys, which the reconciliation layer will
+    report as unreadable instead of attempting to claim them.
+    """
+    if settings().storage_backend == "s3":
+        client = _client()
+        objects: list[dict[str, object]] = []
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=settings().s3_bucket):
+            for item in page.get("Contents", []):
+                modified_at = item.get("LastModified")
+                objects.append(
+                    {
+                        "key": item["Key"],
+                        "bytes": int(item.get("Size", 0)),
+                        "modified_at": modified_at.isoformat() if modified_at else None,
+                    }
+                )
+        return objects
+
+    root = settings().storage_path
+    if not root.is_dir():
+        return []
+    objects = []
+    for path in root.iterdir():
+        if not path.is_file():
+            continue
+        stat = path.stat()
+        objects.append(
+            {
+                "key": path.name,
+                "bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+            }
+        )
+    return objects
 
 
 def _client():

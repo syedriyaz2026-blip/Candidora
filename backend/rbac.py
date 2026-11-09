@@ -155,6 +155,7 @@ PERMISSIONS = {
     "operations.read": {"display_name": "View Operations", "module": "operations", "action": "read"},
     "operations.manage": {"display_name": "Manage Operations", "module": "operations", "action": "manage"},
     "storage.read": {"display_name": "View Storage Operations", "module": "storage", "action": "read"},
+    "storage.manage": {"display_name": "Reconcile Storage Manifests", "module": "storage", "action": "manage"},
     "webhooks.manage": {"display_name": "Manage Webhooks", "module": "webhooks", "action": "manage"},
 }
 
@@ -215,12 +216,12 @@ ROLE_PERMISSIONS = {
         "applications.read", "applications.update", "notifications.read", "notifications.manage",
         "workflows.read", "workflows.manage", "operations.read", "operations.manage", "audit.read",
         "profile.read", "profile.update",
-        "webhooks.manage",
+        "webhooks.manage", "storage.read", "storage.manage",
     ],
     "security_admin": [
         "users.read", "users.update", "audit.read", "audit.export", "security.read", "security.manage",
         "sessions.manage", "privacy.read", "privacy.manage", "retention.read", "retention.manage",
-        "storage.read", "operations.read", "profile.read", "profile.update",
+        "storage.read", "storage.manage", "operations.read", "profile.read", "profile.update",
     ],
     "billing_admin": [
         "billing.read", "billing.manage", "usage.read", "usage.manage", "audit.read", "operations.read",

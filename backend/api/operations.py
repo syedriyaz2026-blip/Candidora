@@ -213,7 +213,7 @@ def revoke_consent(data: s.ConsentInput, user=Depends(current_user), db=Depends(
 
 
 @router.get("/admin/analytics/events")
-def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
+def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depends(require_permission("operations.read")), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
         select(m.Audit.action, func.count())
@@ -228,7 +228,7 @@ def product_event_summary(days: int = Query(default=30, ge=1, le=365), user=Depe
 
 
 @router.get("/admin/analytics/notification-delivery")
-def notification_delivery_summary(user=Depends(admin_user), db=Depends(get_db)):
+def notification_delivery_summary(user=Depends(require_permission("operations.read")), db=Depends(get_db)):
     counts = db.execute(
         select(m.NotificationDelivery.status, func.count()).group_by(m.NotificationDelivery.status)
     ).all()
@@ -243,7 +243,7 @@ def notification_delivery_summary(user=Depends(admin_user), db=Depends(get_db)):
 
 
 @router.get("/admin/analytics/funnel")
-def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)):
+def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends(require_permission("operations.read")), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
         select(m.Application.status, func.count())
@@ -267,7 +267,7 @@ def recruitment_funnel(days: int = Query(default=90, ge=1, le=730), user=Depends
 
 @router.get("/admin/analytics/sources")
 def recruitment_source_attribution(
-    days: int = Query(default=90, ge=1, le=730), user=Depends(admin_user), db=Depends(get_db)
+    days: int = Query(default=90, ge=1, le=730), user=Depends(require_permission("operations.read")), db=Depends(get_db)
 ):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
@@ -282,7 +282,7 @@ def recruitment_source_attribution(
 
 
 @router.get("/admin/analytics/retention")
-def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(admin_user), db=Depends(get_db)):
+def product_retention(days: int = Query(default=30, ge=1, le=365), user=Depends(require_permission("operations.read")), db=Depends(get_db)):
     cutoff = m.utcnow() - timedelta(days=days)
     rows = db.execute(
         select(m.Audit.user_id, m.Audit.created_at)
@@ -788,7 +788,7 @@ def company_dashboard(user=Depends(current_user), db=Depends(get_db)):
 
 
 @router.get("/admin/dashboard")
-def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
+def admin_dashboard(user=Depends(require_permission("operations.read")), db=Depends(get_db)):
     application_statuses = {
         row[0]: row[1]
         for row in db.execute(select(m.Application.status, func.count()).group_by(m.Application.status)).all()
@@ -841,7 +841,7 @@ def admin_dashboard(user=Depends(admin_user), db=Depends(get_db)):
 
 
 @router.get("/admin/workflows")
-def admin_workflows(user=Depends(admin_user), db=Depends(get_db)):
+def admin_workflows(user=Depends(require_permission("workflows.read")), db=Depends(get_db)):
     return [
         public(row)
         for row in db.scalars(
@@ -853,7 +853,7 @@ def admin_workflows(user=Depends(admin_user), db=Depends(get_db)):
 
 
 @router.get("/admin/workflows/meta")
-def admin_workflows_meta(user=Depends(admin_user)):
+def admin_workflows_meta(user=Depends(require_permission("workflows.read"))):
     return {
         "triggers": [
             {
@@ -997,7 +997,7 @@ def admin_workflows_meta(user=Depends(admin_user)):
 
 
 @router.post("/admin/workflows", status_code=201)
-def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)):
+def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(require_permission("workflows.manage")), db=Depends(get_db)):
     validate_definition(data.trigger, data.definition, data.policy)
     version = (
         db.scalar(
@@ -1027,7 +1027,7 @@ def create_admin_workflow(data: s.WorkflowDefinitionInput, user=Depends(admin_us
 
 
 @router.get("/admin/workflows/{workflow_id}")
-def get_admin_workflow(workflow_id: str, user=Depends(admin_user), db=Depends(get_db)):
+def get_admin_workflow(workflow_id: str, user=Depends(require_permission("workflows.read")), db=Depends(get_db)):
     row = db.get(m.WorkflowDefinition, workflow_id)
     if not row or row.scope_type != "PLATFORM":
         raise HTTPException(404, "Workflow not found")
@@ -1036,7 +1036,7 @@ def get_admin_workflow(workflow_id: str, user=Depends(admin_user), db=Depends(ge
 
 @router.put("/admin/workflows/{workflow_id}")
 def update_admin_workflow(
-    workflow_id: str, data: s.WorkflowDefinitionInput, user=Depends(admin_user), db=Depends(get_db)
+    workflow_id: str, data: s.WorkflowDefinitionInput, user=Depends(require_permission("workflows.manage")), db=Depends(get_db)
 ):
     row = db.get(m.WorkflowDefinition, workflow_id)
     if not row or row.scope_type != "PLATFORM":
@@ -1052,7 +1052,7 @@ def update_admin_workflow(
 
 @router.post("/admin/workflows/{workflow_id}/decision")
 def decide_admin_workflow(
-    workflow_id: str, data: s.WorkflowDecisionInput, user=Depends(admin_user), db=Depends(get_db)
+    workflow_id: str, data: s.WorkflowDecisionInput, user=Depends(require_permission("workflows.manage")), db=Depends(get_db)
 ):
     row = db.get(m.WorkflowDefinition, workflow_id)
     if not row or row.scope_type != "PLATFORM":
@@ -1071,7 +1071,7 @@ def decide_admin_workflow(
 
 @router.get("/admin/workflow-executions")
 def admin_workflow_executions(
-    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(admin_user), db=Depends(get_db)
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(require_permission("workflows.read")), db=Depends(get_db)
 ):
     statement = select(m.WorkflowExecution).order_by(m.WorkflowExecution.created_at.desc())
     total = db.scalar(select(func.count()).select_from(statement.subquery()))

@@ -81,6 +81,12 @@ const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").the
 const Messages = lazy(() => import("./pages/Messages").then((m) => ({ default: m.Messages })));
 const CandidatePortal = lazy(() => import("./pages/CandidatePortal").then((m) => ({ default: m.CandidatePortal })));
 const PlatformAdministration = lazy(() => import("./pages/PlatformAdministration").then((m) => ({ default: m.PlatformAdministration })));
+const PlatformSecurity = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformSecurity })));
+const PlatformOperations = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformOperations })));
+const PlatformPrivacy = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformPrivacy })));
+const PlatformWorkflows = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformWorkflows })));
+const PlatformUsage = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformUsage })));
+const PlatformStorage = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformStorage })));
 
 const navigation = [
   {
@@ -895,6 +901,12 @@ export default function App() {
               <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformAdministration /></RoleGate>} />
+              <Route path="/admin/platform/security" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformSecurity /></RoleGate>} />
+              <Route path="/admin/platform/operations" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformOperations /></RoleGate>} />
+              <Route path="/admin/platform/privacy" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformPrivacy /></RoleGate>} />
+              <Route path="/admin/platform/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformWorkflows /></RoleGate>} />
+              <Route path="/admin/platform/usage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformUsage /></RoleGate>} />
+              <Route path="/admin/platform/storage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformStorage /></RoleGate>} />
               <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin", "platform_operations_admin", "security_admin", "billing_admin"]}><Health /></RoleGate>} />
               <Route
                 path="*"

@@ -792,3 +792,26 @@ def storage_operations(user=Depends(require_permission("storage.read")), db=Depe
         "cleanup": {status: count for status, count in cleanups},
     }
 
+
+@router.post("/operations/storage/reconcile")
+def reconcile_storage_manifests(
+    dry_run: bool = Query(True),
+    limit: int = Query(500, ge=1, le=5000),
+    user=Depends(require_permission("storage.manage")),
+    db=Depends(get_db),
+):
+    """Preview or backfill ownership manifests for referenced storage objects."""
+    try:
+        result = storage_manifest.reconcile(db, apply=not dry_run, limit=limit)
+    except RuntimeError as error:
+        raise HTTPException(503, str(error)) from error
+    audit(
+        db,
+        user.id,
+        "admin.storage.reconciled",
+        user.id,
+        new_value={"dry_run": dry_run, "counts": result["counts"]},
+    )
+    db.commit()
+    return result
+

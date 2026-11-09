@@ -1,10 +1,22 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle2, Database, FileText, Gauge, HardDrive, RefreshCw, Scale, ShieldCheck, Workflow } from "lucide-react";
+import { NavLink } from "react-router-dom";
 import { adminApi, hasAnyPermission } from "../api";
 import { Button, useApp } from "../ui";
 
 type Dashboard = { users: number; organizations: number; agencies: number; security_events: number; audit_events: number; tasks: Record<string, number> };
 type Health = { api: string; database: string; storage: string; redis: string; worker: string; scheduler: string; failed_jobs: number; webhook_failures: number; notification_failures: number; email: string; payment_provider: string; migrations: string; backups: string };
+
+const modules = [
+  { path: "/admin/platform/security", label: "Security", description: "Investigate events, sessions, and resolutions.", icon: ShieldCheck, permissions: ["security.read"] },
+  { path: "/admin/platform/operations", label: "Operations", description: "Monitor queues, workers, storage, and failures.", icon: Activity, permissions: ["operations.read"] },
+  { path: "/admin/platform/privacy", label: "Privacy & retention", description: "Review retention eligibility and governed sweeps.", icon: Scale, permissions: ["retention.read"] },
+  { path: "/admin/platform/workflows", label: "Workflows", description: "Review governed workflow definitions and status.", icon: Workflow, permissions: ["workflows.read"] },
+  { path: "/admin/platform/usage", label: "Usage & entitlements", description: "Inspect the current subscriber entitlement state.", icon: Gauge, permissions: ["usage.read"] },
+  { path: "/admin/platform/storage", label: "Storage", description: "Review manifests and reconcile referenced objects.", icon: HardDrive, permissions: ["storage.read"] },
+  { path: "/admin/audit-logs", label: "Audit evidence", description: "Search append-only governance evidence.", icon: FileText, permissions: ["audit.read"] },
+  { path: "/system-health", label: "System health", description: "View service and deployment readiness signals.", icon: Database, permissions: ["operations.read"] },
+];
 
 export function PlatformAdministration() {
   const { user, toast } = useApp();
@@ -43,6 +55,12 @@ export function PlatformAdministration() {
       <div className="stat-grid">
         {[["Users", dashboard?.users ?? "—"], ["Organizations", dashboard?.organizations ?? "—"], ["Agencies", dashboard?.agencies ?? "—"], ["Security events", dashboard?.security_events ?? "—"]].map(([label, value]) => <div className="stat-card" key={label}><span className="muted">{label}</span><strong>{value}</strong></div>)}
       </div>
+      <section className="panel">
+        <div className="panel-heading"><div><span className="eyebrow">GOVERNANCE MODULES</span><h2>Open a focused workspace</h2><p>Each module is independently authorized by its backend permission.</p></div><Gauge size={19} /></div>
+        <div className="two-column">
+          {modules.filter((item) => hasAnyPermission(user, item.permissions)).map(({ path, label, description, icon: Icon }) => <NavLink className="panel" key={path} to={path}><div className="panel-heading"><div><h2>{label}</h2><p>{description}</p></div><Icon size={18} /></div><span className="text-link">Open module →</span></NavLink>)}
+        </div>
+      </section>
       <div className="two-column">
         <section className="panel"><div className="panel-heading"><div><span className="eyebrow">OPERATIONS</span><h2>Production readiness</h2></div><Activity size={19} /></div>{health && <div className="status-list">{Object.entries(health).filter(([key]) => ["api", "database", "storage", "redis", "worker", "scheduler", "email", "payment_provider", "migrations", "backups"].includes(key)).map(([key, value]) => <div className="status-row" key={key}><span>{key.replaceAll("_", " ")}</span><span className={String(value).includes("UP") || value === "CONFIGURED" ? "status-good" : "status-warn"}>{String(value)} {String(value).includes("UP") || value === "CONFIGURED" ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}</span></div>)}</div>}</section>
         <section className="panel"><div className="panel-heading"><div><span className="eyebrow">QUEUE</span><h2>Background jobs</h2></div><Activity size={19} /></div><div className="status-list">{Object.entries(dashboard?.tasks || {}).map(([key, value]) => <div className="status-row" key={key}><span>{key}</span><strong>{value}</strong></div>)}{health && <div className="status-row"><span>Failed / dead</span><strong className={health.failed_jobs ? "status-warn" : "status-good"}>{health.failed_jobs}</strong></div>}</div></section>

@@ -134,6 +134,15 @@ export const adminApi = {
     send(`/admin/security/events/${eventId}/resolution`, data),
   getOperationsHealth: () => api("/admin/operations/health"),
   listOperationJobs: (params?: { status?: string; page?: number; page_size?: number }) => api(withQuery("/admin/operations/jobs", params)),
+  getStorageOperations: () => api("/admin/operations/storage"),
+  reconcileStorage: (dryRun = true, limit = 500) =>
+    api(withQuery("/admin/operations/storage/reconcile", { dry_run: dryRun, limit }), { method: "POST" }),
+  getRetentionReport: () => api("/admin/privacy/retention-report"),
+  runRetentionSweep: (dryRun = true) =>
+    api(withQuery("/admin/privacy/retention-sweep", { dry_run: dryRun }), { method: "POST" }),
+  listWorkflows: () => api("/admin/workflows"),
+  getUsageEntitlement: (subscriberType: "organization" | "agency" | "user", subscriberId: string) =>
+    api(`/admin/usage/entitlements/${subscriberType}/${subscriberId}`),
   reviewWorkflow: (workflowId: string, data: unknown) => send(`/admin/workflows/${workflowId}/review`, data),
   listUsers: (params?: { role?: string; organization_id?: string; agency_id?: string; active?: boolean; page?: number; page_size?: number }) =>
     api(withQuery("/admin/users", params)),
