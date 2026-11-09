@@ -19,7 +19,9 @@ those primitives. The implementation therefore uses additive slices:
 4. **Operator experience:** a role-aware platform control center and API client
    methods, while leaving legacy Operations routes available during extraction.
 5. **Verification:** focused tests, existing regression tests, TypeScript
-   typecheck, Python compilation/lint, and migration-graph review.
+   typecheck, Python compilation/lint, forward MySQL migration/drift checks,
+   and migration-graph review. The destructive legacy rollback rehearsal is
+   available separately with `MIGRATION_ROLLBACK_CHECK=1`.
 6. **Release gates:** provider credentials, clean hosted-service startup,
    backup restore rehearsal, monitoring delivery, and legal/security approval
    remain evidence-based gates outside a source-only implementation pass.

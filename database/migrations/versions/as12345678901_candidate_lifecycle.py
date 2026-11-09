@@ -114,10 +114,10 @@ def downgrade():
     op.drop_table("candidate_lifecycle_events")
     op.drop_table("candidate_onboarding_cases")
     with op.batch_alter_table("employees") as batch:
-        batch.drop_index("ix_employees_source_offer_id")
-        batch.drop_index("ix_employees_source_application_id")
         batch.drop_constraint("fk_employees_source_offer_id", type_="foreignkey")
         batch.drop_constraint("fk_employees_source_application_id", type_="foreignkey")
+        batch.drop_index("ix_employees_source_offer_id")
+        batch.drop_index("ix_employees_source_application_id")
         batch.drop_column("source_offer_id")
         batch.drop_column("source_application_id")
     with op.batch_alter_table("applications") as batch:

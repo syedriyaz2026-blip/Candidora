@@ -9,6 +9,23 @@ branch_labels = None
 depends_on = None
 
 
+def _drop_fields_if_present(table, columns=(), indexes=(), foreign_keys=()):
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {column["name"] for column in inspector.get_columns(table)}
+    existing_indexes = {index["name"] for index in inspector.get_indexes(table)}
+    existing_foreign_keys = {foreign_key["name"] for foreign_key in inspector.get_foreign_keys(table)}
+    with op.batch_alter_table(table) as batch:
+        for name in foreign_keys:
+            if name in existing_foreign_keys:
+                batch.drop_constraint(name, type_="foreignkey")
+        for name in indexes:
+            if name in existing_indexes:
+                batch.drop_index(name)
+        for name in columns:
+            if name in existing_columns:
+                batch.drop_column(name)
+
+
 def upgrade():
     with op.batch_alter_table("workflow_definitions") as batch:
         batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
@@ -173,37 +190,37 @@ def downgrade():
     op.drop_table("usage_events")
     op.drop_table("security_event_resolutions")
     op.drop_table("security_events")
-    with op.batch_alter_table("audit_logs") as batch:
-        for name in ("ix_audit_logs_event_hash", "ix_audit_logs_previous_hash", "ix_audit_logs_request_id", "ix_audit_logs_agency_id", "ix_audit_logs_organization_id", "ix_audit_logs_action_created"):
-            batch.drop_index(name)
-        batch.drop_constraint("fk_audit_logs_agency_id", type_="foreignkey")
-        batch.drop_constraint("fk_audit_logs_organization_id", type_="foreignkey")
-        for name in ("event_hash", "previous_hash", "new_value", "previous_value", "approval_reference", "reason", "request_id", "user_agent", "ip_address", "agency_id", "organization_id"):
-            batch.drop_column(name)
-    with op.batch_alter_table("worker_jobs") as batch:
-        for name in ("ix_worker_jobs_last_heartbeat_at", "ix_worker_jobs_idempotency_key", "ix_worker_jobs_correlation_id", "ix_worker_jobs_job_type"):
-            batch.drop_index(name)
-        for name in ("last_heartbeat_at", "completed_at", "started_at", "idempotency_key", "correlation_id", "job_type"):
-            batch.drop_column(name)
-    with op.batch_alter_table("agencies") as batch:
-        batch.drop_index("ix_agencies_next_review_at")
-        batch.drop_index("ix_agencies_reviewed_by")
-        batch.drop_constraint("fk_agencies_reviewed_by", type_="foreignkey")
-        batch.drop_column("next_review_at")
-        batch.drop_column("review_reason")
-        batch.drop_column("reviewed_by")
-    with op.batch_alter_table("users") as batch:
-        for name in ("ix_users_locked_until", "ix_users_last_login_at", "ix_users_account_status"):
-            batch.drop_index(name)
-        for name in ("retention_status", "consent_status", "locked_until", "login_failure_count", "last_login_at", "account_status_reason", "account_status"):
-            batch.drop_column(name)
-    with op.batch_alter_table("organizations") as batch:
-        batch.drop_index("ix_organizations_owner_user_id")
-        batch.drop_constraint("fk_organizations_owner_user_id", type_="foreignkey")
-        batch.drop_column("owner_user_id")
-    with op.batch_alter_table("workflow_definitions") as batch:
-        batch.drop_index("ix_workflow_definitions_approval_status")
-        batch.drop_index("ix_workflow_definitions_owner_user_id")
-        batch.drop_constraint("fk_workflow_definitions_owner_user_id", type_="foreignkey")
-        for name in ("idempotency_scope", "timeout_seconds", "retry_policy", "error_policy", "test_mode", "approval_status", "owner_user_id"):
-            batch.drop_column(name)
+    _drop_fields_if_present(
+        "audit_logs",
+        columns=("event_hash", "previous_hash", "new_value", "previous_value", "approval_reference", "reason", "request_id", "user_agent", "ip_address", "agency_id", "organization_id"),
+        indexes=("ix_audit_logs_event_hash", "ix_audit_logs_previous_hash", "ix_audit_logs_request_id", "ix_audit_logs_agency_id", "ix_audit_logs_organization_id", "ix_audit_logs_action_created"),
+        foreign_keys=("fk_audit_logs_agency_id", "fk_audit_logs_organization_id"),
+    )
+    _drop_fields_if_present(
+        "worker_jobs",
+        columns=("last_heartbeat_at", "completed_at", "started_at", "idempotency_key", "correlation_id", "job_type"),
+        indexes=("ix_worker_jobs_last_heartbeat_at", "ix_worker_jobs_idempotency_key", "ix_worker_jobs_correlation_id", "ix_worker_jobs_job_type"),
+    )
+    _drop_fields_if_present(
+        "agencies",
+        columns=("next_review_at", "review_reason", "reviewed_by"),
+        indexes=("ix_agencies_next_review_at", "ix_agencies_reviewed_by"),
+        foreign_keys=("fk_agencies_reviewed_by",),
+    )
+    _drop_fields_if_present(
+        "users",
+        columns=("retention_status", "consent_status", "locked_until", "login_failure_count", "last_login_at", "account_status_reason", "account_status"),
+        indexes=("ix_users_locked_until", "ix_users_last_login_at", "ix_users_account_status"),
+    )
+    _drop_fields_if_present(
+        "organizations",
+        columns=("owner_user_id",),
+        indexes=("ix_organizations_owner_user_id",),
+        foreign_keys=("fk_organizations_owner_user_id",),
+    )
+    _drop_fields_if_present(
+        "workflow_definitions",
+        columns=("idempotency_scope", "timeout_seconds", "retry_policy", "error_policy", "test_mode", "approval_status", "owner_user_id"),
+        indexes=("ix_workflow_definitions_approval_status", "ix_workflow_definitions_owner_user_id"),
+        foreign_keys=("fk_workflow_definitions_owner_user_id",),
+    )
