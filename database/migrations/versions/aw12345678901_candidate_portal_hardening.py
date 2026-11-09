@@ -112,9 +112,16 @@ def upgrade():
 def downgrade():
     op.drop_table("message_relationship_controls")
     op.drop_table("candidate_onboarding_item_reviews")
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {column["name"] for column in inspector.get_columns("employee_documents")}
+    existing_indexes = {index["name"] for index in inspector.get_indexes("employee_documents")}
+    existing_foreign_keys = {fk["name"] for fk in inspector.get_foreign_keys("employee_documents")}
     with op.batch_alter_table("employee_documents") as batch:
-        batch.drop_index("ix_employee_documents_supersedes_id")
-        batch.drop_index("ix_employee_documents_onboarding_case_id")
-        batch.drop_constraint("fk_employee_documents_onboarding_case_id", type_="foreignkey")
+        if "fk_employee_documents_onboarding_case_id" in existing_foreign_keys:
+            batch.drop_constraint("fk_employee_documents_onboarding_case_id", type_="foreignkey")
+        for index_name in ("ix_employee_documents_supersedes_id", "ix_employee_documents_onboarding_case_id"):
+            if index_name in existing_indexes:
+                batch.drop_index(index_name)
         for name in ("review_note", "supersedes_id", "version", "onboarding_case_id"):
-            batch.drop_column(name)
+            if name in existing_columns:
+                batch.drop_column(name)
