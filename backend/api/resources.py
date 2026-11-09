@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from backend import models as m
 from backend import schemas as s
 from backend import storage
+from backend import storage_manifest
 from backend.candidate_lifecycle import profile_completeness, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
@@ -124,6 +125,19 @@ def upload_resume(file: UploadFile = File(...), user=Depends(workspace_user), db
         )
         db.add(row)
         db.flush()
+        storage_manifest.register(
+            db,
+            key,
+            content,
+            user_id=user.id,
+            organization_id=user.organization_id,
+            owner_type="USER",
+            owner_id=user.id,
+            source_type="RESUME",
+            source_id=row.id,
+            document_category="resume",
+            retention_category="resumes",
+        )
         attempt.status = "COMPLETED"
         db.add(
             m.ResumeVersion(

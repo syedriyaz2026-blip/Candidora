@@ -35,7 +35,7 @@ REGISTERED
 1. Apply migration `as12345678901_candidate_lifecycle`.
 2. Deploy the additive model fields and tables.
 3. Backfill existing candidate accounts as `REGISTERED`; do not rewrite historical applications.
-4. Verify that `as12345678901` is in the current migration chain before the repository head (currently `ay12345678901` in this workspace) and that upgrade succeeds in an isolated SQLite database.
+4. Verify that `as12345678901` is in the current migration chain before the repository head (currently `ba12345678901` in this workspace) and that upgrade succeeds in an isolated SQLite database.
 
 ### Phase 1 — identity and lifecycle (completed)
 

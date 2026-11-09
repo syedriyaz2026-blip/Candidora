@@ -9,8 +9,10 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend.agency_portal_services import fee_for_submission
+from backend.agency_operations import activate_contract_version, create_contract_version
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
+from backend.hr_access import job_scope_predicate
 from backend.matching import analyze_job_description
 from backend.offer_workflow import (
     approval_chain_complete,
@@ -37,6 +39,51 @@ def company_client_contracts(user=Depends(company_user), db=Depends(get_db)):
     return [public_contract(row) for row in rows]
 
 
+@router.post("/client-contracts", status_code=201)
+def create_company_client_contract(
+    data: s.CompanyClientContractInput, user=Depends(company_user), db=Depends(get_db)
+):
+    organization = current_company(db, user)
+    agency = db.get(m.Agency, data.agency_id)
+    if not agency or agency.status not in {"APPROVED", "VERIFIED", "ACTIVE"}:
+        raise HTTPException(404, "Approved agency not found")
+    start = data.start_date.astimezone(timezone.utc).replace(tzinfo=None)
+    end = data.end_date.astimezone(timezone.utc).replace(tzinfo=None) if data.end_date else None
+    contract = m.ClientContract(
+        client_organization_id=organization.id,
+        agency_id=agency.id,
+        title=data.title,
+        contract_type=data.contract_type,
+        status="DRAFT",
+        start_date=start,
+        end_date=end,
+        value=data.value,
+        currency=data.currency,
+        terms=data.terms,
+        contract_number=data.contract_number,
+        fee_type=data.fee_type,
+        fee_percentage=data.fee_percentage,
+        fixed_placement_fee=data.fixed_placement_fee,
+        replacement_period_days=data.replacement_period_days,
+        payment_terms=data.payment_terms,
+        candidate_ownership_days=data.candidate_ownership_days,
+        submission_limit=data.submission_limit,
+        covered_industries=data.covered_industries,
+        covered_locations=data.covered_locations,
+        covered_job_types=data.covered_job_types,
+        confidentiality_terms=data.confidentiality_terms,
+        data_processing_terms=data.data_processing_terms,
+        contact_persons=data.contact_persons,
+        approval_history=[{"status": "DRAFT", "actor_user_id": user.id, "at": m.utcnow().isoformat()}],
+    )
+    db.add(contract)
+    db.flush()
+    create_contract_version(db, contract, user.id, status="DRAFT", change_note="Initial company contract draft", version_number=1)
+    audit(db, user.id, "company.client_contract.created", contract.id, agency_id=agency.id)
+    db.commit()
+    return public_contract(contract)
+
+
 def public_contract(row):
     return {
         "id": row.id,
@@ -57,6 +104,7 @@ def public_contract(row):
         "candidate_ownership_days": row.candidate_ownership_days,
         "submission_limit": row.submission_limit,
         "approval_history": row.approval_history or [],
+        "current_version": row.current_version,
     }
 
 
@@ -93,14 +141,74 @@ def approve_client_contract(contract_id: str, user=Depends(company_user), db=Dep
         raise HTTPException(404, "Client contract not found")
     if contract.status != "DRAFT":
         raise HTTPException(409, "Only draft contracts can be approved")
-    contract.status = "ACTIVE"
-    contract.approval_history = [
-        *(contract.approval_history or []),
-        {"status": "ACTIVE", "actor_user_id": user.id, "at": m.utcnow().isoformat()},
-    ]
+    version = db.scalar(
+        select(m.ClientContractVersion)
+        .where(m.ClientContractVersion.contract_id == contract.id, m.ClientContractVersion.status == "DRAFT")
+        .order_by(m.ClientContractVersion.version_number.desc())
+    )
+    if not version:
+        db.flush()
+        version = create_contract_version(db, contract, user.id, status="DRAFT", change_note="Backfilled contract version")
+    activate_contract_version(db, contract, version, user.id)
     audit(db, user.id, "company.client_contract.approved", contract.id)
     db.commit()
     return public_contract(contract)
+
+
+@router.post("/client-contracts/{contract_id}/revision")
+def revise_company_client_contract(
+    contract_id: str,
+    data: s.ContractRevisionInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    current_company(db, user)
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == contract_id,
+            m.ClientContract.client_organization_id == user.organization_id,
+        )
+    )
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    if contract.status == "TERMINATED":
+        raise HTTPException(409, "A terminated contract cannot be revised")
+    values = data.model_dump(exclude_unset=True)
+    change_note = values.pop("change_note", "")
+    if values.get("end_date"):
+        values["end_date"] = values["end_date"].astimezone(timezone.utc).replace(tzinfo=None)
+    allowed = set(values)
+    for field in allowed:
+        if field in {"start_date", "contract_number"}:
+            continue
+        setattr(contract, field, values[field])
+    if not allowed:
+        raise HTTPException(422, "At least one contract field is required for a revision")
+    contract.status = "DRAFT"
+    db.flush()
+    version = create_contract_version(db, contract, user.id, change_note=change_note, status="DRAFT")
+    audit(db, user.id, "company.client_contract.revised", contract.id, version=version.version_number)
+    db.commit()
+    return public_contract(contract)
+
+
+@router.get("/client-contracts/{contract_id}/versions")
+def company_client_contract_versions(contract_id: str, user=Depends(company_user), db=Depends(get_db)):
+    current_company(db, user)
+    contract = db.scalar(
+        select(m.ClientContract).where(
+            m.ClientContract.id == contract_id,
+            m.ClientContract.client_organization_id == user.organization_id,
+        )
+    )
+    if not contract:
+        raise HTTPException(404, "Client contract not found")
+    rows = db.scalars(
+        select(m.ClientContractVersion)
+        .where(m.ClientContractVersion.contract_id == contract.id)
+        .order_by(m.ClientContractVersion.version_number.desc())
+    ).all()
+    return {"items": [public(row) for row in rows]}
 
 
 @router.post("/jobs/{job_id}/agency-shares", status_code=201)
@@ -117,6 +225,7 @@ def share_company_job_with_agency(
             m.Job.id == job_id,
             m.Job.organization_id == organization.id,
             m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:
@@ -189,6 +298,7 @@ def list_company_job_agency_shares(job_id: str, user=Depends(company_user), db=D
             m.Job.id == job_id,
             m.Job.organization_id == organization.id,
             m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:
@@ -282,6 +392,7 @@ def update_company_job(job_id: str, data: s.AgencyJobInput, user=Depends(company
             m.Job.id == job_id,
             m.Job.organization_id == organization.id,
             m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:
@@ -323,7 +434,10 @@ def update_company_job_requirements(
     organization = current_company(db, user)
     job = db.scalar(
         select(m.Job).where(
-            m.Job.id == job_id, m.Job.organization_id == organization.id, m.Job.posting_type == "COMPANY"
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:
@@ -361,6 +475,7 @@ def company_jobs(user=Depends(company_user), db=Depends(get_db)):
         .where(
             (m.Job.user_id == user.id) | (m.Job.organization_id == user.organization_id),
             m.Job.posting_type.in_(["COMPANY", "AGENCY"]),
+            job_scope_predicate(db, user),
         )
         .order_by(m.Job.updated_at.desc())
     ).all()
@@ -373,7 +488,7 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
     rows = db.scalars(
         select(m.Application)
         .join(m.Job, m.Job.id == m.Application.job_id)
-        .where(m.Job.organization_id == user.organization_id)
+        .where(m.Job.organization_id == user.organization_id, job_scope_predicate(db, user))
         .order_by(m.Application.updated_at.desc())
     ).all()
     return [
@@ -424,7 +539,12 @@ def company_application_decision(
     organization = current_company(db, user)
     application = db.scalar(select(m.Application).where(m.Application.id == application_id))
     job = db.get(m.Job, application.job_id) if application else None
-    if not application or not job or job.organization_id != organization.id:
+    if (
+        not application
+        or not job
+        or job.organization_id != organization.id
+        or not db.scalar(select(m.Job.id).where(m.Job.id == job.id, job_scope_predicate(db, user)))
+    ):
         raise HTTPException(404, "Application not found")
     record_application_decision(db, application, user, data.status, data.reason)
     audit(db, user.id, "company.application.decision", application.id, status=data.status)
@@ -443,7 +563,12 @@ def company_application_offer(
     organization = current_company(db, user)
     application = db.get(m.Application, application_id)
     job = db.get(m.Job, application.job_id) if application else None
-    if not application or not job or job.organization_id != organization.id:
+    if (
+        not application
+        or not job
+        or job.organization_id != organization.id
+        or not db.scalar(select(m.Job.id).where(m.Job.id == job.id, job_scope_predicate(db, user)))
+    ):
         raise HTTPException(404, "Application not found")
     if application.status not in {"INTERVIEW_APPROVED", "OFFER"}:
         raise HTTPException(409, "An offer requires an approved human interview decision")
@@ -670,6 +795,7 @@ def configure_company_recruitment_workflow(
             m.Job.id == job_id,
             m.Job.organization_id == organization.id,
             m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:
@@ -711,6 +837,7 @@ def configure_company_interview_workflow(
             m.Job.id == job_id,
             m.Job.organization_id == organization.id,
             m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
         )
     )
     if not job:

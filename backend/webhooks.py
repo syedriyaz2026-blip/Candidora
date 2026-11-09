@@ -199,6 +199,11 @@ class WebhookConfig:
     max_retries: int = 5
     retry_delay_seconds: int = 60
     headers: Optional[Dict[str, str]] = None
+    organization_id: Optional[str] = None
+    agency_id: Optional[str] = None
+    created_by_user_id: Optional[str] = None
+    event_version: str = "1"
+    version: int = 1
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -220,6 +225,9 @@ class WebhookDelivery:
     response_body: Optional[str] = None
     error_message: Optional[str] = None
     completed_at: Optional[datetime] = None
+    organization_id: Optional[str] = None
+    agency_id: Optional[str] = None
+    event_version: str = "1"
 
 
 class WebhookManager:
@@ -236,10 +244,18 @@ class WebhookManager:
         timeout_seconds: int = 30,
         max_retries: int = 5,
         headers: Optional[Dict[str, str]] = None,
+        organization_id: Optional[str] = None,
+        agency_id: Optional[str] = None,
+        created_by_user_id: Optional[str] = None,
+        event_version: str = "1",
     ) -> WebhookConfig:
         """Register a new webhook."""
         with SessionLocal() as db:
             validated_url = validate_webhook_url(url)
+            if organization_id and agency_id:
+                raise ValueError("A webhook may belong to an organization or an agency, not both")
+            if not event_version.strip() or len(event_version) > 20:
+                raise ValueError("Webhook event version must be between 1 and 20 characters")
             secret = secret or self._generate_secret()
             if len(secret) < 32 or len(secret) > 200:
                 raise ValueError("Webhook secret must contain between 32 and 200 characters")
@@ -251,6 +267,11 @@ class WebhookManager:
                 timeout_seconds=timeout_seconds,
                 max_retries=max_retries,
                 headers=encode_webhook_headers(headers or {}),
+                organization_id=organization_id,
+                agency_id=agency_id,
+                created_by_user_id=created_by_user_id,
+                event_version=event_version.strip(),
+                version=1,
             )
             db.add(config)
             db.commit()
@@ -273,6 +294,11 @@ class WebhookManager:
             max_retries=model.max_retries,
             retry_delay_seconds=model.retry_delay_seconds,
             headers={},
+            organization_id=model.organization_id,
+            agency_id=model.agency_id,
+            created_by_user_id=model.created_by_user_id,
+            event_version=model.event_version,
+            version=model.version,
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -301,14 +327,26 @@ class WebhookManager:
         event_type: WebhookEventType,
         payload: Dict[str, Any],
         source_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        agency_id: Optional[str] = None,
+        event_version: Optional[str] = None,
     ) -> List[str]:
         """Trigger webhook event for all matching subscriptions."""
+        organization_id = organization_id or payload.get("organization_id") or payload.get("organizationId")
+        agency_id = agency_id or payload.get("agency_id") or payload.get("agencyId")
         with SessionLocal() as db:
-            webhooks = db.scalars(
+            candidates = db.scalars(
                 select(m.WebhookConfig).where(
                     m.WebhookConfig.is_active, m.WebhookConfig.events.contains([event_type.value])
                 )
             ).all()
+            webhooks = [
+                webhook
+                for webhook in candidates
+                if (webhook.organization_id is None and webhook.agency_id is None)
+                or (webhook.organization_id is not None and webhook.organization_id == organization_id)
+                or (webhook.agency_id is not None and webhook.agency_id == agency_id)
+            ]
 
             delivery_ids = []
             for webhook in webhooks:
@@ -318,6 +356,9 @@ class WebhookManager:
                     payload=payload,
                     status=WebhookDeliveryStatus.PENDING,
                     attempt=0,
+                    organization_id=organization_id,
+                    agency_id=agency_id,
+                    event_version=event_version or webhook.event_version,
                 )
                 db.add(delivery)
                 db.flush()
@@ -360,6 +401,7 @@ class WebhookManager:
                     "X-Webhook-Signature": signature,
                     "X-Webhook-Event": delivery.event_type,
                     "X-Webhook-Delivery": delivery.id,
+                    "X-Webhook-Version": delivery.event_version,
                 }
 
                 async with httpx.AsyncClient(
@@ -444,6 +486,9 @@ class WebhookManager:
                 error_message=delivery.error_message,
                 created_at=delivery.created_at,
                 completed_at=delivery.completed_at,
+                organization_id=delivery.organization_id,
+                agency_id=delivery.agency_id,
+                event_version=delivery.event_version,
             )
 
 

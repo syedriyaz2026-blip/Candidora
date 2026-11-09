@@ -41,12 +41,14 @@ Authentication helpers, recovery, and email-verification states (`/login`, `/res
 - The FastAPI app provides dynamic `/robots.txt` and `/sitemap.xml`. The dynamic sitemap adds only currently eligible public jobs.
 - Set `FRONTEND_ORIGIN` to the production HTTPS origin. Dynamic canonical URLs and the sitemap use that value; do not leave the example origin in production.
 - Set `VITE_SITE_URL` to the same production origin before `npm run build`; the build hook rewrites the static robots and sitemap fallbacks with absolute URLs.
+- `npm run build` also prerenders route-aware HTML shells for all marketing routes under `dist/`, including route-specific titles, descriptions, canonicals, robots directives, and a no-JavaScript fallback heading.
+- The postbuild validation fails when `REQUIRE_SEO_ORIGIN=true` is set without a real `VITE_SITE_URL`, or when any public route, canonical, robots directive, or sitemap entry is missing.
 - The reverse proxy must route `/robots.txt`, `/sitemap.xml`, and the SPA fallback to the same application origin.
 - The SVG social preview is intentionally local and exists at `/social-card.svg`; replace it with an approved raster asset if a social platform requires one.
 
 ## Privacy and analytics
 
-No third-party analytics was added because the repository does not expose an existing consent model. The implementation does not track resumes, payroll, employee records, messages, applications, or sensitive candidate data. Add analytics only after the product consent and opt-out flow is defined.
+Marketing analytics is now consent-gated in `frontend/src/analytics.ts`. The banner defaults to no tracking, stores a local grant/deny choice, allowlists only aggregate conversion fields, and never sends resumes, payroll, employee records, messages, application details, email addresses, names, or tokens. By default events stay in-page; set `VITE_ANALYTICS_ENDPOINT` to an approved first-party or edge collector to send them. The existing authenticated product analytics and privacy settings remain unchanged.
 
 ## Validation
 
@@ -61,4 +63,4 @@ python -m compileall -q backend
 pytest
 ```
 
-Known limitation: route-specific head tags are client-rendered. For best crawler behavior, production should prerender or SSR public marketing and public job routes, or use a proxy that serves equivalent route-aware HTML metadata.
+Known limitation: dynamic public job detail pages are still client-rendered because their content changes at runtime. Marketing routes are build-prerendered; add server rendering only if dynamic job pages also need fully populated HTML before JavaScript.

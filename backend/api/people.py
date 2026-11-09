@@ -16,12 +16,12 @@ from sqlalchemy import func, select, union
 
 from backend import models as m
 from backend import schemas as s
-from backend import storage, storage_cleanup
+from backend import storage, storage_cleanup, storage_manifest
 from backend.benefits_service import benefits_from_profile, merge_benefits
 from backend.candidate_lifecycle import ensure_onboarding_case, onboarding_review_complete, record_candidate_status
 from backend.config import settings
 from backend.db import get_db
-from backend.hr_access import employee_for, organization_id_for
+from backend.hr_access import employee_for, employee_scope_predicate, organization_id_for
 from backend.hr_approvals import queue_approval
 from backend.hr_lifecycle import validate_employee_status_transition
 from backend.leave_service import granted_leave_days, remaining_leave_days, validate_leave_request
@@ -574,7 +574,9 @@ def dynamic_report_data(
         return attendance_report(from_date=from_date, to_date=to_date, employee_id=None, user=user, db=db)
     if report_id.upper() == "LEAVE_BALANCE":
         employees = db.scalars(
-            select(m.Employee).where(m.Employee.organization_id == organization_id).order_by(m.Employee.employee_number)
+            select(m.Employee)
+            .where(m.Employee.organization_id == organization_id, employee_scope_predicate(db, user))
+            .order_by(m.Employee.employee_number)
         ).all()
         policies = db.scalars(
             select(m.LeavePolicy).where(
@@ -824,7 +826,7 @@ def attendance_report(
     query = (
         select(m.AttendanceRecord, m.Employee.employee_number)
         .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
-        .where(m.Employee.organization_id == org_id(user))
+        .where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
     )
     if employee_id:
         query = query.where(m.AttendanceRecord.employee_id == employee_id)
@@ -861,7 +863,7 @@ def export_attendance_report(
     query = (
         select(m.AttendanceRecord, m.Employee.employee_number)
         .join(m.Employee, m.Employee.id == m.AttendanceRecord.employee_id)
-        .where(m.Employee.organization_id == org_id(user))
+        .where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
     )
     if employee_id:
         query = query.where(m.AttendanceRecord.employee_id == employee_id)
@@ -1289,7 +1291,9 @@ def save_retention_policy(
 @router.get("/employees")
 def employees(user=Depends(require_permission("employees.read")), db=Depends(get_db)):
     rows = db.scalars(
-        select(m.Employee).where(m.Employee.organization_id == org_id(user)).order_by(m.Employee.employee_number)
+        select(m.Employee)
+        .where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
+        .order_by(m.Employee.employee_number)
     ).all()
     return {
         "items": [
@@ -1377,7 +1381,7 @@ def employees_paged(
     user=Depends(require_permission("employees.read")),
     db=Depends(get_db),
 ):
-    query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
+    query = select(m.Employee).where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
     if search:
         query = query.where(m.Employee.employee_number.ilike(f"%{search.strip()}%"))
     if status:
@@ -1409,7 +1413,7 @@ def onboarding_queue(
     db=Depends(get_db),
 ):
     """List organization-scoped pre-onboarding records for the HR queue."""
-    query = select(m.Employee).where(m.Employee.organization_id == org_id(user))
+    query = select(m.Employee).where(m.Employee.organization_id == org_id(user), employee_scope_predicate(db, user))
     if status:
         query = query.where(m.Employee.status == status.upper())
     rows = db.scalars(query.order_by(m.Employee.created_at.desc())).all()
@@ -5106,6 +5110,20 @@ def upload_self_service_onboarding_document(
         metadata_json={"original_file_name": data.file_name, "source": "SELF_SERVICE_ONBOARDING"},
     )
     db.add(doc)
+    db.flush()
+    storage_manifest.register(
+        db,
+        key,
+        content,
+        user_id=user.id,
+        organization_id=org_id(user),
+        owner_type="ORGANIZATION",
+        owner_id=org_id(user),
+        source_type="EMPLOYEE_DOCUMENT",
+        source_id=doc.id,
+        document_category=data.document_type,
+        retention_category="employee_documents",
+    )
     audit(db, user.id, "employee.self_service.onboarding.document_uploaded", doc.id, employee_id=employee.id)
     db.commit()
     db.refresh(doc)
@@ -6694,6 +6712,20 @@ def upload_onboarding_document(
         metadata_json={"original_file_name": data.file_name, "source": "ONBOARDING"},
     )
     db.add(doc)
+    db.flush()
+    storage_manifest.register(
+        db,
+        key,
+        content,
+        user_id=user.id,
+        organization_id=org_id(user),
+        owner_type="ORGANIZATION",
+        owner_id=org_id(user),
+        source_type="EMPLOYEE_DOCUMENT",
+        source_id=doc.id,
+        document_category=data.document_type,
+        retention_category="employee_documents",
+    )
     audit(db, user.id, "employee.onboarding.document_uploaded", doc.id, employee_id=employee_id)
     db.commit()
     db.refresh(doc)
@@ -6752,6 +6784,19 @@ def upload_employee_documents_bulk(
         )
         db.add(doc)
         db.flush()
+        storage_manifest.register(
+            db,
+            key,
+            content,
+            user_id=user.id,
+            organization_id=org_id(user),
+            owner_type="ORGANIZATION",
+            owner_id=org_id(user),
+            source_type="EMPLOYEE_DOCUMENT",
+            source_id=doc.id,
+            document_category=data.document_type,
+            retention_category="employee_documents",
+        )
         created.append({"id": doc.id, "file_name": file_name, "status": doc.status})
     audit(db, user.id, "employee.documents.bulk_uploaded", employee_id, employee_id=employee_id, count=len(created))
     db.commit()

@@ -62,6 +62,7 @@ def tick(db):
     publish_interview_reminders(db)
     enforce_product_event_retention(db)
     handle_job_expiry(db, now)
+    expire_agency_authorizations(db, now)
     expire_application_review_sla(db, now)
     return runs
 
@@ -169,6 +170,123 @@ def handle_job_expiry(db, now=None):
         db.commit()
 
     return {"expiring_notified": len(expiring_soon), "expired_archived": len(expired_jobs)}
+
+
+def expire_agency_authorizations(db, now=None):
+    """Expire agency contracts and job shares without waiting for a browser.
+
+    Agency access is time-bound at both the contract and assignment level.
+    The scheduler owns the transition so expired access is revoked even when
+    no company or recruiter opens the portal after the deadline.
+    """
+    now = now or m.utcnow()
+    changed_shares = 0
+    changed_contracts = 0
+
+    expired_contracts = db.scalars(
+        select(m.ClientContract).where(
+            m.ClientContract.status == "ACTIVE",
+            m.ClientContract.end_date.is_not(None),
+            m.ClientContract.end_date <= now,
+        )
+    ).all()
+    for contract in expired_contracts:
+        contract.status = "EXPIRED"
+        changed_contracts += 1
+        agency = db.get(m.Agency, contract.agency_id)
+        actor_id = agency.owner_user_id if agency else None
+        if actor_id:
+            audit(
+                db,
+                actor_id,
+                "agency.client_contract.auto_expired",
+                contract.id,
+                organization_id=contract.client_organization_id,
+                agency_id=contract.agency_id,
+                reason="Contract end date reached",
+            )
+        shares = db.scalars(
+            select(m.AgencyJobShare).where(
+                m.AgencyJobShare.contract_id == contract.id,
+                m.AgencyJobShare.status.in_(["PENDING", "ACTIVE"]),
+            )
+        ).all()
+        for share in shares:
+            share.status = "EXPIRED"
+            share.revoked_at = now
+            changed_shares += 1
+            if share.shared_by_user_id:
+                notify(
+                    db,
+                    share.shared_by_user_id,
+                    "Agency assignment expired",
+                    "An agency job assignment expired because its contract ended.",
+                    "/company",
+                    "agency",
+                )
+            members = db.scalars(
+                select(m.AgencyMember.user_id).where(
+                    m.AgencyMember.agency_id == share.agency_id,
+                    m.AgencyMember.active.is_(True),
+                )
+            ).all()
+            for member_id in members:
+                notify(
+                    db,
+                    member_id,
+                    "Agency job assignment expired",
+                    "A company job assignment is no longer available because its contract ended.",
+                    "/agency",
+                    "agency",
+                )
+
+    deadline_shares = db.scalars(
+        select(m.AgencyJobShare).where(
+            m.AgencyJobShare.status.in_(["PENDING", "ACTIVE"]),
+            m.AgencyJobShare.submission_deadline.is_not(None),
+            m.AgencyJobShare.submission_deadline <= now,
+        )
+    ).all()
+    for share in deadline_shares:
+        share.status = "EXPIRED"
+        share.revoked_at = now
+        changed_shares += 1
+        audit(
+            db,
+            share.shared_by_user_id,
+            "company.agency_job_share.auto_expired",
+            share.id,
+            organization_id=share.organization_id,
+            agency_id=share.agency_id,
+            reason="Submission deadline reached",
+        )
+        notify(
+            db,
+            share.shared_by_user_id,
+            "Agency assignment expired",
+            "The agency submission deadline for a company job has passed.",
+            "/company",
+            "agency",
+        )
+        members = db.scalars(
+            select(m.AgencyMember.user_id).where(
+                m.AgencyMember.agency_id == share.agency_id,
+                m.AgencyMember.active.is_(True),
+            )
+        ).all()
+        for member_id in members:
+            notify(
+                db,
+                member_id,
+                "Agency job assignment expired",
+                "A company job assignment reached its submission deadline.",
+                "/agency",
+                "agency",
+            )
+
+    if changed_contracts or changed_shares:
+        db.commit()
+    return {"contracts_expired": changed_contracts, "shares_expired": changed_shares}
 
 
 def enforce_product_event_retention(db, now=None):

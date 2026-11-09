@@ -24,6 +24,7 @@ from backend.rbac import user_has_role
 from backend.security import audit, current_user, owned, public
 from backend.services import create_application, event, notify
 from backend.storage import put
+from backend import storage_manifest
 from backend.upload_security import scan_upload
 
 router = APIRouter(prefix="/api/candidate", tags=["Candidate lifecycle"])
@@ -709,6 +710,20 @@ def upload_onboarding_document(
         supersedes_id=previous.id if previous else None,
     )
     db.add(document)
+    db.flush()
+    storage_manifest.register(
+        db,
+        key,
+        content,
+        user_id=user.id,
+        organization_id=row.organization_id,
+        owner_type="ORGANIZATION",
+        owner_id=row.organization_id,
+        source_type="EMPLOYEE_DOCUMENT",
+        source_id=document.id,
+        document_category=data.document_type,
+        retention_category="employee_documents",
+    )
     if item:
         row.item_status = {**(row.item_status or {}), item: "UPLOADED"}
         if previous:

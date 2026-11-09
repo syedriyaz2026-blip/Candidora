@@ -14,7 +14,7 @@ from backend.rbac import (
     remove_role_from_user,
     user_has_role,
 )
-from backend.security import audit, require_permission
+from backend.security import audit, require_organization_permission, require_permission
 from backend.services import notify
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
@@ -27,7 +27,7 @@ def organization_for(user):
 
 
 @router.get("/access-matrix")
-def access_matrix(user=Depends(require_permission("organization.manage"))):
+def access_matrix(user=Depends(require_organization_permission("organization.manage"))):
     """Publish the effective resource/action policy for the organization workspace."""
     return {
         "scope_model": {
@@ -50,7 +50,7 @@ def access_matrix(user=Depends(require_permission("organization.manage"))):
 
 
 @router.get("/organization")
-def organization(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def organization(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org_id = organization_for(user)
     org = db.get(m.Organization, org_id)
     units = db.scalars(
@@ -94,7 +94,7 @@ def organization(user=Depends(require_permission("organizations.read")), db=Depe
 
 
 @router.get("/company/details")
-def company_details(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_details(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -113,7 +113,7 @@ def company_details(user=Depends(require_permission("organizations.read")), db=D
 
 @router.put("/company/details")
 def update_company_details(
-    data: s.OrganizationUpdate, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+    data: s.OrganizationUpdate, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
 ):
     org = db.get(m.Organization, organization_for(user))
     if not org:
@@ -145,7 +145,7 @@ def update_company_details(
 
 
 @router.get("/company/list")
-def company_list(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_list(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -158,7 +158,7 @@ def company_list(user=Depends(require_permission("organizations.read")), db=Depe
 
 
 @router.get("/company/deputed")
-def deputed_company_list(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def deputed_company_list(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     # Deputed companies in the legacy system are represented by local metadata;
     # no cross-tenant lookup is permitted.
     org = db.get(m.Organization, organization_for(user))
@@ -179,7 +179,7 @@ def deputed_company_list(user=Depends(require_permission("organizations.read")),
 
 @router.put("/company/deputed")
 def update_deputed_company_details(
-    data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+    data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
 ):
     org = db.get(m.Organization, organization_for(user))
     if not org:
@@ -194,7 +194,7 @@ def update_deputed_company_details(
 
 
 @router.get("/company/tabs")
-def company_tabs(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_tabs(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -204,7 +204,7 @@ def company_tabs(user=Depends(require_permission("organizations.read")), db=Depe
 
 
 @router.put("/company/tabs")
-def update_company_tabs(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def update_company_tabs(data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -218,7 +218,7 @@ def update_company_tabs(data: dict, user=Depends(require_permission("organizatio
 
 
 @router.get("/company/client-id")
-def company_client_id(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_client_id(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -231,7 +231,7 @@ def company_client_id(user=Depends(require_permission("organizations.read")), db
 
 
 @router.get("/company/connection-test")
-def company_connection_test(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_connection_test(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -242,7 +242,7 @@ def company_connection_test(user=Depends(require_permission("organizations.read"
 
 
 @router.get("/company/ess-log-history")
-def company_ess_log_history(limit: int = 100, user=Depends(require_permission("audit.read")), db=Depends(get_db)):
+def company_ess_log_history(limit: int = 100, user=Depends(require_organization_permission("audit.read")), db=Depends(get_db)):
     organization_id = organization_for(user)
     rows = db.execute(
         select(m.Audit, m.User.email)
@@ -267,7 +267,7 @@ def company_ess_log_history(limit: int = 100, user=Depends(require_permission("a
 
 
 @router.get("/company/head-office")
-def company_head_office(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def company_head_office(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -275,7 +275,7 @@ def company_head_office(user=Depends(require_permission("organizations.read")), 
 
 
 @router.put("/company/head-office")
-def update_company_head_office(data: dict, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def update_company_head_office(data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -293,7 +293,7 @@ def lookup_values(
     vendor_id: int | None = None,
     company_id: int | None = None,
     statutory_financial_year: int | None = None,
-    user=Depends(require_permission("organizations.read")),
+    user=Depends(require_organization_permission("organizations.read")),
     db=Depends(get_db),
 ):
     """Organization-scoped replacement for Emanage's LookupValues endpoint.
@@ -345,7 +345,7 @@ def lookup_values(
 
 @router.post("/units", status_code=201)
 def create_unit(
-    data: s.OrganizationUnitInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+    data: s.OrganizationUnitInput, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
 ):
     org_id = organization_for(user)
     if data.parent_id and not db.scalar(
@@ -380,7 +380,7 @@ def create_unit(
 
 
 @router.post("/positions", status_code=201)
-def create_position(data: s.PositionInput, user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
+def create_position(data: s.PositionInput, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     if data.unit_id and not db.scalar(
         select(m.OrganizationUnit.id).where(
@@ -400,7 +400,7 @@ def create_position(data: s.PositionInput, user=Depends(require_permission("orga
 
 
 @router.get("/members")
-def members(user=Depends(require_permission("organizations.read")), db=Depends(get_db)):
+def members(user=Depends(require_organization_permission("organizations.read")), db=Depends(get_db)):
     """Return organization members with their effective primary role for RBAC administration."""
     org_id = organization_for(user)
     rows = db.scalars(select(m.User).where(m.User.organization_id == org_id).order_by(m.User.name, m.User.email)).all()
@@ -423,7 +423,7 @@ def members(user=Depends(require_permission("organizations.read")), db=Depends(g
 def assign_member_role(
     member_id: str,
     data: s.OrganizationMemberRoleInput,
-    user=Depends(require_permission("organization.manage")),
+    user=Depends(require_organization_permission("organization.manage")),
     db=Depends(get_db),
 ):
     """Assign an organization member a safe company role without granting global admin access."""
@@ -443,7 +443,7 @@ def assign_member_role(
 
 @router.delete("/members/{member_id}/role/{role_name}")
 def remove_member_role(
-    member_id: str, role_name: str, user=Depends(require_permission("organization.manage")), db=Depends(get_db)
+    member_id: str, role_name: str, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
 ):
     org_id = organization_for(user)
     target = db.get(m.User, member_id)

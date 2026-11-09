@@ -207,6 +207,7 @@ ROLE_PERMISSIONS = {
         "operations.read",
         "storage.read",
         "workflows.read",
+        "webhooks.manage",
     ],
     "platform_operations_admin": [
         "users.read", "users.update", "organizations.read", "organizations.update",
@@ -214,6 +215,7 @@ ROLE_PERMISSIONS = {
         "applications.read", "applications.update", "notifications.read", "notifications.manage",
         "workflows.read", "workflows.manage", "operations.read", "operations.manage", "audit.read",
         "profile.read", "profile.update",
+        "webhooks.manage",
     ],
     "security_admin": [
         "users.read", "users.update", "audit.read", "audit.export", "security.read", "security.manage",
@@ -287,6 +289,7 @@ ROLE_PERMISSIONS = {
         "jobs.read",
         "applications.read",
         "applications.manage",
+        "webhooks.manage",
     ],
     "hr_admin": [
         "users.read",
@@ -370,6 +373,7 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+        "webhooks.manage",
     ],
     "agency_recruiter": [
         "jobs.read",

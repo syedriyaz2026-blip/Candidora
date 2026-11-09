@@ -287,6 +287,14 @@
 .marketing-footer-grid strong { color: #fff; margin-bottom: 6px; }
 .marketing-footer-grid a { color: rgb(255 255 255 / 70%); }
 .marketing-footer-bottom { border-top: 1px solid rgb(255 255 255 / 13%); margin-top: 42px; padding-top: 17px; display: flex; justify-content: space-between; color: rgb(255 255 255 / 52%); font-size: 11px; }
+.marketing-consent { position: fixed; left: 18px; right: 18px; bottom: 18px; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 18px 50px rgb(27 32 36 / 18%); }
+.marketing-consent p { margin: 4px 0 0; max-width: 720px; color: var(--muted); line-height: 1.5; font-size: 12px; }
+.marketing-consent-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.marketing-config-note { color: var(--muted); font-size: 13px; }
+.marketing-contact-form { display: grid; gap: 8px; margin-top: 16px; }
+.marketing-contact-form label { color: var(--muted); font-size: 12px; font-weight: 700; }
+.marketing-contact-form .button { margin-top: 5px; }
+.form-success { color: var(--success) !important; font-weight: 700; font-size: 12px; }
 .public-jobs-hero { padding-bottom: 35px; }
 .public-jobs-search { display: flex; align-items: center; gap: 12px; max-width: 820px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 9px 8px 16px; margin-top: 30px; }
 .public-jobs-search > svg { color: var(--muted); flex-shrink: 0; }
@@ -363,6 +371,9 @@
   .public-jobs-search input { flex: 1 1 190px; }
   .public-jobs-search .button { width: 100%; justify-content: center; }
   .public-job-aside { display: flex; }
+  .marketing-consent { left: 10px; right: 10px; bottom: 10px; align-items: stretch; flex-direction: column; gap: 12px; }
+  .marketing-consent-actions { flex-direction: column-reverse; }
+  .marketing-consent-actions .button { width: 100%; justify-content: center; }
 }
 * {
   box-sizing: border-box;

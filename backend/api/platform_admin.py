@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text, update
 
 from backend import models as m
+from backend import storage_manifest
 from backend.config import settings
 from backend.db import get_db
 from backend.platform_governance import record_security_event, verify_security_event_chain
@@ -759,5 +760,14 @@ def storage_operations(user=Depends(require_permission("storage.read")), db=Depe
     usage_bytes = 0
     if settings().storage_backend == "local" and settings().storage_path.is_dir():
         usage_bytes = sum(path.stat().st_size for path in settings().storage_path.rglob("*") if path.is_file())
-    return {"backend": settings().storage_backend, "usage_bytes": usage_bytes, "cleanup": {status: count for status, count in cleanups}}
+    organization_ids = None if _is_super(db, user) else _org_ids(db, user)
+    manifest = storage_manifest.usage(db, organization_ids)
+    return {
+        "backend": settings().storage_backend,
+        "usage_bytes": usage_bytes,
+        "manifest_usage_bytes": manifest["bytes"],
+        "manifest_objects": manifest["objects"],
+        "manifest_by_category": manifest["by_category"],
+        "cleanup": {status: count for status, count in cleanups},
+    }
 

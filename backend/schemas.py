@@ -1289,6 +1289,95 @@ class ClientContractInput(Input):
         return self
 
 
+class CompanyClientContractInput(ClientContractInput):
+    agency_id: str
+
+
+class ContractRevisionInput(Input):
+    change_note: str = Field(default="", max_length=4000)
+    title: str | None = Field(default=None, min_length=2, max_length=200)
+    contract_type: Literal["retainer", "contingency", "exclusive", "non_exclusive"] | None = None
+    end_date: datetime | None = None
+    value: float | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    terms: str | None = Field(default=None, max_length=20000)
+    fee_type: Literal["PERCENTAGE", "FIXED", "RETAINER", "NONE"] | None = None
+    fee_percentage: float | None = Field(default=None, ge=0, le=100)
+    fixed_placement_fee: float | None = Field(default=None, ge=0)
+    replacement_period_days: int | None = Field(default=None, ge=0, le=3650)
+    payment_terms: str | None = Field(default=None, max_length=120)
+    candidate_ownership_days: int | None = Field(default=None, ge=0, le=3650)
+    submission_limit: int | None = Field(default=None, ge=1, le=100000)
+    covered_industries: list[str] | None = Field(default=None, max_length=100)
+    covered_locations: list[str] | None = Field(default=None, max_length=100)
+    covered_job_types: list[str] | None = Field(default=None, max_length=100)
+    confidentiality_terms: str | None = Field(default=None, max_length=20000)
+    data_processing_terms: str | None = Field(default=None, max_length=20000)
+    contact_persons: list[dict] | None = Field(default=None, max_length=20)
+
+    @field_validator("end_date")
+    @classmethod
+    def end_date_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Contract end date must include a timezone")
+        return value
+
+
+class AgencyAssignmentInput(Input):
+    recruiter_user_id: str
+    client_organization_id: str | None = None
+    job_id: str | None = None
+    candidate_user_id: str | None = None
+    scope_type: Literal["CLIENT", "JOB", "CANDIDATE", "ASSIGNED"] = "JOB"
+    scope_ids: list[str] = Field(default_factory=list, max_length=1000)
+    note: str = Field(default="", max_length=4000)
+
+
+class AgencyAssignmentDecisionInput(Input):
+    decision: Literal["APPROVE", "REJECT", "REVOKE"]
+    note: str = Field(default="", max_length=4000)
+
+
+class AgencyInvoiceInput(Input):
+    tax_rate: float = Field(default=0, ge=0, le=100)
+    due_date: datetime | None = None
+    notes: str = Field(default="", max_length=4000)
+
+    @field_validator("due_date")
+    @classmethod
+    def due_date_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Due date must include a timezone")
+        return value
+
+
+class AgencyInvoiceDecisionInput(Input):
+    action: Literal["SEND", "MARK_PAID", "VOID", "CREDIT", "REFUND"]
+    amount: float | None = Field(default=None, ge=0)
+    provider: str = Field(default="local", min_length=1, max_length=40)
+    provider_invoice_id: str | None = Field(default=None, max_length=160)
+    note: str = Field(default="", max_length=4000)
+
+
+class AgencyScorecardInput(Input):
+    score: float = Field(ge=0, le=100)
+    dimensions: dict[str, float | str | bool] = Field(default_factory=dict)
+    feedback: str = Field(default="", max_length=10000)
+
+
+class AgencyMetricQuery(Input):
+    days: int = Field(default=30, ge=1, le=365)
+
+
+class ClientSLAInput(Input):
+    metric: Literal["time_to_submit", "time_to_feedback", "placement_rate", "response_time", "quality_score"]
+    target_value: float = Field(ge=0)
+    unit: Literal["hours", "days", "percentage", "count", "score"]
+    measurement_period: Literal["weekly", "monthly", "quarterly"] = "monthly"
+    penalty: str = Field(default="", max_length=4000)
+
+
+
 class CompanyAgencyShareInput(Input):
     contract_id: str
     agency_id: str
@@ -1716,6 +1805,17 @@ class InternalMessageCreate(Input):
     thread_id: str | None = None
     related_job_id: str | None = None
     related_application_id: str | None = None
+    context_type: Literal["WORKSPACE", "JOB", "APPLICATION", "PLACEMENT", "CONTRACT", "CANDIDATE"] = "WORKSPACE"
+    context_id: str | None = None
+    attachments: list[dict] = Field(default_factory=list, max_length=10)
+    retention_until: datetime | None = None
+
+    @field_validator("retention_until")
+    @classmethod
+    def retention_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Retention date must include a timezone")
+        return value
 
 
 class MessagingControlInput(Input):

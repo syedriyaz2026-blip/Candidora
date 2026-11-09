@@ -5,12 +5,20 @@ adds the missing business records around that workflow without broadening an
 agency's access to company HR data.
 """
 
+from datetime import timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_, select
 
 from backend import models as m
 from backend import schemas as s
 from backend.agency_access import agency_job_has_active_contract, current_agency
+from backend.agency_operations import (
+    agency_invoice_for_placement,
+    apply_invoice_action,
+    agency_metrics,
+    reconcile_replacement_periods,
+)
 from backend.db import get_db
 from backend.security import agency_user, audit, public
 from backend.services import notify
@@ -442,23 +450,96 @@ def agency_placements(user=Depends(agency_user), db=Depends(get_db)):
     return {"items": [{**public(row), "submission": _submission_payload(db, db.get(m.AgencyCandidateSubmission, row.submission_id))} for row in rows]}
 
 
+@router.get("/agency/metrics")
+def agency_metrics_report(days: int = 30, user=Depends(agency_user), db=Depends(get_db)):
+    if days < 1 or days > 365:
+        raise HTTPException(422, "days must be between 1 and 365")
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
+    return agency_metrics(db, agency.id, days)
+
+
+@router.get("/agency/invoices")
+def agency_invoices(user=Depends(agency_user), db=Depends(get_db)):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
+    rows = db.scalars(
+        select(m.AgencyInvoice)
+        .where(m.AgencyInvoice.agency_id == agency.id)
+        .order_by(m.AgencyInvoice.issue_date.desc())
+    ).all()
+    return {"items": [public(row) for row in rows]}
+
+
+@router.post("/agency/placements/{placement_id}/invoice", status_code=201)
+def create_agency_invoice(
+    placement_id: str,
+    data: s.AgencyInvoiceInput,
+    user=Depends(agency_user),
+    db=Depends(get_db),
+):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
+    placement = db.scalar(
+        select(m.AgencyPlacement).where(
+            m.AgencyPlacement.id == placement_id,
+            m.AgencyPlacement.agency_id == agency.id,
+        )
+    )
+    if not placement:
+        raise HTTPException(404, "Placement not found")
+    due_date = data.due_date.astimezone(timezone.utc).replace(tzinfo=None) if data.due_date else None
+    try:
+        invoice = agency_invoice_for_placement(
+            db,
+            placement,
+            user.id,
+            tax_rate=data.tax_rate,
+            due_date=due_date,
+            notes=data.notes,
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    audit(db, user.id, "agency.invoice.created", invoice.id, placement_id=placement.id)
+    db.commit()
+    db.refresh(invoice)
+    return public(invoice)
+
+
+@router.post("/agency/invoices/{invoice_id}/action")
+def agency_invoice_action(
+    invoice_id: str,
+    data: s.AgencyInvoiceDecisionInput,
+    user=Depends(agency_user),
+    db=Depends(get_db),
+):
+    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
+    invoice = db.scalar(
+        select(m.AgencyInvoice).where(m.AgencyInvoice.id == invoice_id, m.AgencyInvoice.agency_id == agency.id)
+    )
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    if data.action in {"MARK_PAID", "VOID", "REFUND"}:
+        raise HTTPException(403, "Company finance must record payment, void and refund decisions")
+    try:
+        apply_invoice_action(
+            invoice,
+            data.action,
+            user.id,
+            amount=data.amount,
+            provider=data.provider,
+            provider_invoice_id=data.provider_invoice_id,
+            note=data.note,
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    db.commit()
+    return public(invoice)
+
+
 @router.post("/agency/placements/reconcile-replacements")
 def reconcile_replacement_periods(user=Depends(agency_user), db=Depends(get_db)):
     """Advance expired replacement periods into a fee-reviewable local state."""
     agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "FINANCE"})
-    now = m.utcnow()
-    rows = db.scalars(
-        select(m.AgencyPlacement).where(
-            m.AgencyPlacement.agency_id == agency.id,
-            m.AgencyPlacement.replacement_period_end.is_not(None),
-            m.AgencyPlacement.replacement_period_end <= now,
-            m.AgencyPlacement.status == "REPLACEMENT_PERIOD_ACTIVE",
-        )
-    ).all()
+    rows = reconcile_replacement_periods(db, agency_id=agency.id, actor_user_id=user.id)
     for placement in rows:
-        placement.status = "REPLACEMENT_PERIOD_EXPIRED"
-        if placement.fee_amount is not None and placement.fee_status == "NOT_ELIGIBLE":
-            placement.fee_status = "CALCULATED"
         audit(db, user.id, "agency.placement.replacement_period_expired", placement.id)
     db.commit()
     return {"reconciled": len(rows), "local_only": True}
@@ -495,6 +576,8 @@ def update_agency_placement(
     elif data.action == "MARK_INVOICE_READY":
         if placement.fee_status not in {"ELIGIBLE", "CALCULATED"} or placement.fee_amount is None:
             raise HTTPException(409, "A calculated placement fee is required before invoicing")
+        invoice = agency_invoice_for_placement(db, placement, user.id)
+        invoice.status = "READY"
         placement.invoice_status = "READY"
         placement.status = "INVOICE_READY"
     elif data.action == "CREDIT":

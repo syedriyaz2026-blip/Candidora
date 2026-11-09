@@ -14,6 +14,7 @@ from sqlalchemy import select
 from backend import models as m
 from backend import schemas as s
 from backend import storage
+from backend import storage_manifest
 from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import organization_id_for
@@ -2039,6 +2040,20 @@ def upload_statutory_document(data: dict, user=Depends(require_permission("docum
         metadata_json={"original_file_name": file_name, "source": "STATUTORY", "sub_directory": sub_directory},
     )
     db.add(row)
+    db.flush()
+    storage_manifest.register(
+        db,
+        key,
+        content,
+        user_id=user.id,
+        organization_id=organization_id,
+        owner_type="ORGANIZATION",
+        owner_id=organization_id,
+        source_type="EMPLOYEE_DOCUMENT",
+        source_id=row.id,
+        document_category=document_type,
+        retention_category="employee_documents",
+    )
     audit(db, user.id, "statutory.document.uploaded", row.id, employee_id=employee_id, document_type=document_type)
     db.commit()
     db.refresh(row)

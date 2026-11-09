@@ -4,6 +4,7 @@ from sqlalchemy import select, update
 
 from backend import models as m
 from backend import storage
+from backend.storage_manifest import mark_deleted
 
 
 def enqueue(db, storage_key: str, reason: str) -> m.StorageCleanup:
@@ -35,6 +36,7 @@ def process(db, cleanup_id: str) -> bool:
         storage.remove(row.storage_key)
         if storage.exists(row.storage_key):
             raise OSError("storage object remains after deletion")
+        mark_deleted(db, row.storage_key)
         db.execute(
             update(m.StorageCleanup)
             .where(m.StorageCleanup.id == cleanup_id, m.StorageCleanup.status == "RUNNING")
