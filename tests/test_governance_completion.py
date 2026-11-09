@@ -48,6 +48,15 @@ def test_storage_manifest_and_notification_endpoint_contract(client, db, user):
     assert db.get(m.StorageManifest, manifest.id).content_sha256
 
 
+def test_storage_reconciliation_admin_contract(client, db, user):
+    _super(db, user)
+    response = client.post("/api/admin/operations/storage/reconcile?dry_run=true&limit=10")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["dry_run"] is True
+    assert "counts" in payload
+
+
 def test_webhook_delivery_is_tenant_filtered_and_versioned(db, user, monkeypatch):
     _super(db, user)
     organization = m.Organization(
