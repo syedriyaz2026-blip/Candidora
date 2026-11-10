@@ -204,7 +204,7 @@ function MarketingConsentBanner() {
 function MarketingLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   useEffect(() => { trackMarketingEvent("marketing_page_view", { page: location.pathname }); }, [location.pathname]);
-  return <div className="marketing-site"><MarketingHeader /><main>{children}</main><MarketingFooter /><MarketingConsentBanner /></div>;
+  return <div className="marketing-site"><MarketingHeader /><main key={location.pathname} className="marketing-page-transition">{children}</main><MarketingFooter /><MarketingConsentBanner /></div>;
 }
 
 function CTA({ href = "/login", children = "Open a workspace" }: { href?: string; children?: React.ReactNode }) {
@@ -231,12 +231,12 @@ const illustrativeEmployeeRecords = [
 ];
 
 const storyMotionFrames = [
-  { p: 0, x: 67, y: 34, scale: 0.68, rotate: -8 },
-  { p: 0.14, x: 68, y: 60, scale: 0.94, rotate: -3 },
-  { p: 0.36, x: 51, y: 49, scale: 1.03, rotate: 2 },
-  { p: 0.63, x: 47, y: 54, scale: 0.95, rotate: -1 },
-  { p: 0.84, x: 50, y: 57, scale: 1.02, rotate: 1 },
-  { p: 1, x: 50, y: 59, scale: 1.06, rotate: 0 },
+  { p: 0, x: 67, y: 34, scale: 0.82, rotate: -8 },
+  { p: 0.14, x: 68, y: 60, scale: 0.98, rotate: -3 },
+  { p: 0.36, x: 51, y: 49, scale: 1.04, rotate: 2 },
+  { p: 0.63, x: 47, y: 54, scale: 0.98, rotate: -1 },
+  { p: 0.84, x: 50, y: 57, scale: 1.03, rotate: 1 },
+  { p: 1, x: 50, y: 59, scale: 1.05, rotate: 0 },
 ];
 
 function interpolateStoryFrame(progress: number) {
@@ -328,9 +328,9 @@ function CandidoraScrollStory() {
             <div className="story-orbit-chip story-orbit-chip-three"><ShieldCheck size={15} /><span>protected flow</span></div>
             <div className="story-artifact" style={artifactStyle}>
               <div className="story-artifact-bar"><span className="story-artifact-brand">C</span><span>{activeStage === "employee" ? "ILLUSTRATIVE RECORD" : "WORKSPACE RECORD"}</span><strong>SYNCED</strong></div>
-              {activeStage === "candidate" && <div className="story-record story-record-candidate"><div className="story-record-person"><span className="story-person-mark">MR</span><div><small>CANDIDATE</small><strong>Maya Rao</strong><span>Product designer · Bengaluru</span></div></div><div className="story-record-rule" /><div className="story-record-tags"><span>Portfolio</span><span>Interview ready</span><span>Consent captured</span></div><div className="story-record-footer"><span>Profile completeness</span><b>86%</b></div><div className="story-record-meter"><span /></div></div>}
-              {activeStage === "decision" && <div className="story-record story-record-decision"><div className="story-record-title"><small>HIRING DECISION</small><strong>Product designer</strong><span>Interview loop · 3 reviewers</span></div><div className="story-decision-score"><span>ALIGNMENT</span><b>92</b><em>/100</em></div><div className="story-decision-lines"><span><CheckCircle2 size={14} />Skills match</span><span><CheckCircle2 size={14} />Panel feedback</span><span><CheckCircle2 size={14} />Approval route</span></div><div className="story-record-footer"><span>Next action</span><b>Send offer for review</b></div></div>}
-              {activeStage === "employee" && <div className="story-record story-record-employee" key={employeeRecord.id}><div className="story-record-title"><small>EMPLOYEE OPERATIONS · SAMPLE</small><strong>{employeeRecord.name} · {employeeRecord.id}</strong><span>{employeeRecord.detail} · {employeeRecord.status}</span></div><div className="story-employee-grid"><span><FileText size={14} />{employeeRecord.modules[0]}</span><span><Clock3 size={14} />{employeeRecord.modules[1]}</span><span><ShieldCheck size={14} />{employeeRecord.modules[2]}</span><span><BriefcaseBusiness size={14} />{employeeRecord.modules[3]}</span></div><div className="story-record-footer"><span>Context carried forward</span><b>{employeeRecord.modules.length} / 4 modules</b></div></div>}
+              {activeStage === "candidate" && <div className="story-record story-record-candidate"><div className="story-record-person"><span className="story-person-mark">MR</span><div><small>CANDIDATE PROFILE</small><strong>Maya Rao</strong><span>Product designer · Bengaluru</span></div></div><div className="story-record-rule" /><div className="story-data-grid"><div><small>EXPERIENCE</small><b>4.5 years</b></div><div><small>AVAILABLE</small><b>15 days</b></div><div><small>ROLE FIT</small><b>86 / 100</b></div></div><div className="story-record-tags"><span>Portfolio</span><span>Interview ready</span><span>Consent</span></div><div className="story-record-footer"><span>Next step</span><b>Review next</b></div><div className="story-record-meter"><span /></div></div>}
+              {activeStage === "decision" && <div className="story-record story-record-decision"><div className="story-record-title"><small>HIRING DECISION</small><strong>Product designer</strong><span>Interview loop · 3 reviewers</span></div><div className="story-decision-score"><span>ALIGNMENT</span><b>92</b><em>/100</em></div><div className="story-decision-lines"><span><CheckCircle2 size={14} /><b>Skills match</b><em>Strong</em></span><span><CheckCircle2 size={14} /><b>Panel feedback</b><em>Complete</em></span><span><CheckCircle2 size={14} /><b>Approval route</b><em>Ready</em></span></div><div className="story-record-footer"><span>Next action</span><b>Send offer for review</b></div></div>}
+              {activeStage === "employee" && <div className="story-record story-record-employee" key={employeeRecord.id}><div className="story-record-title"><small>EMPLOYEE OPERATIONS · SAMPLE</small><strong>{employeeRecord.name} · {employeeRecord.id}</strong><span>{employeeRecord.detail} · {employeeRecord.status}</span></div><div className="story-employee-status"><span>HANDOFF STATUS</span><b>4 connected modules</b></div><div className="story-employee-grid"><span><FileText size={14} />{employeeRecord.modules[0]}</span><span><Clock3 size={14} />{employeeRecord.modules[1]}</span><span><ShieldCheck size={14} />{employeeRecord.modules[2]}</span><span><BriefcaseBusiness size={14} />{employeeRecord.modules[3]}</span></div><div className="story-record-footer"><span>Next step</span><b>Continue employee work</b></div></div>}
               <div className="story-artifact-foot"><span>LAST UPDATED JUST NOW</span><span>•••</span></div>
             </div>
             <div className="story-stage-shadow" style={{ opacity: 0.16 + progress * 0.42 }} />
@@ -346,6 +346,17 @@ function PlatformModuleIndex() {
   return <section className="marketing-platform-index marketing-container" data-reveal aria-labelledby="platform-index-heading">
     <div className="marketing-platform-index-head"><div><span className="editorial-kicker">THE WORKSPACE, MODULE BY MODULE</span><h2 id="platform-index-heading">See what is inside the platform.</h2><p>Open a section to see the signed-in capabilities it represents. This is a product map, not live tenant data.</p></div><ChevronDown className="marketing-platform-index-cue" size={24} aria-hidden="true" /></div>
     <div className="marketing-platform-accordion">{publicPlatformModuleGroups.map((group, index) => <details className="marketing-platform-accordion-item" key={group.id}><summary><span className="marketing-platform-accordion-number">0{index + 1}</span><span className="marketing-platform-accordion-label"><small>{group.eyebrow}</small><strong>{group.label}</strong></span><ChevronDown className="marketing-platform-accordion-chevron" size={20} aria-hidden="true" /></summary><div id={`platform-module-${group.id}`} className="marketing-platform-accordion-panel"><div><p>{group.description}</p><div className="marketing-platform-module-list" aria-label={`${group.label} modules`}>{group.modules.map((module) => <span key={module}>{module}</span>)}</div><Link className="text-link" to={group.href}>View the {group.label.toLowerCase()} overview <ArrowRight size={15} /></Link></div></div></details>)}</div>
+  </section>;
+}
+
+function ConnectedHandoffPreview() {
+  return <section className="editorial-live-flow marketing-container" data-reveal aria-labelledby="handoff-preview-heading">
+    <div className="editorial-live-flow-heading"><span className="editorial-kicker">A CONNECTED WORKFLOW, IN PRACTICE</span><h2 id="handoff-preview-heading">From a decision to a working record.</h2><p>The platform keeps the approved context visible as work moves from candidate review into onboarding and employee operations.</p></div>
+    <div className="editorial-flow-stage">
+      <article className="editorial-mirror-card"><div className="editorial-card-top"><span><UsersRound size={15} /> CANDIDATE WORKSPACE</span><small>ILLUSTRATIVE</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><UsersRound size={19} /></span><div><small>Maya Rao</small><strong>Product designer</strong><span>Application ready · consent captured</span></div></div><div className="editorial-card-progress"><span style={{ width: "86%" }} /></div><div className="editorial-card-meta"><span>Profile readiness</span><strong>86%</strong></div></article>
+      <div className="editorial-flow-connector"><ArrowRight size={21} /><span>approved context</span><ArrowRight size={18} /></div>
+      <article className="editorial-mirror-card editorial-mirror-card-dark"><div className="editorial-card-top"><span><BriefcaseBusiness size={15} /> EMPLOYEE OPERATIONS</span><small>CONNECTED</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><BriefcaseBusiness size={19} /></span><div><small>Maya Rao · EMP-024</small><strong>Onboarding review</strong><span>Attendance · payroll prep · compliance</span></div></div><div className="editorial-card-checks"><span><CheckCircle2 size={14} />Offer context carried forward</span><span><CheckCircle2 size={14} />Documents ready for review</span><span><CheckCircle2 size={14} />Access remains permissioned</span></div><div className="editorial-card-meta"><span>Next owner</span><strong>HR team</strong></div></article>
+    </div>
   </section>;
 }
 
@@ -383,6 +394,7 @@ function HomePage() {
       <div className="editorial-audience-tabs" role="tablist" aria-label="Choose a Candidora view">{audienceViews.map((view) => <button key={view.id} type="button" role="tab" aria-selected={audience === view.id} className={audience === view.id ? "active" : ""} onClick={() => setAudience(view.id)}>{view.label}<ArrowUpRight size={15} /></button>)}</div>
       <article key={activeAudience.id} className="editorial-audience-panel" role="tabpanel" aria-live="polite"><span>{activeAudience.kicker}</span><h3>{activeAudience.statement}</h3><p>{activeAudience.detail}</p><Link className="text-link" to={activeAudience.href}>{activeAudience.action} <ArrowRight size={15} /></Link></article>
     </section>
+    <ConnectedHandoffPreview />
     <section className="marketing-platform-readout marketing-container" data-reveal aria-labelledby="platform-readout-heading">
       <div className="marketing-platform-readout-head"><div><span className="editorial-kicker">THE PLATFORM IN VIEW</span><h2 id="platform-readout-heading">The platform, in plain view.</h2><p>The same capability map powers this overview and the signed-in workspace. Public pages describe the workflows; private records stay behind authentication and role-based access.</p></div><Link className="text-link" to="/features">See every capability <ArrowUpRight size={15} /></Link></div>
       <div className="marketing-platform-readout-grid">{publicPlatformSurfaces.map((surface, index) => { const Icon = platformIcons[index]; return <Link className="marketing-platform-readout-card" to={surface.href} key={surface.id}><div className="marketing-platform-readout-card-top"><span className="marketing-platform-readout-icon"><Icon size={19} /></span><span>{surface.status}</span></div><span className="editorial-kicker">{surface.kicker}</span><h3>{surface.label}</h3><p>{surface.summary}</p><ArrowUpRight className="marketing-platform-readout-arrow" size={17} /></Link>; })}</div>

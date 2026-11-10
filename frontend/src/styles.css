@@ -7434,3 +7434,194 @@ body {
   .marketing-platform-accordion-panel,
   .marketing-platform-accordion-chevron { transition: none; }
 }
+
+/* Final story data hierarchy and route transition polish. */
+.marketing-page-transition { animation: marketing-page-enter 520ms cubic-bezier(.22, 1, .36, 1) both; }
+
+@keyframes marketing-page-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.story-record-candidate .story-data-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.story-data-grid div {
+  display: grid;
+  gap: 4px;
+  padding: 9px 7px;
+  border: 1px solid color-mix(in srgb, var(--story-ink) 15%, transparent);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.story-data-grid small,
+.story-employee-status span {
+  color: var(--story-muted);
+  font-family: "Bebas Neue", sans-serif;
+  font-size: 9px;
+  letter-spacing: .12em;
+}
+
+.story-data-grid b {
+  color: var(--story-ink);
+  font-family: "Bebas Neue", sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.story-record-candidate .story-record-tags span { font-size: 9px; }
+.story-record-candidate .story-record-footer { margin-top: 13px; }
+
+.story-record-decision .story-decision-lines span {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--story-ink) 12%, transparent);
+  border-radius: 999px;
+  text-align: left;
+}
+
+.story-decision-lines b {
+  color: var(--story-ink);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.story-decision-lines em {
+  color: var(--story-muted);
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.story-employee-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -2px 0 2px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--story-ink) 14%, transparent);
+  border-radius: 999px;
+}
+
+.story-employee-status b {
+  color: var(--story-ink);
+  font-family: "Bebas Neue", sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.story-record-employee .story-record-footer { margin-top: 12px; }
+
+@media (max-width: 720px) {
+  .story-data-grid div { padding: 7px 4px; }
+  .story-data-grid small { font-size: 8px; }
+  .story-data-grid b { font-size: 10px; }
+  .story-record-candidate .story-record-tags span { font-size: 7px; }
+  .story-decision-lines b { font-size: 9px; }
+  .story-decision-lines em { font-size: 8px; }
+  .story-employee-status { padding: 6px 8px; }
+  .story-employee-status b { font-size: 9px; }
+}
+
+@media (max-width: 720px) {
+  .story-artifact-bar { padding: 10px 26px 0; }
+  .story-artifact-brand { width: 22px; height: 22px; font-size: 12px; }
+  .story-artifact-bar > span:nth-child(2) { font-size: 7px; }
+  .story-artifact-bar strong { font-size: 6px; }
+  .story-record { padding: 8px 18px 3px; }
+  .story-person-mark { width: 32px; height: 32px; font-size: 11px; }
+  .story-record strong,
+  .story-record-title strong { font-size: 17px; }
+  .story-record small,
+  .story-record-title small { font-size: 8px; }
+  .story-record-person span,
+  .story-record-title span { font-size: 8px; }
+  .story-record-rule { margin: 6px 0 4px; }
+  .story-record-candidate .story-data-grid { gap: 2px; margin-bottom: 4px; }
+  .story-data-grid div { gap: 1px; padding: 4px 2px; border-radius: 6px; }
+  .story-data-grid small { font-size: 7px; }
+  .story-data-grid b { font-size: 8px; }
+  .story-record-candidate .story-record-tags { gap: 2px; }
+  .story-record-candidate .story-record-tags span { padding: 3px 2px; font-size: 6px; }
+  .story-record-footer { gap: 4px; margin-top: 4px; font-size: 7px; }
+  .story-record-footer b { font-size: 8px; }
+  .story-record-meter { height: 2px; margin-top: 3px; }
+  .story-record-decision { padding-top: 3px; }
+  .story-record-decision .story-record-title { margin-bottom: 3px; }
+  .story-decision-score { padding: 3px 0 4px; }
+  .story-decision-score span { font-size: 7px; }
+  .story-decision-score b { font-size: 28px; }
+  .story-decision-score em { font-size: 7px; }
+  .story-decision-lines { gap: 2px; margin-top: 3px; }
+  .story-record-decision .story-decision-lines span { gap: 4px; padding: 3px 5px; }
+  .story-decision-lines b { font-size: 7px; }
+  .story-decision-lines em { font-size: 6px; }
+  .story-record-employee .story-employee-status { padding: 4px 6px; }
+  .story-employee-status span { font-size: 7px; }
+  .story-employee-status b { font-size: 8px; }
+  .story-employee-grid { gap: 3px; margin-top: 5px; }
+  .story-employee-grid span { min-height: 24px; padding: 4px 3px; font-size: 7px; }
+  .story-artifact-foot { padding: 0 14px 6px; font-size: 6px; }
+}
+
+@media (min-width: 721px) and (max-width: 960px) {
+  .story-artifact-bar { padding: 13px 34px 0; gap: 2px; }
+  .story-artifact-brand { width: 25px; height: 25px; font-size: 13px; }
+  .story-artifact-bar > span:nth-child(2) { font-size: 8px; }
+  .story-artifact-bar strong { font-size: 7px; }
+  .story-record { padding: 8px 29px 4px; }
+  .story-record-person { gap: 5px; }
+  .story-person-mark { width: 36px; height: 36px; font-size: 12px; }
+  .story-record strong,
+  .story-record-title strong { font-size: 19px; }
+  .story-record small,
+  .story-record-title small { font-size: 9px; }
+  .story-record-person span,
+  .story-record-title span { font-size: 9px; }
+  .story-record-rule { margin: 8px 0 6px; }
+  .story-record-candidate .story-data-grid { gap: 3px; margin-bottom: 6px; }
+  .story-data-grid div { gap: 2px; padding: 5px 3px; border-radius: 8px; }
+  .story-data-grid small { font-size: 8px; }
+  .story-data-grid b { font-size: 10px; }
+  .story-record-candidate .story-record-tags { gap: 3px; }
+  .story-record-candidate .story-record-tags span { padding: 4px 3px; font-size: 7px; white-space: nowrap; }
+  .story-record-footer { gap: 5px; margin-top: 6px; font-size: 8px; }
+  .story-record-footer b { font-size: 9px; }
+  .story-record-meter { height: 3px; margin-top: 4px; }
+  .story-record-decision { padding-top: 5px; }
+  .story-record-decision .story-record-title { margin-bottom: 5px; }
+  .story-decision-score { padding: 5px 0 6px; }
+  .story-decision-score span { font-size: 8px; }
+  .story-decision-score b { font-size: 32px; }
+  .story-decision-score em { font-size: 8px; }
+  .story-decision-lines { gap: 3px; margin-top: 5px; }
+  .story-record-decision .story-decision-lines span { gap: 5px; padding: 4px 7px; }
+  .story-decision-lines b { font-size: 8px; }
+  .story-decision-lines em { font-size: 7px; }
+  .story-record-employee .story-employee-status { margin: -2px 0 0; padding: 5px 7px; }
+  .story-employee-status span { font-size: 8px; }
+  .story-employee-status b { font-size: 9px; }
+  .story-employee-grid { gap: 4px; margin-top: 7px; }
+  .story-employee-grid span { min-height: 29px; padding: 5px 4px; font-size: 8px; }
+  .story-record-employee .story-record-footer { margin-top: 6px; }
+  .story-artifact-foot { padding: 0 20px 8px; font-size: 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marketing-page-transition { animation: none; }
+}

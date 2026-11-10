@@ -119,10 +119,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: rewrote the public page copy around the actual candidate, hiring, agency, HR, payroll, compliance, and governance workflows; added a reusable capability-level platform module index to the homepage and Features page; changed the module index to native accessible disclosure rows with an animated downward cue and expanding module panels; tightened circular artifact header insets, decision rhythm, footer spacing, and motion-following shadow layers.
 - Evidence after fix: the live preview shows the revised candidate, decision, and employee circles with clean centered headers and visible background context; the module index presents six platform areas with explicit modules, public-safe copy, and overview links. The disclosure implementation uses native `details`/`summary` semantics so expansion remains available without depending on client state.
 
+### Pass 11 — circle data hierarchy, overlap correction, and route transitions
+
+- Finding: `[P2]` the circular records were readable as compositions but the internal data was too sparse at the opening frame, and the tablet-width layout allowed the record body to press against the last-updated footer.
+- Fix: added structured candidate fields, decision evidence statuses, and employee handoff status; increased the opening story scale for legibility; added tablet/mobile compact rules for the record rows, tags, score, and footer; added a route-keyed page-enter transition and a connected candidate-to-employee handoff preview with illustrative data clearly labelled.
+- Evidence after fix: fresh live captures show the candidate fields, decision evidence pills, and handoff card content aligned within their surfaces; the new workflow preview reads as a deliberate candidate → employee transition rather than another generic feature grid. Reduced-motion rules remain in place.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, card-fit, floating-artifact, platform-theme, shared-manifest, platform-index, copy, and disclosure improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, card-fit, floating-artifact, platform-theme, shared-manifest, platform-index, copy, disclosure, circle-data, overlap, handoff-preview, and route-transition improvements.
 
 ## Follow-up polish
 
