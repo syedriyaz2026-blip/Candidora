@@ -101,10 +101,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: hide the orbit data and soften the background grid/rings in the employee state, relabel the card as an illustrative sample, rotate through four synthetic employee records with module/status variations, animate record swaps, and extend the track for a cleaner landing moment.
 - Evidence after fix: the employee state shows one focused record, the background data is hidden, examples rotate between synthetic records such as `Maya Rao · EMP-024` and `Vikram Shah · EMP-118`, and the final scroll frame no longer releases into the header prematurely.
 
+### Pass 8 — fresh data and card-fit correction
+
+- Finding: `[P2]` refreshing at the employee scene could follow the same initial record path, and longer sample statuses could make the card footer feel clipped inside the selected stage frame.
+- Fix: seed the illustrative employee record after mount with a fresh random sample, keep timed rotation active only while `03 / RUN` is visible, tighten employee module spacing, and scale the employee card down at the tablet breakpoint so every footer and status remains inside the stage.
+- Evidence after fix: repeated local refresh/scroll checks show different sample records such as `Asha Menon · EMP-041`, the employee scene remains a single focused card, and the complete card—including `LAST UPDATED JUST NOW`—fits within the 903 × 604 frame.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, and singular employee-state improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, and card-fit improvements.
 
 ## Follow-up polish
 

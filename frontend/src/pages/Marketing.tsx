@@ -293,8 +293,11 @@ function CandidoraScrollStory() {
   }, []);
 
   useEffect(() => {
+    setEmployeeRecordIndex(Math.floor(Math.random() * illustrativeEmployeeRecords.length));
+  }, []);
+
+  useEffect(() => {
     if (activeStage !== "employee") return undefined;
-    setEmployeeRecordIndex((current) => (current + 1) % illustrativeEmployeeRecords.length);
     const interval = window.setInterval(() => {
       setEmployeeRecordIndex((current) => (current + 1) % illustrativeEmployeeRecords.length);
     }, 3200);
