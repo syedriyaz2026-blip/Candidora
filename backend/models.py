@@ -67,7 +67,10 @@ class Organization(Record, Base):
     industry: Mapped[str] = mapped_column(String(100), default="")
     location: Mapped[str] = mapped_column(String(160), default="")
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
-    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    owner_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_organizations_owner_user_id", use_alter=True),
+        index=True,
+    )
     contact_email: Mapped[str] = mapped_column(String(254), default="")
     contact_phone: Mapped[str] = mapped_column(String(40), default="")
     website: Mapped[str] = mapped_column(String(500), default="")

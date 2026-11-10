@@ -17,7 +17,6 @@ import {
   UsersRound,
   Workflow,
   X,
-  Zap,
 } from "lucide-react";
 import { api, date, money } from "../api";
 import type { Row } from "../api";
@@ -145,7 +144,7 @@ export function isMarketingPath(pathname: string) {
 function Brand() {
   return (
     <Link to="/" className="marketing-brand" aria-label="Candidora home">
-      <span className="brand-symbol"><Zap size={19} fill="currentColor" /></span>
+      <span className="brand-symbol" aria-hidden="true">C</span>
       candidora<span className="brand-dot">.</span>
     </Link>
   );
@@ -154,11 +153,9 @@ function Brand() {
 function MarketingHeader() {
   const [open, setOpen] = useState(false);
   const nav = [
-    ["/for-candidates", "For candidates"],
-    ["/for-companies", "For companies"],
-    ["/for-agencies", "For agencies"],
-    ["/features", "Features"],
-    ["/pricing", "Pricing"],
+    ["/features", "Platform"],
+    ["/for-companies", "Solutions"],
+    ["/resources", "Resources"],
   ];
   return (
     <header className="marketing-header">
@@ -170,7 +167,8 @@ function MarketingHeader() {
         <nav className={`marketing-nav ${open ? "open" : ""}`} aria-label="Marketing navigation">
           {nav.map(([href, label]) => <Link key={href} to={href} onClick={() => setOpen(false)}>{label}</Link>)}
           <Link to="/jobs" onClick={() => setOpen(false)}>Public jobs</Link>
-          <Link className="marketing-nav-cta" to="/login" onClick={() => setOpen(false)}>Open workspace <ArrowUpRight size={15} /></Link>
+          <Link className="marketing-nav-cta marketing-nav-cta-primary" to="/features" onClick={() => setOpen(false)}>See the operating model <ArrowUpRight size={15} /></Link>
+          <Link className="marketing-nav-cta" to="/contact" onClick={() => setOpen(false)}>Talk to an expert <ArrowUpRight size={15} /></Link>
         </nav>
       </div>
     </header>
@@ -206,15 +204,11 @@ function MarketingConsentBanner() {
 function MarketingLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   useEffect(() => { trackMarketingEvent("marketing_page_view", { page: location.pathname }); }, [location.pathname]);
-  return <><MarketingHeader /><main>{children}</main><MarketingFooter /><MarketingConsentBanner /></>;
+  return <div className="marketing-site"><MarketingHeader /><main>{children}</main><MarketingFooter /><MarketingConsentBanner /></div>;
 }
 
 function CTA({ href = "/login", children = "Open a workspace" }: { href?: string; children?: React.ReactNode }) {
   return <Link className="button primary marketing-cta" to={href} onClick={() => trackMarketingEvent(href === "/login" ? "candidate_registration_click" : "cta_click", { target: href })}>{children}<ArrowUpRight size={16} /></Link>;
-}
-
-function SectionTitle({ eyebrow, title, text }: { eyebrow?: string; title: string; text?: string }) {
-  return <div className="marketing-section-title">{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2>{text && <p>{text}</p>}</div>;
 }
 
 function FeatureGrid({ items }: { items: Array<{ icon: React.ReactNode; title: string; text: string }> }) {
@@ -223,10 +217,24 @@ function FeatureGrid({ items }: { items: Array<{ icon: React.ReactNode; title: s
 
 function HomePage() {
   const meta = pageMeta.home;
+  const steps = [
+    { code: "C", label: "Candidate", detail: "Source & recruit", icon: <UsersRound size={23} strokeWidth={1.8} /> },
+    { code: "H", label: "Hire", detail: "Evaluate & onboard", icon: <BriefcaseBusiness size={23} strokeWidth={1.8} /> },
+    { code: "E", label: "Employee", detail: "Manage, pay & comply", icon: <ShieldCheck size={23} strokeWidth={1.8} /> },
+  ];
   return <MarketingLayout><SEO {...meta} structuredData={[organizationSchema(), websiteSchema(), webPageSchema({ name: meta.title, description: meta.description, path: meta.path })]} />
-    <section className="marketing-hero marketing-container"><div className="marketing-hero-copy"><span className="eyebrow">ONE PLATFORM · MANY NEXT STEPS</span><h1>Make the next move feel more possible.</h1><p> Candidora connects job seekers, companies, agencies, recruiters, and HR teams so every important step has a clearer place to land.</p><div className="marketing-actions"><CTA>Create a free workspace</CTA><Link className="button secondary" to="/features">See how it works <ArrowRight size={16} /></Link></div><div className="marketing-proof-row"><span><CheckCircle2 size={16} /> Candidate-ready</span><span><ShieldCheck size={16} /> Privacy-aware</span><span><Workflow size={16} /> Traceable workflows</span></div></div><div className="marketing-hero-panel"><div className="hero-panel-top"><span className="status-dot" /> Your next chapter</div><strong>From first search to confident handoff.</strong><div className="hero-progress"><span style={{ width: "72%" }} /></div><div className="hero-mini-grid"><span><small>Open opportunities</small><b>24</b></span><span><small>Applications in view</small><b>08</b></span><span><small>Next action</small><b>Today</b></span></div><p>Bring the signal, context, and follow-through together.</p></div></section>
-    <section className="marketing-container marketing-section"><SectionTitle eyebrow="BUILT AROUND REAL WORK" title="A more connected way to move work forward." text="Each side of the hiring relationship gets tools for its own work, with shared context where collaboration matters." /><FeatureGrid items={[{ icon: <BriefcaseBusiness />, title: "For candidates", text: "Search, shape your resume, prepare for interviews, and keep applications organized." }, { icon: <Building2 />, title: "For companies", text: "Run hiring workflows from role definition through candidate review and employee handoff." }, { icon: <UsersRound />, title: "For agencies", text: "Source, submit, coordinate, and keep placements moving with a traceable pipeline." }, { icon: <ShieldCheck />, title: "For HR teams", text: "Extend the workflow into onboarding, employee self-service, leave, attendance, and compliance." }]} /></section>
-    <section className="marketing-band"><div className="marketing-container marketing-band-inner"><div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Make room for better decisions.</h2><p>Start with the workflow you need today. Add more structure as your team and goals grow.</p></div><CTA>Start with Candidora</CTA></div></section>
+    <section className="editorial-hero marketing-container" id="top">
+      <div className="editorial-kicker"><span>THE WORKFORCE OPERATING SYSTEM</span><i aria-hidden="true" /></div>
+      <div className="editorial-hero-grid">
+        <div className="editorial-hero-copy"><h1><span>From candidate</span><span>to employee<span>.</span></span></h1></div>
+        <aside className="editorial-side-note"><span>ONE PLATFORM</span><p>One platform that connects recruitment, hiring, agency recruiting, HR operations, payroll, and statutory compliance.</p></aside>
+      </div>
+      <div className="editorial-journey" aria-label="Candidate to employee operating model">{steps.map((step, index) => <div className="editorial-step-group" key={step.label}><div className="editorial-step"><span className="editorial-step-code">{step.code}</span><span className="editorial-step-icon">{step.icon}</span></div><div className="editorial-step-label"><strong>{step.label}</strong><em>{step.detail}</em></div>{index < steps.length - 1 && <ArrowRight className="editorial-journey-arrow" aria-hidden="true" />}</div>)}</div>
+      <div className="editorial-actions"><CTA href="/features">See the operating model</CTA><Link className="button secondary" to="/contact">Talk to an expert</Link></div>
+    </section>
+    <section className="editorial-statement marketing-container"><span className="editorial-margin-label">THE CANDIDORA<br />ADVANTAGE</span><div><h2>A connected workforce platform.</h2><p>From finding talent to running compliant payroll, Candidora keeps your workforce in one flow.</p></div></section>
+    <section className="editorial-capability-strip" aria-label="Candidora capabilities"><div className="marketing-container"><span>RECRUIT</span><ArrowRight aria-hidden="true" /><span>HIRE</span><ArrowRight aria-hidden="true" /><span>AGENCY</span><ArrowRight aria-hidden="true" /><span>HR OPS</span><ArrowRight aria-hidden="true" /><span>PAYROLL</span><ArrowRight aria-hidden="true" /><span>COMPLIANCE</span></div></section>
+    <section className="editorial-closing marketing-container"><div><span className="editorial-kicker">READY TO CONNECT THE WORK</span><h2>Make the next handoff the best one yet.</h2></div><CTA href="/contact">Talk through your workflow</CTA></section>
   </MarketingLayout>;
 }
 

@@ -1,0 +1,74 @@
+# Editorial marketing redesign QA
+
+## Comparison target
+
+- Source visual truth: `C:\Users\RiyazBashaSyed\.codex\generated_images\01a1c004-b04a-72d1-af43-21f9162fc6fb\exec-57f75adf-e16b-4821-a814-05e9e2a0bfed.png`
+- Source pixels: 1024 x 1536.
+- Implementation: `http://localhost:28778/` from the Vite marketing app.
+- Browser-rendered implementation capture: Edge DevTools viewport capture after the final HMR update.
+- Implementation CSS viewport: 1272 x 621; device pixel ratio 1.5; document width 1257; document height 2287.
+- State: public marketing homepage, unauthenticated, consent banner dismissed, scroll at the top for the hero comparison.
+
+The source is a tall editorial concept board while the implementation is a responsive web page. The comparison therefore focuses on shared visible regions and intent: navigation, hero typography, side note, candidate-to-employee rail, CTA treatment, and the connected-platform statement.
+
+## Evidence
+
+### Full-view comparison
+
+- Source and implementation both use warm paper, deep ink, vermilion accents, condensed display type, thin rules, a two-action header, and a candidate-to-employee operating model.
+- The final implementation preserves the source hierarchy without introducing gradient hero art, generic SaaS cards, or a competing illustration system.
+- The implementation document has no horizontal overflow at the captured desktop viewport (`scrollWidth: 1257` < `innerWidth: 1272`).
+
+### Focused regions
+
+- Hero: the final capture shows `FROM CANDIDATE` and `TO EMPLOYEE.` on two intentional display lines, with the side note aligned to the top of the title block.
+- Workflow rail: the final implementation presents Candidate, Hire, and Employee as an open editorial rail with vermilion circles, arrows, labels, and supporting descriptors.
+- Statement: the scrolled capture shows the editorial margin label and the large `A CONNECTED WORKFORCE PLATFORM.` statement using the same paper/ink treatment.
+
+## Required fidelity surfaces
+
+- Fonts and typography: Bebas Neue is used for the display system and labels, DM Serif Display for editorial body copy, and DM Sans/Manrope for UI and brand chrome. The title is explicitly kept on two non-wrapping lines at desktop widths and reduced responsively at smaller widths.
+- Spacing and layout rhythm: the hero grid is top-aligned, the side note uses a vertical rule, the rail is separated by a rule, and the statement/capability/closing sections keep the source's editorial cadence.
+- Colors and tokens: the implementation maps the source palette to paper `#f5efe4`, deep ink `#111820`, vermilion `#f23816`, paper-deep `#e9dece`, and line `#1a2228`. No new hero gradients are used.
+- Image quality and asset fidelity: the selected source has no required photographic or illustrated asset. Semantic UI icons remain vector Lucide icons; no source imagery was replaced with placeholder artwork.
+- Copy and content: the hero clearly states the connected candidate-to-employee proposition and the calls to action are explicit and route to real platform/contact pages.
+- Accessibility and interaction: the hero uses a real `h1`, nav links retain accessible names, the mobile menu remains in the existing responsive shell, and focusable CTAs were exercised through browser navigation.
+
+## Primary interactions tested
+
+1. `See the operating model` navigated to `/features` and rendered the platform features page.
+2. `Talk to an expert` navigated to `/contact` and rendered the lead form with labelled fields and the consent checkbox.
+3. The public contact form was not submitted during QA.
+
+## Console and network checks
+
+- No JavaScript exception was observed.
+- Two `401` responses were logged for `/api/auth/me` during unauthenticated public-page boot. This is the expected anonymous-session probe and does not block the public marketing route.
+- One browser warning reports the deprecated `apple-mobile-web-app-capable` meta name; it is outside this redesign and is a P3 follow-up.
+- Vite connection/HMR logs were successful and all page resources used by the redesign loaded successfully, including the selected editorial fonts.
+
+## Comparison history
+
+### Pass 1 — blocked for iteration
+
+- Finding: `[P1]` the desktop title wrapped into three visual lines (`FROM`, `CANDIDATE`, `TO EMPLOYEE`) and the workflow rail read as a horizontal card layout rather than the selected editorial rail.
+- Fix: split the title into two non-wrapping line spans, moved the supporting platform copy into the side note, added the open Candidate → Hire → Employee rail treatment, and added the two editorial header CTAs.
+- Evidence after fix: final desktop capture shows the intended two-line title and three-step rail structure.
+
+### Pass 2 — blocked for iteration
+
+- Finding: `[P1]` the hero grid used bottom alignment, leaving a large blank band beneath the kicker before the title.
+- Fix: changed `.editorial-hero-grid` to top alignment so the title and side note begin on the same editorial baseline.
+- Evidence after fix: final 1272 x 621 CSS viewport capture shows the kicker, title, and side note aligned as one composition.
+
+### Final pass
+
+- No actionable P0, P1, or P2 findings remain.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed.
+
+## Follow-up polish
+
+- Replace the deprecated `apple-mobile-web-app-capable` metadata name in the shared document head in a separate compatibility cleanup.
+- If a literal print-paper texture is desired later, add it as an approved asset; the current flat tokenized paper is intentional and keeps the page lightweight.
+
+final result: passed
