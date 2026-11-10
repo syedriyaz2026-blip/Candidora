@@ -596,7 +596,7 @@ def submit_company_job_candidate(
             reason=data.note or "Agency candidate submission",
         )
     )
-    for edge in (
+    relationship_edges = [
         s.RelationshipCreateInput(
             subject_type="CANDIDATE",
             subject_id=candidate.id,
@@ -648,7 +648,22 @@ def submit_company_job_candidate(
             source_id=share.contract_id,
             reason="Active client contract covers this job submission.",
         ),
-    ):
+    ]
+    existing_contract_edge = db.scalar(
+        select(m.EntityRelationship).where(
+            m.EntityRelationship.subject_type == "AGENCY",
+            m.EntityRelationship.subject_id == agency.id,
+            m.EntityRelationship.relationship_type == "CONTRACTED_WITH",
+            m.EntityRelationship.target_type == "ORGANIZATION",
+            m.EntityRelationship.target_id == job.organization_id,
+            m.EntityRelationship.scope_type == "JOB",
+            m.EntityRelationship.scope_id == job.id,
+            m.EntityRelationship.status == "ACTIVE",
+        )
+    )
+    if existing_contract_edge:
+        relationship_edges.pop()
+    for edge in relationship_edges:
         create_relationship(db, edge, user)
     org_members = db.scalars(
         select(m.User).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))

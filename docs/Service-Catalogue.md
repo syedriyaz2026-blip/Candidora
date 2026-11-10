@@ -4,7 +4,7 @@ The master development directive names 27 enterprise modules. The shared catalog
 
 ## Model
 
-`service_catalogue_items` is a hierarchical table. The current seed creates one `CATEGORY` node and one `SERVICE` node for each directive module. The same table is ready for `FEATURE`, `WORKFLOW`, `TASK`, and `DELIVERABLE` nodes as each bounded module is expanded.
+`service_catalogue_items` is a hierarchical table. The seed creates one `CATEGORY` and one `SERVICE` node for each directive module, then materializes `SUBSERVICE`, `FEATURE`, `WORKFLOW`, `TASK`, and `DELIVERABLE` nodes from the module capability definitions. The node types are deliberately generic so a bounded domain can replace a generic child with a richer configuration without changing service identity.
 
 Each service stores its description, features, deliverables, eligibility, target customers, pricing model, plan references, configuration, required documents, required workflows, SLA policy, dependencies, permissions, activation rules, renewal rules, status, and public visibility.
 

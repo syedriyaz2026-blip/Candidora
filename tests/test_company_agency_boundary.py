@@ -165,8 +165,16 @@ def test_agency_submission_requires_candidate_consent_and_preserves_company_owne
         "REPRESENTED_BY",
         "SUBMITTED_TO",
         "RECEIVED_BY",
-        "CONTRACTED_WITH",
     }
+    contract_edge = db.scalar(
+        select(m.EntityRelationship).where(
+            m.EntityRelationship.subject_type == "AGENCY",
+            m.EntityRelationship.subject_id == agency.id,
+            m.EntityRelationship.relationship_type == "CONTRACTED_WITH",
+            m.EntityRelationship.target_id == organization.id,
+        )
+    )
+    assert contract_edge and contract_edge.source_id == contract.id
     duplicate = client.post(
         f"/api/agency/jobs/{job_id}/candidate-submissions",
         json={"candidate_user_id": candidate.id, "role_id": role["id"]},

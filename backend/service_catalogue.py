@@ -78,13 +78,29 @@ def catalogue_nodes():
 
 def seed_service_catalogue(db: Session) -> dict:
     created = 0
-    for category_values, entry in catalogue_nodes():
-        category = db.scalar(select(m.ServiceCatalogueItem).where(m.ServiceCatalogueItem.slug == category_values["slug"]))
-        if not category:
-            category = m.ServiceCatalogueItem(**category_values)
-            db.add(category)
+    node_count = 0
+
+    def upsert(values):
+        nonlocal created, node_count
+        row = db.scalar(
+            select(m.ServiceCatalogueItem).where(
+                m.ServiceCatalogueItem.node_type == values["node_type"],
+                m.ServiceCatalogueItem.slug == values["slug"],
+            )
+        )
+        if not row:
+            row = m.ServiceCatalogueItem(**values)
+            db.add(row)
             db.flush()
             created += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+        node_count += 1
+        return row
+
+    for category_values, entry in catalogue_nodes():
+        category = upsert(category_values)
         service_values = {
             "parent_id": category.id,
             "node_type": "SERVICE",
@@ -111,16 +127,87 @@ def seed_service_catalogue(db: Session) -> dict:
             "is_public": True,
             "sort_order": int(entry["module_code"][1:]),
         }
-        service = db.scalar(select(m.ServiceCatalogueItem).where(m.ServiceCatalogueItem.slug == entry["slug"]))
-        if not service:
-            db.add(m.ServiceCatalogueItem(**service_values))
-            created += 1
-        else:
-            for key, value in service_values.items():
-                if key != "parent_id":
-                    setattr(service, key, value)
-            service.parent_id = category.id
-    return {"created": created, "modules": len(CATALOGUE), "services": len(CATALOGUE)}
+        service = upsert(service_values)
+        for feature_index, feature in enumerate(entry["features"], start=1):
+            subservice = upsert(
+                {
+                    "parent_id": service.id,
+                    "node_type": "SUBSERVICE",
+                    "module_code": entry["module_code"],
+                    "name": feature,
+                    "slug": f"{entry['slug']}-subservice-{feature_index}",
+                    "description": f"{feature} within {entry['name']}.",
+                    "public_path": service.public_path,
+                    "features": [feature],
+                    "target_customers": entry["target_customers"],
+                    "is_public": True,
+                    "sort_order": feature_index,
+                }
+            )
+            feature_node = upsert(
+                {
+                    "parent_id": subservice.id,
+                    "node_type": "FEATURE",
+                    "module_code": entry["module_code"],
+                    "name": feature,
+                    "slug": f"{entry['slug']}-feature-{feature_index}",
+                    "description": f"Configured capability: {feature}.",
+                    "public_path": service.public_path,
+                    "features": [feature],
+                    "target_customers": entry["target_customers"],
+                    "is_public": True,
+                    "sort_order": feature_index,
+                }
+            )
+            for workflow_index, workflow in enumerate(
+                [
+                    "Request → configuration → approval → activation",
+                    "Operational event → task → audit trail",
+                ],
+                start=1,
+            ):
+                workflow_node = upsert(
+                    {
+                        "parent_id": feature_node.id,
+                        "node_type": "WORKFLOW",
+                        "module_code": entry["module_code"],
+                        "name": workflow,
+                        "slug": f"{entry['slug']}-workflow-{feature_index}-{workflow_index}",
+                        "description": f"Governed workflow for {feature}.",
+                        "public_path": service.public_path,
+                        "required_workflows": [workflow],
+                        "is_public": True,
+                        "sort_order": workflow_index,
+                    }
+                )
+                for task_index, task in enumerate(("Configure and validate", "Approve and activate"), start=1):
+                    task_node = upsert(
+                        {
+                            "parent_id": workflow_node.id,
+                            "node_type": "TASK",
+                            "module_code": entry["module_code"],
+                            "name": task,
+                            "slug": f"{entry['slug']}-task-{feature_index}-{workflow_index}-{task_index}",
+                            "description": f"{task} for {feature}.",
+                            "public_path": service.public_path,
+                            "is_public": True,
+                            "sort_order": task_index,
+                        }
+                    )
+                    upsert(
+                        {
+                            "parent_id": task_node.id,
+                            "node_type": "DELIVERABLE",
+                            "module_code": entry["module_code"],
+                            "name": f"Approved {feature} record",
+                            "slug": f"{entry['slug']}-deliverable-{feature_index}-{workflow_index}-{task_index}",
+                            "description": f"Traceable deliverable produced by {task.lower()}.",
+                            "public_path": service.public_path,
+                            "is_public": True,
+                            "sort_order": task_index,
+                        }
+                    )
+    return {"created": created, "modules": len(CATALOGUE), "services": len(CATALOGUE), "nodes": node_count}
 
 
 def service_projection(row: m.ServiceCatalogueItem, *, children=None):
@@ -152,6 +239,6 @@ def service_projection(row: m.ServiceCatalogueItem, *, children=None):
         "sort_order": row.sort_order,
     }
     if children is not None:
-        result["children"] = [service_projection(child) for child in sorted(children, key=lambda item: item.sort_order)]
+        result["children"] = children
     return result
 

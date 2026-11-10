@@ -1,7 +1,7 @@
 """Public service marketplace and entitlement activation endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend import models as m
 from backend.db import get_db
@@ -43,6 +43,15 @@ def _public_service(db, slug):
     return row
 
 
+def _catalogue_tree(db, parent_id):
+    rows = db.scalars(
+        select(m.ServiceCatalogueItem)
+        .where(m.ServiceCatalogueItem.parent_id == parent_id, m.ServiceCatalogueItem.status == "ACTIVE")
+        .order_by(m.ServiceCatalogueItem.sort_order, m.ServiceCatalogueItem.name)
+    ).all()
+    return [service_projection(row, children=_catalogue_tree(db, row.id)) for row in rows]
+
+
 @router.get("")
 def list_service_catalogue(
     q: str = Query(default="", max_length=160),
@@ -81,7 +90,8 @@ def list_service_categories(db=Depends(get_db)):
 
 @router.get("/{slug}")
 def get_service(slug: str, db=Depends(get_db)):
-    return service_projection(_public_service(db, slug))
+    row = _public_service(db, slug)
+    return service_projection(row, children=_catalogue_tree(db, row.id))
 
 
 @router.get("/me/entitlements")
@@ -175,6 +185,7 @@ def service_catalogue_coverage(user=Depends(require_permission("catalog.read")),
     public = [row for row in active if row.is_public]
     return {
         "total_services": len(rows),
+        "total_nodes": db.scalar(select(func.count(m.ServiceCatalogueItem.id))) or 0,
         "active_services": len(active),
         "public_services": len(public),
         "services_with_features": sum(bool(row.features) for row in active),

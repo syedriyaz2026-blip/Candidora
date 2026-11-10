@@ -13,8 +13,12 @@ def test_service_catalogue_seed_is_idempotent_and_public(client, db):
     second = seed_service_catalogue(db)
     db.commit()
 
-    assert first == {"created": 54, "modules": 27, "services": 27}
-    assert second == {"created": 0, "modules": 27, "services": 27}
+    assert first["created"] == first["nodes"]
+    assert first["created"] > 54
+    assert first["modules"] == 27
+    assert first["services"] == 27
+    assert second["created"] == 0
+    assert second["nodes"] == first["nodes"]
     response = client.get("/api/service-catalog")
     assert response.status_code == 200
     assert response.json()["total"] == len(CATALOGUE)
@@ -23,6 +27,9 @@ def test_service_catalogue_seed_is_idempotent_and_public(client, db):
     assert detail.json()["module_code"] == "M01"
     assert detail.json()["features"]
     assert detail.json()["required_workflows"]
+    node_types = {child["node_type"] for child in detail.json()["children"]}
+    assert {"SUBSERVICE"} <= node_types
+    assert detail.json()["children"][0]["children"][0]["children"]
 
 
 def test_service_activation_requires_subscription_and_is_idempotent(client, db, user):
