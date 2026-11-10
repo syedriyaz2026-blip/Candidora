@@ -165,6 +165,33 @@ class ServiceCatalogueItem(Record, Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ServiceModuleRelationship(Record, Base):
+    """Governed edge between two top-level service modules."""
+
+    __tablename__ = "service_module_relationships"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_service_id",
+            "target_service_id",
+            "relationship_type",
+            name="uq_service_module_relationship",
+        ),
+        Index("ix_service_module_relationships_source", "source_service_id", "status"),
+        Index("ix_service_module_relationships_target", "target_service_id", "status"),
+        Index("ix_service_module_relationships_type", "relationship_type", "status"),
+    )
+    source_service_id: Mapped[str] = mapped_column(
+        ForeignKey("service_catalogue_items.id", ondelete="CASCADE"), index=True
+    )
+    target_service_id: Mapped[str] = mapped_column(
+        ForeignKey("service_catalogue_items.id", ondelete="CASCADE"), index=True
+    )
+    relationship_type: Mapped[str] = mapped_column(String(40), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class ServiceEntitlement(Record, Base):
     """Auditable activation of a catalogue service for one subscriber."""
 

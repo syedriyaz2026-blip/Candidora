@@ -10,6 +10,8 @@ Each service stores its description, features, deliverables, eligibility, target
 
 `service_entitlements` records activation for a user, organisation, or agency subscriber. Activation is idempotent, requires the `catalog.activate` permission, and requires an active or trial subscription. The activation record stores the selected configuration, actor, subscription reference, timestamps, and audit metadata.
 
+`service_module_relationships` is the governed cross-module graph. The seed creates a bidirectional `CONNECTED_TO` edge for every pair of the 27 modules (702 directed edges), plus explicit `DEPENDS_ON` edges wherever a module declares another Candidora module as a dependency. This means every service can discover all adjacent modules while dependency semantics remain queryable and auditable instead of being hidden in JSON.
+
 ## Seed and API
 
 After migrations:
@@ -23,6 +25,7 @@ Public discovery:
 - `GET /api/service-catalog`
 - `GET /api/service-catalog/categories`
 - `GET /api/service-catalog/{slug}`
+- `GET /api/service-catalog/{slug}/relationships`
 
 Authenticated operations:
 

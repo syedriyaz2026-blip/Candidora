@@ -17,11 +17,16 @@ def test_service_catalogue_seed_is_idempotent_and_public(client, db):
     assert first["created"] > 54
     assert first["modules"] == 27
     assert first["services"] == 27
+    assert first["relationships_created"] >= 27 * 26
+    assert first["connected_pairs"] == 27 * 26
     assert second["created"] == 0
     assert second["nodes"] == first["nodes"]
+    assert second["relationships_created"] == 0
+    assert second["relationships"] == first["relationships"]
     response = client.get("/api/service-catalog")
     assert response.status_code == 200
     assert response.json()["total"] == len(CATALOGUE)
+    assert {item["relationship_count"] for item in response.json()["items"]} == {52}
     detail = client.get("/api/service-catalog/recruitment-talent-acquisition")
     assert detail.status_code == 200
     assert detail.json()["module_code"] == "M01"
@@ -30,6 +35,13 @@ def test_service_catalogue_seed_is_idempotent_and_public(client, db):
     node_types = {child["node_type"] for child in detail.json()["children"]}
     assert {"SUBSERVICE"} <= node_types
     assert detail.json()["children"][0]["children"][0]["children"]
+    assert len(detail.json()["relationships"]) == 52
+    assert {item["service"]["module_code"] for item in detail.json()["relationships"]} == {
+        entry["module_code"] for entry in CATALOGUE if entry["module_code"] != "M01"
+    }
+    relationship_api = client.get("/api/service-catalog/recruitment-talent-acquisition/relationships")
+    assert relationship_api.status_code == 200
+    assert relationship_api.json()["total"] == 52
 
 
 def test_service_activation_requires_subscription_and_is_idempotent(client, db, user):

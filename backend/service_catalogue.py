@@ -56,6 +56,20 @@ CATALOGUE = [
 ]
 
 
+SERVICE_RELATIONSHIP_TYPES = {"CONNECTED_TO", "DEPENDS_ON"}
+
+
+def _relationship_values(source, target, relationship_type, *, rationale, metadata=None):
+    return {
+        "source_service_id": source.id,
+        "target_service_id": target.id,
+        "relationship_type": relationship_type,
+        "status": "ACTIVE",
+        "rationale": rationale,
+        "metadata_json": metadata or {},
+    }
+
+
 def catalogue_nodes():
     for entry in CATALOGUE:
         category_slug = f"module-{entry['module_code'].lower()}"
@@ -79,6 +93,8 @@ def catalogue_nodes():
 def seed_service_catalogue(db: Session) -> dict:
     created = 0
     node_count = 0
+    relationship_created = 0
+    relationship_count = 0
 
     def upsert(values):
         nonlocal created, node_count
@@ -99,6 +115,7 @@ def seed_service_catalogue(db: Session) -> dict:
         node_count += 1
         return row
 
+    services_by_slug = {}
     for category_values, entry in catalogue_nodes():
         category = upsert(category_values)
         service_values = {
@@ -128,6 +145,7 @@ def seed_service_catalogue(db: Session) -> dict:
             "sort_order": int(entry["module_code"][1:]),
         }
         service = upsert(service_values)
+        services_by_slug[entry["slug"]] = service
         for feature_index, feature in enumerate(entry["features"], start=1):
             subservice = upsert(
                 {
@@ -207,7 +225,67 @@ def seed_service_catalogue(db: Session) -> dict:
                             "sort_order": task_index,
                         }
                     )
-    return {"created": created, "modules": len(CATALOGUE), "services": len(CATALOGUE), "nodes": node_count}
+
+    def upsert_relationship(values):
+        nonlocal relationship_created, relationship_count
+        row = db.scalar(
+            select(m.ServiceModuleRelationship).where(
+                m.ServiceModuleRelationship.source_service_id == values["source_service_id"],
+                m.ServiceModuleRelationship.target_service_id == values["target_service_id"],
+                m.ServiceModuleRelationship.relationship_type == values["relationship_type"],
+            )
+        )
+        if not row:
+            row = m.ServiceModuleRelationship(**values)
+            db.add(row)
+            db.flush()
+            relationship_created += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+        relationship_count += 1
+        return row
+
+    services = [services_by_slug[entry["slug"]] for entry in CATALOGUE]
+    for source in services:
+        for target in services:
+            if source.id == target.id:
+                continue
+            upsert_relationship(
+                _relationship_values(
+                    source,
+                    target,
+                    "CONNECTED_TO",
+                    rationale="Every Candidora service participates in the shared customer, workflow, data, and analytics fabric.",
+                    metadata={"graph_scope": "enterprise", "bidirectional": True},
+                )
+            )
+
+    for entry in CATALOGUE:
+        source = services_by_slug[entry["slug"]]
+        for dependency in entry["dependencies"]:
+            target = services_by_slug.get(dependency)
+            if not target:
+                continue
+            upsert_relationship(
+                _relationship_values(
+                    source,
+                    target,
+                    "DEPENDS_ON",
+                    rationale=f"{source.name} requires governed capabilities from {target.name}.",
+                    metadata={"dependency_key": dependency},
+                )
+            )
+
+    return {
+        "created": created,
+        "modules": len(CATALOGUE),
+        "services": len(CATALOGUE),
+        "nodes": node_count,
+        "relationships_created": relationship_created,
+        "relationships": relationship_count,
+        "connected_pairs": len(services) * (len(services) - 1),
+    }
 
 
 def service_projection(row: m.ServiceCatalogueItem, *, children=None):

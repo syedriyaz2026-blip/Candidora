@@ -52,6 +52,34 @@ def _catalogue_tree(db, parent_id):
     return [service_projection(row, children=_catalogue_tree(db, row.id)) for row in rows]
 
 
+def _module_relationships(db, service_id):
+    rows = db.scalars(
+        select(m.ServiceModuleRelationship)
+        .where(
+            (m.ServiceModuleRelationship.source_service_id == service_id)
+            | (m.ServiceModuleRelationship.target_service_id == service_id),
+            m.ServiceModuleRelationship.status == "ACTIVE",
+        )
+        .order_by(m.ServiceModuleRelationship.relationship_type, m.ServiceModuleRelationship.created_at)
+    ).all()
+    result = []
+    for row in rows:
+        related_id = row.target_service_id if row.source_service_id == service_id else row.source_service_id
+        related = db.get(m.ServiceCatalogueItem, related_id)
+        if not related or related.node_type != "SERVICE" or related.status != "ACTIVE":
+            continue
+        result.append(
+            {
+                "relationship_type": row.relationship_type,
+                "direction": "OUTBOUND" if row.source_service_id == service_id else "INBOUND",
+                "rationale": row.rationale,
+                "metadata": row.metadata_json or {},
+                "service": service_projection(related),
+            }
+        )
+    return result
+
+
 @router.get("")
 def list_service_catalogue(
     q: str = Query(default="", max_length=160),
@@ -71,7 +99,13 @@ def list_service_catalogue(
             m.ServiceCatalogueItem.name.ilike(value) | m.ServiceCatalogueItem.description.ilike(value)
         )
     rows = db.scalars(statement.order_by(m.ServiceCatalogueItem.sort_order, m.ServiceCatalogueItem.name)).all()
-    return {"items": [service_projection(row) for row in rows], "total": len(rows)}
+    return {
+        "items": [
+            service_projection(row) | {"relationship_count": len(_module_relationships(db, row.id))}
+            for row in rows
+        ],
+        "total": len(rows),
+    }
 
 
 @router.get("/categories")
@@ -88,10 +122,24 @@ def list_service_categories(db=Depends(get_db)):
     return {"items": [service_projection(row) for row in rows], "total": len(rows)}
 
 
+@router.get("/{slug}/relationships")
+def get_service_relationships(slug: str, db=Depends(get_db)):
+    row = _public_service(db, slug)
+    relationships = _module_relationships(db, row.id)
+    return {
+        "service": service_projection(row),
+        "relationships": relationships,
+        "total": len(relationships),
+    }
+
+
 @router.get("/{slug}")
 def get_service(slug: str, db=Depends(get_db)):
     row = _public_service(db, slug)
-    return service_projection(row, children=_catalogue_tree(db, row.id))
+    return service_projection(
+        row,
+        children=_catalogue_tree(db, row.id),
+    ) | {"relationships": _module_relationships(db, row.id)}
 
 
 @router.get("/me/entitlements")
@@ -191,6 +239,34 @@ def service_catalogue_coverage(user=Depends(require_permission("catalog.read")),
         "services_with_features": sum(bool(row.features) for row in active),
         "services_with_workflows": sum(bool(row.required_workflows) for row in active),
         "services_with_activation_rules": sum(bool(row.activation_rules) for row in active),
+        "relationship_count": db.scalar(
+            select(func.count(m.ServiceModuleRelationship.id)).where(
+                m.ServiceModuleRelationship.status == "ACTIVE"
+            )
+        )
+        or 0,
+        "connected_relationship_count": db.scalar(
+            select(func.count(m.ServiceModuleRelationship.id)).where(
+                m.ServiceModuleRelationship.status == "ACTIVE",
+                m.ServiceModuleRelationship.relationship_type == "CONNECTED_TO",
+            )
+        )
+        or 0,
+        "fully_connected": bool(active)
+        and (db.scalar(
+            select(func.count(m.ServiceModuleRelationship.id)).where(
+                m.ServiceModuleRelationship.status == "ACTIVE",
+                m.ServiceModuleRelationship.relationship_type == "CONNECTED_TO",
+            )
+        ) or 0)
+        == len(active) * max(len(active) - 1, 0),
+        "relationship_types": sorted(
+            db.scalars(
+                select(m.ServiceModuleRelationship.relationship_type)
+                .where(m.ServiceModuleRelationship.status == "ACTIVE")
+                .distinct()
+            ).all()
+        ),
         "modules": sorted({row.module_code for row in active}),
     }
 
