@@ -289,18 +289,19 @@ function CandidoraScrollStory() {
         <div className="candidora-story-progress" aria-hidden="true"><span style={{ width: `${progress * 100}%` }} /></div>
         <div className="candidora-story-topline marketing-container"><span>THE CANDIDORA METHOD</span><span>SCROLL TO FOLLOW THE WORK <b>{String(Math.round(progress * 100)).padStart(2, "0")}</b></span></div>
         <div className="candidora-story-layout marketing-container">
-          <div className="candidora-story-copy">
+          <div className="candidora-story-copy" aria-live="polite">
             <span className="candidora-story-eyebrow">{stage.eyebrow}</span>
             <h1 id="story-heading">{stage.title}</h1>
             <p>{stage.detail}</p>
             <div className="candidora-story-metric"><span className="candidora-story-metric-dot" />{stage.metric}</div>
+            <div className="candidora-story-actions"><CTA href="/features">Explore the platform</CTA><Link className="candidora-story-link" to="/contact">Talk to an expert <ArrowRight size={15} /></Link></div>
           </div>
           <div className="candidora-story-stage" aria-hidden="true">
             <div className="story-stage-glow" />
             <div className="story-stage-grid" />
             <div className="story-stage-ring story-stage-ring-one" />
             <div className="story-stage-ring story-stage-ring-two" />
-            <div className="story-stage-label story-stage-label-top">CANDIDORA / WORKFLOW 01</div>
+            <div className="story-stage-label story-stage-label-top">{activeStage === "candidate" ? "CANDIDORA / PROFILE 01" : activeStage === "decision" ? "CANDIDORA / DECISION 02" : "CANDIDORA / OPERATIONS 03"}</div>
             <div className="story-stage-label story-stage-label-bottom">{activeStage === "candidate" ? "PROFILE / READY" : activeStage === "decision" ? "REVIEW / IN MOTION" : "OPERATIONS / CONNECTED"}</div>
             <div className="story-orbit-chip story-orbit-chip-one"><UsersRound size={15} /><span>human signal</span></div>
             <div className="story-orbit-chip story-orbit-chip-two"><BriefcaseBusiness size={15} /><span>role context</span></div>

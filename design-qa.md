@@ -89,10 +89,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: added a sticky 540vh story track with a single illustrated workspace record, stage-specific candidate/decision/employee scenes, orbiting workflow chips, progress state, dark operations treatment, and a supporting proof section.
 - Evidence after fix: browser captures show the three story states at 00/28/100 progress, the record remains visible while scrolling, the operations state is legible on the dark surface, and the page stays responsive through the existing breakpoints.
 
+### Pass 6 — responsive conversion polish
+
+- Finding: `[P2]` at a 903px CSS viewport, the sticky scene could crowd the secondary CTA and the header could allow action labels to wrap.
+- Fix: added a tablet-safe sticky offset below the header, viewport-height math, a responsive menu threshold, non-wrapping header actions, persistent story CTAs, and a compact tablet layout that keeps the primary action and stage card inside the frame.
+- Evidence after fix: the 903 × 604 capture shows the candidate/decision scenes without horizontal overflow, the primary conversion action remains visible, the menu exposes full navigation with correct `aria-expanded` state, and the sticky scene no longer disappears behind the header.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, and responsive-navigation improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, and responsive conversion improvements.
 
 ## Follow-up polish
 
