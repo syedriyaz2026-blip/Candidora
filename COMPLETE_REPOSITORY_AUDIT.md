@@ -45,7 +45,7 @@ The primary architectural gaps against the master development prompt were not th
 - Frontend unit/component suite: 30 tests passing in the existing workspace baseline.
 - Alembic revision graph: linear and one head before this pass; migration check passed.
 - Backend tests: use the system Python environment; the checked-in `.venv` has no pytest package. Final status is recorded in `TESTING_REPORT.md` after the focused relationship test run.
-- Marketing-site production build emitted 27 service pages, one service marketplace page, 37 sitemap URLs, and service JSON-LD/canonical metadata.
+- Marketing-site production build emitted 27 service pages, one service marketplace page, 34 sitemap URLs, social cards, and service JSON-LD/canonical metadata.
 
 ## Change boundary
 
