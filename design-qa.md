@@ -19,7 +19,8 @@ The source is a tall editorial concept board while the implementation is a respo
 - The final implementation preserves the source hierarchy without introducing gradient hero art, generic SaaS cards, or a competing illustration system.
 - The implementation document has no horizontal overflow at the captured desktop viewport (`scrollWidth: 1257` < `innerWidth: 1272`).
 - The improved page adds a role-aware audience section after the platform statement without breaking the editorial rhythm.
-- The latest pass adds two mirrored workflow cards, a live handoff connector, progress/check details, and restrained scroll reveals.
+- The latest pass replaces the static hero with a scroll-led workforce story: one record moves through candidate discovery, hiring decision, and employee operations.
+- The story stage uses a responsive grid, orbit chips, record cards, a dark operations scene, scroll progress, and no external imagery; all content is illustrative and clearly framed as product storytelling.
 
 ### Focused regions
 
@@ -28,6 +29,7 @@ The source is a tall editorial concept board while the implementation is a respo
 - Statement: the scrolled capture shows the editorial margin label and the large `A CONNECTED WORKFORCE PLATFORM.` statement using the same paper/ink treatment.
 - Audience switcher: the narrower browser capture shows the four role tabs and the selected HR panel with a clear, real route to `/hr-platform`.
 - Mirrored workflow cards: the candidate review card and employee operations card share a visual grammar while using distinct paper/ink surfaces; the connector communicates the handoff without claiming real production data.
+- Scroll story: the pinned viewport keeps the stage visible while progress moves the workspace record from an angled candidate profile into a hiring decision and then a dark employee-operations card; the `overflow: clip` fix preserves sticky behavior inside the marketing shell.
 
 ## Required fidelity surfaces
 
@@ -81,10 +83,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: added an explicitly illustrative candidate-review → employee-operations handoff, mirrored state cards, progress/check details, an animated connector, viewport reveal transitions, and reduced-motion overrides.
 - Evidence after fix: browser captures show the cards, connector, and audience switcher in a coherent sequence; content remains accessible in the accessibility tree and the production build remains valid.
 
+### Pass 5 — scroll-led homepage redesign
+
+- Finding: `[P1]` the hero needed a more memorable narrative device and a direct visual explanation of how Candidora carries context across the workforce journey.
+- Fix: added a sticky 540vh story track with a single illustrated workspace record, stage-specific candidate/decision/employee scenes, orbiting workflow chips, progress state, dark operations treatment, and a supporting proof section.
+- Evidence after fix: browser captures show the three story states at 00/28/100 progress, the record remains visible while scrolling, the operations state is legible on the dark surface, and the page stays responsive through the existing breakpoints.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the motion, card, audience, and responsive-navigation improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, and responsive-navigation improvements.
 
 ## Follow-up polish
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
+  Clock3,
   CircleHelp,
   FileText,
   Mail,
@@ -215,6 +216,111 @@ function FeatureGrid({ items }: { items: Array<{ icon: React.ReactNode; title: s
   return <div className="marketing-feature-grid">{items.map((item) => <article className="marketing-card" key={item.title}><span className="marketing-icon">{item.icon}</span><h3>{item.title}</h3><p>{item.text}</p></article>)}</div>;
 }
 
+type StoryStageId = "candidate" | "decision" | "employee";
+
+const storyStages: Array<{ id: StoryStageId; eyebrow: string; title: string; detail: string; metric: string }> = [
+  { id: "candidate", eyebrow: "01 / DISCOVER", title: "The story starts with a person.", detail: "A candidate profile holds the signal behind the next career move—skills, context, conversations, and consent in one considered view.", metric: "PROFILE READY" },
+  { id: "decision", eyebrow: "02 / DECIDE", title: "The right context meets the right team.", detail: "Role requirements, interview notes, approvals, and the next action stay connected so decisions can move without the usual blind spots.", metric: "DECISION TRACEABLE" },
+  { id: "employee", eyebrow: "03 / RUN", title: "Then the work keeps moving.", detail: "When the decision becomes a hire, the record carries forward into onboarding, attendance, payroll preparation, and compliance workflows.", metric: "HANDOFF COMPLETE" },
+];
+
+const storyMotionFrames = [
+  { p: 0, x: 72, y: 18, scale: 0.62, rotate: -8 },
+  { p: 0.14, x: 68, y: 60, scale: 0.94, rotate: -3 },
+  { p: 0.36, x: 51, y: 49, scale: 1.03, rotate: 2 },
+  { p: 0.63, x: 47, y: 54, scale: 0.95, rotate: -1 },
+  { p: 0.84, x: 50, y: 57, scale: 1.02, rotate: 1 },
+  { p: 1, x: 50, y: 59, scale: 1.06, rotate: 0 },
+];
+
+function interpolateStoryFrame(progress: number) {
+  const bounded = Math.min(1, Math.max(0, progress));
+  const right = storyMotionFrames.findIndex((frame) => frame.p >= bounded);
+  const nextIndex = right <= 0 ? 1 : right;
+  const previous = storyMotionFrames[nextIndex - 1];
+  const next = storyMotionFrames[nextIndex] ?? storyMotionFrames[storyMotionFrames.length - 1];
+  const span = next.p - previous.p || 1;
+  const local = Math.min(1, Math.max(0, (bounded - previous.p) / span));
+  const ease = local * local * (3 - 2 * local);
+  return {
+    x: previous.x + (next.x - previous.x) * ease,
+    y: previous.y + (next.y - previous.y) * ease,
+    scale: previous.scale + (next.scale - previous.scale) * ease,
+    rotate: previous.rotate + (next.rotate - previous.rotate) * ease,
+  };
+}
+
+function CandidoraScrollStory() {
+  const trackRef = useRef<HTMLElement | null>(null);
+  const [progress, setProgress] = useState(0);
+  const reducedMotionRef = useRef(false);
+  const frame = interpolateStoryFrame(progress);
+  const activeStage: StoryStageId = progress < 0.3 ? "candidate" : progress < 0.67 ? "decision" : "employee";
+  const stage = storyStages.find((item) => item.id === activeStage) ?? storyStages[0];
+  const artifactStyle = {
+    "--story-x": `${frame.x}%`,
+    "--story-y": `${frame.y}%`,
+    "--story-scale": frame.scale,
+    "--story-rotate": `${frame.rotate}deg`,
+  } as CSSProperties;
+
+  useEffect(() => {
+    reducedMotionRef.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let raf = 0;
+    let smoothed = 0;
+    const update = () => {
+      const node = trackRef.current;
+      if (node) {
+        const rect = node.getBoundingClientRect();
+        const distance = Math.max(1, node.offsetHeight - window.innerHeight);
+        const target = Math.min(1, Math.max(0, -rect.top / distance));
+        smoothed = reducedMotionRef.current ? target : smoothed + (target - smoothed) * 0.075;
+        setProgress(smoothed);
+      }
+      raf = window.requestAnimationFrame(update);
+    };
+    raf = window.requestAnimationFrame(update);
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  return (
+    <section ref={trackRef} className="candidora-story" aria-labelledby="story-heading">
+      <div className={`candidora-story-sticky is-${activeStage}`}>
+        <div className="candidora-story-progress" aria-hidden="true"><span style={{ width: `${progress * 100}%` }} /></div>
+        <div className="candidora-story-topline marketing-container"><span>THE CANDIDORA METHOD</span><span>SCROLL TO FOLLOW THE WORK <b>{String(Math.round(progress * 100)).padStart(2, "0")}</b></span></div>
+        <div className="candidora-story-layout marketing-container">
+          <div className="candidora-story-copy">
+            <span className="candidora-story-eyebrow">{stage.eyebrow}</span>
+            <h1 id="story-heading">{stage.title}</h1>
+            <p>{stage.detail}</p>
+            <div className="candidora-story-metric"><span className="candidora-story-metric-dot" />{stage.metric}</div>
+          </div>
+          <div className="candidora-story-stage" aria-hidden="true">
+            <div className="story-stage-glow" />
+            <div className="story-stage-grid" />
+            <div className="story-stage-ring story-stage-ring-one" />
+            <div className="story-stage-ring story-stage-ring-two" />
+            <div className="story-stage-label story-stage-label-top">CANDIDORA / WORKFLOW 01</div>
+            <div className="story-stage-label story-stage-label-bottom">{activeStage === "candidate" ? "PROFILE / READY" : activeStage === "decision" ? "REVIEW / IN MOTION" : "OPERATIONS / CONNECTED"}</div>
+            <div className="story-orbit-chip story-orbit-chip-one"><UsersRound size={15} /><span>human signal</span></div>
+            <div className="story-orbit-chip story-orbit-chip-two"><BriefcaseBusiness size={15} /><span>role context</span></div>
+            <div className="story-orbit-chip story-orbit-chip-three"><ShieldCheck size={15} /><span>protected flow</span></div>
+            <div className="story-artifact" style={artifactStyle}>
+              <div className="story-artifact-bar"><span className="story-artifact-brand">C</span><span>WORKSPACE RECORD</span><strong>SYNCED</strong></div>
+              {activeStage === "candidate" && <div className="story-record story-record-candidate"><div className="story-record-person"><span className="story-person-mark">MR</span><div><small>CANDIDATE</small><strong>Maya Rao</strong><span>Product designer · Bengaluru</span></div></div><div className="story-record-rule" /><div className="story-record-tags"><span>Portfolio</span><span>Interview ready</span><span>Consent captured</span></div><div className="story-record-footer"><span>Profile completeness</span><b>86%</b></div><div className="story-record-meter"><span /></div></div>}
+              {activeStage === "decision" && <div className="story-record story-record-decision"><div className="story-record-title"><small>HIRING DECISION</small><strong>Product designer</strong><span>Interview loop · 3 reviewers</span></div><div className="story-decision-score"><span>ALIGNMENT</span><b>92</b><em>/100</em></div><div className="story-decision-lines"><span><CheckCircle2 size={14} />Skills match</span><span><CheckCircle2 size={14} />Panel feedback</span><span><CheckCircle2 size={14} />Approval route</span></div><div className="story-record-footer"><span>Next action</span><b>Send offer for review</b></div></div>}
+              {activeStage === "employee" && <div className="story-record story-record-employee"><div className="story-record-title"><small>EMPLOYEE OPERATIONS</small><strong>Maya Rao · EMP-024</strong><span>Joining workflow · active</span></div><div className="story-employee-grid"><span><FileText size={14} />Onboarding</span><span><Clock3 size={14} />Attendance</span><span><ShieldCheck size={14} />Compliance</span><span><BriefcaseBusiness size={14} />Payroll prep</span></div><div className="story-record-footer"><span>Context carried forward</span><b>4 / 4 modules</b></div></div>}
+              <div className="story-artifact-foot"><span>LAST UPDATED JUST NOW</span><span>•••</span></div>
+            </div>
+            <div className="story-stage-shadow" style={{ opacity: 0.16 + progress * 0.42 }} />
+          </div>
+        </div>
+        <div className="candidora-story-bottom marketing-container"><div className="candidora-story-stages" role="list" aria-label="Workforce journey stages">{storyStages.map((item, index) => <div key={item.id} className={item.id === activeStage ? "active" : ""} role="listitem"><span>0{index + 1}</span><strong>{item.id === "candidate" ? "Discover" : item.id === "decision" ? "Decide" : "Run"}</strong></div>)}</div><span className="candidora-story-scroll-note">ONE RECORD · MANY RIGHT MOMENTS</span></div>
+      </div>
+    </section>
+  );
+}
+
 function HomePage() {
   const meta = pageMeta.home;
   const audienceViews = [
@@ -225,11 +331,6 @@ function HomePage() {
   ] as const;
   const [audience, setAudience] = useState<(typeof audienceViews)[number]["id"]>("candidate");
   const activeAudience = audienceViews.find((view) => view.id === audience) ?? audienceViews[0];
-  const steps = [
-    { code: "C", label: "Candidate", detail: "Source & recruit", icon: <UsersRound size={23} strokeWidth={1.8} /> },
-    { code: "H", label: "Hire", detail: "Evaluate & onboard", icon: <BriefcaseBusiness size={23} strokeWidth={1.8} /> },
-    { code: "E", label: "Employee", detail: "Manage, pay & comply", icon: <ShieldCheck size={23} strokeWidth={1.8} /> },
-  ];
   useEffect(() => {
     const root = document.documentElement;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -243,23 +344,10 @@ function HomePage() {
     return () => { observer.disconnect(); root.classList.remove("motion-ready"); };
   }, []);
   return <MarketingLayout><SEO {...meta} structuredData={[organizationSchema(), websiteSchema(), webPageSchema({ name: meta.title, description: meta.description, path: meta.path })]} />
-    <section className="editorial-hero marketing-container" id="top">
-      <div className="editorial-kicker"><span>THE WORKFORCE OPERATING SYSTEM</span><i aria-hidden="true" /></div>
-      <div className="editorial-hero-grid">
-        <div className="editorial-hero-copy"><h1><span>From candidate</span><span>to employee<span>.</span></span></h1></div>
-        <aside className="editorial-side-note"><span>ONE PLATFORM</span><p>One platform that connects recruitment, hiring, agency recruiting, HR operations, payroll, and statutory compliance.</p></aside>
-      </div>
-      <div className="editorial-journey" aria-label="Candidate to employee operating model">{steps.map((step, index) => <div className="editorial-step-group" key={step.label}><div className="editorial-step"><span className="editorial-step-code">{step.code}</span><span className="editorial-step-icon">{step.icon}</span></div><div className="editorial-step-label"><strong>{step.label}</strong><em>{step.detail}</em></div>{index < steps.length - 1 && <ArrowRight className="editorial-journey-arrow" aria-hidden="true" />}</div>)}</div>
-      <div className="editorial-actions"><CTA href="/features">See the operating model</CTA><Link className="button secondary" to="/contact">Talk to an expert</Link></div>
-    </section>
-    <section className="editorial-statement marketing-container" data-reveal><span className="editorial-margin-label">THE CANDIDORA<br />ADVANTAGE</span><div><h2>A connected workforce platform.</h2><p>From finding talent to running compliant payroll, Candidora keeps your workforce in one flow.</p></div></section>
-    <section className="editorial-live-flow marketing-container" data-reveal aria-labelledby="live-flow-heading">
-      <div className="editorial-live-flow-heading"><span className="editorial-kicker">A REAL-WORLD HANDOFF</span><h2 id="live-flow-heading">Context travels with the work.</h2><p>An illustrative workflow showing how the same decision can move from candidate review into employee operations without losing its thread.</p></div>
-      <div className="editorial-flow-stage">
-        <article className="editorial-mirror-card"><div className="editorial-card-top"><span><i className="editorial-live-dot" />LIVE WORKFLOW</span><small>EXAMPLE 01</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><UsersRound size={22} /></span><div><small>CANDIDATE</small><strong>Frontend Engineer</strong><span>Application in review</span></div></div><div className="editorial-card-progress"><span style={{ width: "68%" }} /></div><div className="editorial-card-meta"><span>Next action</span><strong>Review interview notes</strong></div></article>
-        <div className="editorial-flow-connector" aria-hidden="true"><Workflow size={22} /><span>one traceable handoff</span><ArrowRight size={23} /></div>
-        <article className="editorial-mirror-card editorial-mirror-card-dark"><div className="editorial-card-top"><span><i className="editorial-live-dot" />READY FOR NEXT STEP</span><small>EXAMPLE 02</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><ShieldCheck size={22} /></span><div><small>EMPLOYEE</small><strong>People operations</strong><span>Onboarding record prepared</span></div></div><div className="editorial-card-checks"><span><CheckCircle2 size={15} />Documents</span><span><CheckCircle2 size={15} />Manager assigned</span><span><CheckCircle2 size={15} />Payroll context</span></div><div className="editorial-card-meta"><span>Next action</span><strong>Confirm joining details</strong></div></article>
-      </div>
+    <CandidoraScrollStory />
+    <section className="candidora-story-proof marketing-container" data-reveal aria-labelledby="proof-heading">
+      <div className="candidora-proof-intro"><span className="editorial-kicker">WHAT STAYS CONNECTED</span><h2 id="proof-heading">A calmer operating rhythm for people work.</h2><p>The details change from team to team. The need for a trustworthy next step does not.</p></div>
+      <div className="candidora-proof-grid"><article><span className="candidora-proof-number">01</span><Sparkles size={20} /><h3>Human signal</h3><p>Keep the person, role, decision, and consent visible together.</p></article><article><span className="candidora-proof-number">02</span><Workflow size={20} /><h3>Traceable movement</h3><p>Make ownership, approvals, and next actions easier to pick up.</p></article><article><span className="candidora-proof-number">03</span><ShieldCheck size={20} /><h3>Protected context</h3><p>Carry forward what matters while respecting role-based access.</p></article></div>
     </section>
     <section className="editorial-audience marketing-container" data-reveal aria-labelledby="audience-heading">
       <div className="editorial-audience-intro"><span className="editorial-kicker">CHOOSE YOUR VIEW</span><h2 id="audience-heading">The same system, shaped around your next move.</h2></div>
