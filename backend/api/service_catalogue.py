@@ -54,9 +54,9 @@ def list_service_catalogue(
         m.ServiceCatalogueItem.status == "ACTIVE",
         m.ServiceCatalogueItem.is_public.is_(True),
     )
-    if module:
+    if isinstance(module, str) and module:
         statement = statement.where(m.ServiceCatalogueItem.module_code == module.upper())
-    if q.strip():
+    if isinstance(q, str) and q.strip():
         value = f"%{q.strip()}%"
         statement = statement.where(
             m.ServiceCatalogueItem.name.ilike(value) | m.ServiceCatalogueItem.description.ilike(value)
