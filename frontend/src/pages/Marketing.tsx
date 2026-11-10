@@ -161,10 +161,10 @@ function MarketingHeader() {
     <header className="marketing-header">
       <div className="marketing-container marketing-header-inner">
         <Brand />
-        <button className="marketing-menu" aria-label={open ? "Close navigation" : "Open navigation"} onClick={() => setOpen(!open)}>
+        <button className="marketing-menu" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="marketing-navigation" onClick={() => setOpen(!open)}>
           {open ? <X size={20} /> : <Menu size={20} />}
         </button>
-        <nav className={`marketing-nav ${open ? "open" : ""}`} aria-label="Marketing navigation">
+        <nav id="marketing-navigation" className={`marketing-nav ${open ? "open" : ""}`} aria-label="Marketing navigation">
           {nav.map(([href, label]) => <Link key={href} to={href} onClick={() => setOpen(false)}>{label}</Link>)}
           <Link to="/jobs" onClick={() => setOpen(false)}>Public jobs</Link>
           <Link className="marketing-nav-cta marketing-nav-cta-primary" to="/features" onClick={() => setOpen(false)}>See the operating model <ArrowUpRight size={15} /></Link>
@@ -217,6 +217,14 @@ function FeatureGrid({ items }: { items: Array<{ icon: React.ReactNode; title: s
 
 function HomePage() {
   const meta = pageMeta.home;
+  const audienceViews = [
+    { id: "candidate", label: "Candidates", kicker: "FOR CANDIDATES", statement: "Keep your next opportunity in view.", detail: "Discover public roles, shape your resume, prepare for interviews, and track the work between applications.", href: "/for-candidates", action: "Explore candidate work" },
+    { id: "company", label: "Companies", kicker: "FOR COMPANIES", statement: "Give every hiring decision a place to land.", detail: "Align role context, candidate review, interview coordination, approvals, and the handoff into employee work.", href: "/for-companies", action: "Explore company work" },
+    { id: "agency", label: "Agencies", kicker: "FOR AGENCIES", statement: "Move every submission with context.", detail: "Source, submit, coordinate, and keep agency-to-company work traceable from introduction through placement.", href: "/for-agencies", action: "Explore agency work" },
+    { id: "hr", label: "HR teams", kicker: "FOR HR TEAMS", statement: "Carry the right context into employee life.", detail: "Connect onboarding, employee self-service, leave, attendance, payroll preparation, and compliance operations.", href: "/hr-platform", action: "Explore HR work" },
+  ] as const;
+  const [audience, setAudience] = useState<(typeof audienceViews)[number]["id"]>("candidate");
+  const activeAudience = audienceViews.find((view) => view.id === audience) ?? audienceViews[0];
   const steps = [
     { code: "C", label: "Candidate", detail: "Source & recruit", icon: <UsersRound size={23} strokeWidth={1.8} /> },
     { code: "H", label: "Hire", detail: "Evaluate & onboard", icon: <BriefcaseBusiness size={23} strokeWidth={1.8} /> },
@@ -233,6 +241,11 @@ function HomePage() {
       <div className="editorial-actions"><CTA href="/features">See the operating model</CTA><Link className="button secondary" to="/contact">Talk to an expert</Link></div>
     </section>
     <section className="editorial-statement marketing-container"><span className="editorial-margin-label">THE CANDIDORA<br />ADVANTAGE</span><div><h2>A connected workforce platform.</h2><p>From finding talent to running compliant payroll, Candidora keeps your workforce in one flow.</p></div></section>
+    <section className="editorial-audience marketing-container" aria-labelledby="audience-heading">
+      <div className="editorial-audience-intro"><span className="editorial-kicker">CHOOSE YOUR VIEW</span><h2 id="audience-heading">The same system, shaped around your next move.</h2></div>
+      <div className="editorial-audience-tabs" role="tablist" aria-label="Choose a Candidora view">{audienceViews.map((view) => <button key={view.id} type="button" role="tab" aria-selected={audience === view.id} className={audience === view.id ? "active" : ""} onClick={() => setAudience(view.id)}>{view.label}<ArrowUpRight size={15} /></button>)}</div>
+      <article className="editorial-audience-panel" role="tabpanel" aria-live="polite"><span>{activeAudience.kicker}</span><h3>{activeAudience.statement}</h3><p>{activeAudience.detail}</p><Link className="text-link" to={activeAudience.href}>{activeAudience.action} <ArrowRight size={15} /></Link></article>
+    </section>
     <section className="editorial-capability-strip" aria-label="Candidora capabilities"><div className="marketing-container"><span>RECRUIT</span><ArrowRight aria-hidden="true" /><span>HIRE</span><ArrowRight aria-hidden="true" /><span>AGENCY</span><ArrowRight aria-hidden="true" /><span>HR OPS</span><ArrowRight aria-hidden="true" /><span>PAYROLL</span><ArrowRight aria-hidden="true" /><span>COMPLIANCE</span></div></section>
     <section className="editorial-closing marketing-container"><div><span className="editorial-kicker">READY TO CONNECT THE WORK</span><h2>Make the next handoff the best one yet.</h2></div><CTA href="/contact">Talk through your workflow</CTA></section>
   </MarketingLayout>;
