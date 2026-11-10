@@ -113,10 +113,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: converted the candidate, decision, and employee records into translucent, floating circular artifacts with stage background visibility, state-specific compact layouts, and reduced-motion support; aligned the workspace theme tokens, controls, panels, inputs, navigation, and dark mode with the marketing paper/ink/vermilion palette; added a shared public-safe platform capability manifest reused by the homepage readout and feature overview.
 - Evidence after fix: fresh 903 × 604 captures show the opening candidate circle fully inside the stage, the decision score and approval lines readable over the grid, and the employee sample centered with the surrounding operations scene visible. The accessibility tree exposes six platform capability links without exposing private records.
 
+### Pass 10 — platform map, copy clarity, and interaction polish
+
+- Finding: `[P2]` the marketing copy was too generic in places, the platform capabilities were not discoverable as a complete public-safe inventory, and the floating artifact header/shadow treatment needed tighter spacing.
+- Fix: rewrote the public page copy around the actual candidate, hiring, agency, HR, payroll, compliance, and governance workflows; added a reusable capability-level platform module index to the homepage and Features page; changed the module index to native accessible disclosure rows with an animated downward cue and expanding module panels; tightened circular artifact header insets, decision rhythm, footer spacing, and motion-following shadow layers.
+- Evidence after fix: the live preview shows the revised candidate, decision, and employee circles with clean centered headers and visible background context; the module index presents six platform areas with explicit modules, public-safe copy, and overview links. The disclosure implementation uses native `details`/`summary` semantics so expansion remains available without depending on client state.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, card-fit, floating-artifact, platform-theme, and shared-manifest improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, card-fit, floating-artifact, platform-theme, shared-manifest, platform-index, copy, and disclosure improvements.
 
 ## Follow-up polish
 

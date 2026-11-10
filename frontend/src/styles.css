@@ -7109,35 +7109,37 @@ dialog.modal::backdrop {
 .story-artifact {
   display: grid;
   grid-template-rows: auto 1fr auto;
-  width: min(470px, 64%);
+  width: min(470px, 78%);
   min-width: 0;
   min-height: 0;
   aspect-ratio: 1;
   border-radius: 50%;
   background: color-mix(in srgb, var(--story-card) 86%, transparent);
   backdrop-filter: blur(10px);
-  box-shadow: 14px 18px 0 color-mix(in srgb, var(--story-accent) 24%, transparent), 0 24px 70px rgb(16 23 29 / 20%);
+  box-shadow: 0 18px 42px rgb(16 23 29 / 18%), 0 0 0 7px color-mix(in srgb, var(--story-accent) 11%, transparent), 0 0 72px color-mix(in srgb, var(--story-accent) 18%, transparent);
   animation: story-artifact-float 6.5s ease-in-out infinite;
 }
 
 .is-employee .story-artifact {
-  box-shadow: 14px 18px 0 rgb(240 169 120 / 30%), 0 24px 70px rgb(0 0 0 / 38%);
+  box-shadow: 0 18px 46px rgb(0 0 0 / 40%), 0 0 0 7px rgb(240 169 120 / 17%), 0 0 78px rgb(240 169 120 / 12%);
 }
 
 .story-artifact-bar {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  padding: 34px 44px 0;
+  gap: 3px;
+  padding: 23px 60px 0;
   border-bottom: 0;
   font-size: 11px;
   text-align: center;
 }
 
-.story-artifact-brand { width: 30px; height: 30px; border-radius: 50%; font-size: 16px; }
-.story-artifact-bar strong { position: absolute; top: 40px; right: 53px; font-size: 9px; }
+.story-artifact-brand { width: 28px; height: 28px; border-radius: 50%; font-size: 15px; }
+.story-artifact-bar > span:nth-child(2) { min-width: 0; overflow: visible; font-size: 10px; letter-spacing: .1em; white-space: nowrap; }
+.story-artifact-bar strong { position: static; font-size: 8px; letter-spacing: .14em; white-space: nowrap; }
 
 .story-record {
   display: flex;
@@ -7145,6 +7147,7 @@ dialog.modal::backdrop {
   flex-direction: column;
   justify-content: center;
   padding: 17px 46px 10px;
+  overflow: hidden;
   text-align: center;
 }
 
@@ -7164,10 +7167,13 @@ dialog.modal::backdrop {
 .story-record-meter { width: 82%; margin: 7px auto 0; border-radius: 999px; }
 
 .story-record-title { margin-bottom: 13px; }
-.story-decision-score { justify-content: center; gap: 5px; padding: 11px 0 12px; }
+.story-record-decision { padding-top: 11px; padding-bottom: 0; }
+.story-record-decision .story-record-title { margin-bottom: 9px; }
+.story-record-decision .story-record-title strong { font-size: 23px; }
+.story-decision-score { justify-content: center; gap: 5px; padding: 8px 0 9px; }
 .story-decision-score span { margin-right: 4px; font-size: 10px; }
-.story-decision-score b { font-size: 43px; }
-.story-decision-lines { gap: 7px; margin-top: 12px; }
+.story-decision-score b { font-size: 39px; }
+.story-decision-lines { gap: 5px; margin-top: 9px; }
 .story-decision-lines span,
 .story-employee-grid span { justify-content: center; font-size: 10px; }
 .story-employee-grid { width: 100%; gap: 6px; margin-top: 13px; }
@@ -7175,12 +7181,21 @@ dialog.modal::backdrop {
 
 .story-artifact-foot {
   justify-content: center;
-  padding: 0 28px 33px;
+  padding: 0 28px 14px;
   border-top: 0;
   font-size: 8px;
 }
 
-.story-stage-shadow { width: 205px; height: 23px; filter: blur(16px); }
+.story-stage-shadow {
+  top: var(--story-y);
+  bottom: auto;
+  left: var(--story-x);
+  width: min(280px, 48%);
+  height: 30px;
+  background: color-mix(in srgb, var(--story-accent) 32%, #0b1116);
+  filter: blur(17px);
+  transform: translate(-50%, 162px) scale(var(--story-scale));
+}
 
 @keyframes story-artifact-float {
   0%, 100% { translate: 0 0; }
@@ -7188,18 +7203,19 @@ dialog.modal::backdrop {
 }
 
 @media (max-width: 960px) {
-  .story-artifact { width: min(430px, 68%); }
-  .story-artifact-bar { padding-top: 27px; }
-  .story-artifact-bar strong { top: 33px; right: 45px; }
+  .story-artifact { width: min(430px, 78%); }
+  .story-artifact-bar { padding: 20px 50px 0; }
   .story-record { padding-right: 39px; padding-left: 39px; }
-  .story-artifact-foot { padding-bottom: 27px; }
+  .story-artifact-foot { padding-bottom: 13px; }
+  .story-stage-shadow { transform: translate(-50%, 150px) scale(var(--story-scale)); }
 }
 
 @media (max-width: 720px) {
   .story-artifact { width: min(350px, 78%); }
-  .story-artifact-bar { padding: 24px 27px 0; font-size: 9px; }
+  .story-artifact-bar { padding: 18px 42px 0; font-size: 9px; }
   .story-artifact-brand { width: 26px; height: 26px; font-size: 14px; }
-  .story-artifact-bar strong { top: 30px; right: 31px; font-size: 8px; }
+  .story-artifact-bar > span:nth-child(2) { font-size: 8px; }
+  .story-artifact-bar strong { font-size: 7px; }
   .story-record { padding: 12px 30px 7px; }
   .story-record strong,
   .story-record-title strong { font-size: 20px; }
@@ -7209,7 +7225,8 @@ dialog.modal::backdrop {
   .story-record-tags span { font-size: 7px; }
   .story-decision-score b { font-size: 35px; }
   .story-employee-grid span { min-height: 32px; font-size: 8px; }
-  .story-artifact-foot { padding: 0 20px 23px; font-size: 7px; }
+  .story-artifact-foot { padding: 0 20px 12px; font-size: 7px; }
+  .story-stage-shadow { transform: translate(-50%, 124px) scale(var(--story-scale)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7310,3 +7327,110 @@ body {
 [data-theme="dark"] .app-shell input:not([type="checkbox"], [type="range"], [type="file"]),
 [data-theme="dark"] .app-shell select,
 [data-theme="dark"] .app-shell textarea { color: var(--text); background: #14212c; border-color: var(--line); }
+
+/* Public module index: a restrained downward disclosure that turns the
+   capability map into a readable product tour. */
+.marketing-platform-index {
+  padding: 88px 0 96px;
+  border-bottom: 1px solid var(--editorial-line);
+}
+
+.marketing-platform-index-head {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 36px;
+  margin-bottom: 36px;
+}
+
+.marketing-platform-index-head h2 {
+  max-width: 620px;
+  margin: 16px 0 14px;
+  font-family: "DM Serif Display", Georgia, serif;
+  font-size: clamp(42px, 5vw, 72px);
+  font-weight: 400;
+  letter-spacing: -.035em;
+  line-height: .96;
+}
+
+.marketing-platform-index-head p {
+  max-width: 610px;
+  margin: 0;
+  color: var(--editorial-muted);
+  font-family: "DM Serif Display", Georgia, serif;
+  font-size: 19px;
+  line-height: 1.4;
+}
+
+.marketing-platform-index-cue {
+  flex: 0 0 auto;
+  color: var(--editorial-vermilion);
+  animation: platform-index-cue 2s ease-in-out infinite;
+}
+
+.marketing-platform-accordion {
+  border-top: 1px solid var(--editorial-line);
+}
+
+.marketing-platform-accordion-item {
+  border-bottom: 1px solid var(--editorial-line);
+}
+
+.marketing-platform-accordion-item > summary {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 55px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 20px 0;
+  border: 0;
+  background: transparent;
+  color: var(--editorial-ink);
+  text-align: left;
+  cursor: pointer;
+  list-style: none;
+}
+
+.marketing-platform-accordion-item > summary::-webkit-details-marker { display: none; }
+.marketing-platform-accordion-item > summary:hover { color: var(--editorial-vermilion); }
+.marketing-platform-accordion-number { color: var(--editorial-vermilion); font-family: "Bebas Neue", sans-serif; font-size: 16px; letter-spacing: .16em; }
+.marketing-platform-accordion-label { display: grid; gap: 5px; }
+.marketing-platform-accordion-label small { color: var(--editorial-muted); font-family: "Bebas Neue", sans-serif; font-size: 12px; letter-spacing: .16em; }
+.marketing-platform-accordion-label strong { font-family: "DM Serif Display", Georgia, serif; font-size: clamp(27px, 3vw, 42px); font-weight: 400; line-height: 1; }
+.marketing-platform-accordion-chevron { color: var(--editorial-vermilion); transition: transform 260ms cubic-bezier(.22, 1, .36, 1); }
+.marketing-platform-accordion-item[open] .marketing-platform-accordion-chevron { transform: rotate(180deg); }
+
+.marketing-platform-accordion-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: .35;
+  transition: grid-template-rows 360ms cubic-bezier(.22, 1, .36, 1), opacity 220ms ease;
+}
+
+.marketing-platform-accordion-panel > div { min-height: 0; overflow: hidden; padding: 0 73px 0; }
+.marketing-platform-accordion-panel p { max-width: 620px; margin: 0 0 22px; color: var(--editorial-muted); font-size: 15px; line-height: 1.5; }
+.marketing-platform-accordion-item[open] .marketing-platform-accordion-panel { grid-template-rows: 1fr; opacity: 1; }
+.marketing-platform-accordion-item[open] .marketing-platform-accordion-panel > div { padding-bottom: 28px; }
+
+.marketing-platform-module-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 23px; }
+.marketing-platform-module-list span { padding: 8px 11px; border: 1px solid color-mix(in srgb, var(--editorial-ink) 32%, transparent); border-radius: 999px; color: var(--editorial-ink); font-size: 12px; line-height: 1; }
+.marketing-platform-accordion-panel .text-link { color: var(--editorial-ink); font-weight: 700; }
+.marketing-platform-accordion-panel .text-link:hover { color: var(--editorial-vermilion); }
+
+@keyframes platform-index-cue { 0%, 100% { transform: translateY(0); opacity: .75; } 50% { transform: translateY(7px); opacity: 1; } }
+
+@media (max-width: 680px) {
+  .marketing-platform-index { padding: 62px 0 70px; }
+  .marketing-platform-index-head { align-items: start; gap: 22px; }
+  .marketing-platform-index-head h2 { font-size: 49px; }
+  .marketing-platform-index-cue { margin-top: 8px; }
+  .marketing-platform-accordion-item > summary { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; padding: 17px 0; }
+  .marketing-platform-accordion-label strong { font-size: 28px; }
+  .marketing-platform-accordion-panel > div { padding-right: 46px; padding-left: 46px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marketing-platform-index-cue { animation: none; }
+  .marketing-platform-accordion-panel,
+  .marketing-platform-accordion-chevron { transition: none; }
+}
