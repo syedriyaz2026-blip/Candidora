@@ -107,10 +107,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: seed the illustrative employee record after mount with a fresh random sample, keep timed rotation active only while `03 / RUN` is visible, tighten employee module spacing, and scale the employee card down at the tablet breakpoint so every footer and status remains inside the stage.
 - Evidence after fix: repeated local refresh/scroll checks show different sample records such as `Asha Menon · EMP-041`, the employee scene remains a single focused card, and the complete card—including `LAST UPDATED JUST NOW`—fits within the 903 × 604 frame.
 
+### Pass 9 — floating orbit artifacts and platform alignment
+
+- Finding: `[P2]` the three story states still read as rectangular dashboard cards, and the authenticated workspace palette diverged from the editorial marketing surface.
+- Fix: converted the candidate, decision, and employee records into translucent, floating circular artifacts with stage background visibility, state-specific compact layouts, and reduced-motion support; aligned the workspace theme tokens, controls, panels, inputs, navigation, and dark mode with the marketing paper/ink/vermilion palette; added a shared public-safe platform capability manifest reused by the homepage readout and feature overview.
+- Evidence after fix: fresh 903 × 604 captures show the opening candidate circle fully inside the stage, the decision score and approval lines readable over the grid, and the employee sample centered with the surrounding operations scene visible. The accessibility tree exposes six platform capability links without exposing private records.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, and card-fit improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, singular employee-state, fresh-data, card-fit, floating-artifact, platform-theme, and shared-manifest improvements.
 
 ## Follow-up polish
 

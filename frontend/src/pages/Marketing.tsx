@@ -22,7 +22,7 @@ import {
 import { api, date, money } from "../api";
 import type { Row } from "../api";
 import { getAnalyticsConsent, setAnalyticsConsent, trackMarketingEvent } from "../analytics";
-import { contactHref, siteConfig } from "../siteConfig";
+import { contactHref, publicPlatformSurfaces, siteConfig } from "../siteConfig";
 import {
   DEFAULT_DESCRIPTION,
   SEO,
@@ -232,7 +232,7 @@ const illustrativeEmployeeRecords = [
 ];
 
 const storyMotionFrames = [
-  { p: 0, x: 72, y: 18, scale: 0.62, rotate: -8 },
+  { p: 0, x: 67, y: 34, scale: 0.68, rotate: -8 },
   { p: 0.14, x: 68, y: 60, scale: 0.94, rotate: -3 },
   { p: 0.36, x: 51, y: 49, scale: 1.03, rotate: 2 },
   { p: 0.63, x: 47, y: 54, scale: 0.95, rotate: -1 },
@@ -345,6 +345,7 @@ function CandidoraScrollStory() {
 
 function HomePage() {
   const meta = pageMeta.home;
+  const platformIcons = [Search, BriefcaseBusiness, UsersRound, Building2, ShieldCheck, Workflow] as const;
   const audienceViews = [
     { id: "candidate", label: "Candidates", kicker: "FOR CANDIDATES", statement: "Keep your next opportunity in view.", detail: "Discover public roles, shape your resume, prepare for interviews, and track the work between applications.", href: "/for-candidates", action: "Explore candidate work" },
     { id: "company", label: "Companies", kicker: "FOR COMPANIES", statement: "Give every hiring decision a place to land.", detail: "Align role context, candidate review, interview coordination, approvals, and the handoff into employee work.", href: "/for-companies", action: "Explore company work" },
@@ -376,6 +377,10 @@ function HomePage() {
       <div className="editorial-audience-tabs" role="tablist" aria-label="Choose a Candidora view">{audienceViews.map((view) => <button key={view.id} type="button" role="tab" aria-selected={audience === view.id} className={audience === view.id ? "active" : ""} onClick={() => setAudience(view.id)}>{view.label}<ArrowUpRight size={15} /></button>)}</div>
       <article key={activeAudience.id} className="editorial-audience-panel" role="tabpanel" aria-live="polite"><span>{activeAudience.kicker}</span><h3>{activeAudience.statement}</h3><p>{activeAudience.detail}</p><Link className="text-link" to={activeAudience.href}>{activeAudience.action} <ArrowRight size={15} /></Link></article>
     </section>
+    <section className="marketing-platform-readout marketing-container" data-reveal aria-labelledby="platform-readout-heading">
+      <div className="marketing-platform-readout-head"><div><span className="editorial-kicker">THE PLATFORM IN VIEW</span><h2 id="platform-readout-heading">One public map of the work behind the workspace.</h2><p>This capability map is shared with the platform feature overview. Private candidates, employees, payroll records, and tenant operations remain inside authenticated workspaces.</p></div><Link className="text-link" to="/features">See every capability <ArrowUpRight size={15} /></Link></div>
+      <div className="marketing-platform-readout-grid">{publicPlatformSurfaces.map((surface, index) => { const Icon = platformIcons[index]; return <Link className="marketing-platform-readout-card" to={surface.href} key={surface.id}><div className="marketing-platform-readout-card-top"><span className="marketing-platform-readout-icon"><Icon size={19} /></span><span>{surface.status}</span></div><span className="editorial-kicker">{surface.kicker}</span><h3>{surface.label}</h3><p>{surface.summary}</p><ArrowUpRight className="marketing-platform-readout-arrow" size={17} /></Link>; })}</div>
+    </section>
     <section className="editorial-capability-strip" data-reveal aria-label="Candidora capabilities"><div className="marketing-container"><span>RECRUIT</span><ArrowRight aria-hidden="true" /><span>HIRE</span><ArrowRight aria-hidden="true" /><span>AGENCY</span><ArrowRight aria-hidden="true" /><span>HR OPS</span><ArrowRight aria-hidden="true" /><span>PAYROLL</span><ArrowRight aria-hidden="true" /><span>COMPLIANCE</span></div></section>
     <section className="editorial-closing marketing-container" data-reveal><div><span className="editorial-kicker">READY TO CONNECT THE WORK</span><h2>Make the next handoff the best one yet.</h2></div><CTA href="/contact">Talk through your workflow</CTA></section>
   </MarketingLayout>;
@@ -401,7 +406,8 @@ function RolePage({ kind }: { kind: keyof typeof rolePages }) {
 
 function FeaturesPage() {
   const meta = pageMeta.features;
-  return <MarketingLayout><SEO {...meta} structuredData={webPageSchema({ name: meta.title, description: meta.description, path: meta.path })} /><section className="marketing-container marketing-inner-hero"><span className="eyebrow">THE CANDIDORA PLATFORM</span><h1>One connected system for the work around hiring.</h1><p>Use only what you need now, then add the next workflow when the work calls for it.</p><CTA>Open a workspace</CTA></section><section className="marketing-container marketing-section"><FeatureGrid items={[{ icon: <Search />, title: "Public job discovery", text: "Browse active public roles with clear details and a direct route to the employer’s application flow." }, { icon: <FileText />, title: "Resume tools", text: "Keep resume versions, profile context, and preparation work organized for candidate decisions." }, { icon: <Workflow />, title: "Recruitment pipelines", text: "Move roles and candidates through stages that make ownership and next actions visible." }, { icon: <UsersRound />, title: "Agency collaboration", text: "Coordinate submissions, interviews, and company collaboration with scoped access." }, { icon: <Building2 />, title: "HR workspaces", text: "Connect onboarding, employee self-service, leave, attendance, and people operations." }, { icon: <ShieldCheck />, title: "Privacy-aware controls", text: "Keep private data behind authentication, permissions, and explicit workflow boundaries." }]} /></section></MarketingLayout>;
+  const platformIcons = [Search, BriefcaseBusiness, UsersRound, Building2, ShieldCheck, Workflow] as const;
+  return <MarketingLayout><SEO {...meta} structuredData={webPageSchema({ name: meta.title, description: meta.description, path: meta.path })} /><section className="marketing-container marketing-inner-hero"><span className="eyebrow">THE CANDIDORA PLATFORM</span><h1>One connected system for the work around hiring.</h1><p>Use only what you need now, then add the next workflow when the work calls for it.</p><CTA>Open a workspace</CTA></section><section className="marketing-container marketing-section"><FeatureGrid items={publicPlatformSurfaces.map((surface, index) => ({ icon: (() => { const Icon = platformIcons[index]; return <Icon />; })(), title: surface.label, text: surface.summary }))} /></section></MarketingLayout>;
 }
 
 function PricingPage() {
