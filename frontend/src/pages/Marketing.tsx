@@ -230,6 +230,18 @@ function HomePage() {
     { code: "H", label: "Hire", detail: "Evaluate & onboard", icon: <BriefcaseBusiness size={23} strokeWidth={1.8} /> },
     { code: "E", label: "Employee", detail: "Manage, pay & comply", icon: <ShieldCheck size={23} strokeWidth={1.8} /> },
   ];
+  useEffect(() => {
+    const root = document.documentElement;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    root.classList.add("motion-ready");
+    const revealNodes = Array.from(document.querySelectorAll<HTMLElement>("[data-reveal]"));
+    const observer = new IntersectionObserver((entries) => entries.forEach((entry) => {
+      if (entry.isIntersecting) observer.unobserve(entry.target);
+      entry.target.classList.toggle("is-visible", entry.isIntersecting);
+    }), { threshold: 0.14 });
+    revealNodes.forEach((node) => observer.observe(node));
+    return () => { observer.disconnect(); root.classList.remove("motion-ready"); };
+  }, []);
   return <MarketingLayout><SEO {...meta} structuredData={[organizationSchema(), websiteSchema(), webPageSchema({ name: meta.title, description: meta.description, path: meta.path })]} />
     <section className="editorial-hero marketing-container" id="top">
       <div className="editorial-kicker"><span>THE WORKFORCE OPERATING SYSTEM</span><i aria-hidden="true" /></div>
@@ -240,14 +252,22 @@ function HomePage() {
       <div className="editorial-journey" aria-label="Candidate to employee operating model">{steps.map((step, index) => <div className="editorial-step-group" key={step.label}><div className="editorial-step"><span className="editorial-step-code">{step.code}</span><span className="editorial-step-icon">{step.icon}</span></div><div className="editorial-step-label"><strong>{step.label}</strong><em>{step.detail}</em></div>{index < steps.length - 1 && <ArrowRight className="editorial-journey-arrow" aria-hidden="true" />}</div>)}</div>
       <div className="editorial-actions"><CTA href="/features">See the operating model</CTA><Link className="button secondary" to="/contact">Talk to an expert</Link></div>
     </section>
-    <section className="editorial-statement marketing-container"><span className="editorial-margin-label">THE CANDIDORA<br />ADVANTAGE</span><div><h2>A connected workforce platform.</h2><p>From finding talent to running compliant payroll, Candidora keeps your workforce in one flow.</p></div></section>
-    <section className="editorial-audience marketing-container" aria-labelledby="audience-heading">
+    <section className="editorial-statement marketing-container" data-reveal><span className="editorial-margin-label">THE CANDIDORA<br />ADVANTAGE</span><div><h2>A connected workforce platform.</h2><p>From finding talent to running compliant payroll, Candidora keeps your workforce in one flow.</p></div></section>
+    <section className="editorial-live-flow marketing-container" data-reveal aria-labelledby="live-flow-heading">
+      <div className="editorial-live-flow-heading"><span className="editorial-kicker">A REAL-WORLD HANDOFF</span><h2 id="live-flow-heading">Context travels with the work.</h2><p>An illustrative workflow showing how the same decision can move from candidate review into employee operations without losing its thread.</p></div>
+      <div className="editorial-flow-stage">
+        <article className="editorial-mirror-card"><div className="editorial-card-top"><span><i className="editorial-live-dot" />LIVE WORKFLOW</span><small>EXAMPLE 01</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><UsersRound size={22} /></span><div><small>CANDIDATE</small><strong>Frontend Engineer</strong><span>Application in review</span></div></div><div className="editorial-card-progress"><span style={{ width: "68%" }} /></div><div className="editorial-card-meta"><span>Next action</span><strong>Review interview notes</strong></div></article>
+        <div className="editorial-flow-connector" aria-hidden="true"><Workflow size={22} /><span>one traceable handoff</span><ArrowRight size={23} /></div>
+        <article className="editorial-mirror-card editorial-mirror-card-dark"><div className="editorial-card-top"><span><i className="editorial-live-dot" />READY FOR NEXT STEP</span><small>EXAMPLE 02</small></div><div className="editorial-card-person"><span className="editorial-card-avatar"><ShieldCheck size={22} /></span><div><small>EMPLOYEE</small><strong>People operations</strong><span>Onboarding record prepared</span></div></div><div className="editorial-card-checks"><span><CheckCircle2 size={15} />Documents</span><span><CheckCircle2 size={15} />Manager assigned</span><span><CheckCircle2 size={15} />Payroll context</span></div><div className="editorial-card-meta"><span>Next action</span><strong>Confirm joining details</strong></div></article>
+      </div>
+    </section>
+    <section className="editorial-audience marketing-container" data-reveal aria-labelledby="audience-heading">
       <div className="editorial-audience-intro"><span className="editorial-kicker">CHOOSE YOUR VIEW</span><h2 id="audience-heading">The same system, shaped around your next move.</h2></div>
       <div className="editorial-audience-tabs" role="tablist" aria-label="Choose a Candidora view">{audienceViews.map((view) => <button key={view.id} type="button" role="tab" aria-selected={audience === view.id} className={audience === view.id ? "active" : ""} onClick={() => setAudience(view.id)}>{view.label}<ArrowUpRight size={15} /></button>)}</div>
-      <article className="editorial-audience-panel" role="tabpanel" aria-live="polite"><span>{activeAudience.kicker}</span><h3>{activeAudience.statement}</h3><p>{activeAudience.detail}</p><Link className="text-link" to={activeAudience.href}>{activeAudience.action} <ArrowRight size={15} /></Link></article>
+      <article key={activeAudience.id} className="editorial-audience-panel" role="tabpanel" aria-live="polite"><span>{activeAudience.kicker}</span><h3>{activeAudience.statement}</h3><p>{activeAudience.detail}</p><Link className="text-link" to={activeAudience.href}>{activeAudience.action} <ArrowRight size={15} /></Link></article>
     </section>
-    <section className="editorial-capability-strip" aria-label="Candidora capabilities"><div className="marketing-container"><span>RECRUIT</span><ArrowRight aria-hidden="true" /><span>HIRE</span><ArrowRight aria-hidden="true" /><span>AGENCY</span><ArrowRight aria-hidden="true" /><span>HR OPS</span><ArrowRight aria-hidden="true" /><span>PAYROLL</span><ArrowRight aria-hidden="true" /><span>COMPLIANCE</span></div></section>
-    <section className="editorial-closing marketing-container"><div><span className="editorial-kicker">READY TO CONNECT THE WORK</span><h2>Make the next handoff the best one yet.</h2></div><CTA href="/contact">Talk through your workflow</CTA></section>
+    <section className="editorial-capability-strip" data-reveal aria-label="Candidora capabilities"><div className="marketing-container"><span>RECRUIT</span><ArrowRight aria-hidden="true" /><span>HIRE</span><ArrowRight aria-hidden="true" /><span>AGENCY</span><ArrowRight aria-hidden="true" /><span>HR OPS</span><ArrowRight aria-hidden="true" /><span>PAYROLL</span><ArrowRight aria-hidden="true" /><span>COMPLIANCE</span></div></section>
+    <section className="editorial-closing marketing-container" data-reveal><div><span className="editorial-kicker">READY TO CONNECT THE WORK</span><h2>Make the next handoff the best one yet.</h2></div><CTA href="/contact">Talk through your workflow</CTA></section>
   </MarketingLayout>;
 }
 

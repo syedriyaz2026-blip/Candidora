@@ -19,6 +19,7 @@ The source is a tall editorial concept board while the implementation is a respo
 - The final implementation preserves the source hierarchy without introducing gradient hero art, generic SaaS cards, or a competing illustration system.
 - The implementation document has no horizontal overflow at the captured desktop viewport (`scrollWidth: 1257` < `innerWidth: 1272`).
 - The improved page adds a role-aware audience section after the platform statement without breaking the editorial rhythm.
+- The latest pass adds two mirrored workflow cards, a live handoff connector, progress/check details, and restrained scroll reveals.
 
 ### Focused regions
 
@@ -26,6 +27,7 @@ The source is a tall editorial concept board while the implementation is a respo
 - Workflow rail: the final implementation presents Candidate, Hire, and Employee as an open editorial rail with vermilion circles, arrows, labels, and supporting descriptors.
 - Statement: the scrolled capture shows the editorial margin label and the large `A CONNECTED WORKFORCE PLATFORM.` statement using the same paper/ink treatment.
 - Audience switcher: the narrower browser capture shows the four role tabs and the selected HR panel with a clear, real route to `/hr-platform`.
+- Mirrored workflow cards: the candidate review card and employee operations card share a visual grammar while using distinct paper/ink surfaces; the connector communicates the handoff without claiming real production data.
 
 ## Required fidelity surfaces
 
@@ -35,6 +37,7 @@ The source is a tall editorial concept board while the implementation is a respo
 - Image quality and asset fidelity: the selected source has no required photographic or illustrated asset. Semantic UI icons remain vector Lucide icons; no source imagery was replaced with placeholder artwork.
 - Copy and content: the hero clearly states the connected candidate-to-employee proposition and the calls to action are explicit and route to real platform/contact pages.
 - Accessibility and interaction: the hero uses a real `h1`, nav links retain accessible names, the mobile menu remains in the existing responsive shell, and focusable CTAs were exercised through browser navigation.
+- Motion accessibility: `prefers-reduced-motion: reduce` disables reveal transitions, panel animation, live-dot pulse, progress animation, and connector nudges while leaving all content visible.
 
 ## Primary interactions tested
 
@@ -43,6 +46,7 @@ The source is a tall editorial concept board while the implementation is a respo
 3. The public contact form was not submitted during QA.
 4. The audience switcher was exercised for Companies, Agencies, and HR teams; each selection updated the selected tab, panel copy, and destination route.
 5. The navigation toggle retains `aria-expanded` and `aria-controls` wiring for the responsive menu.
+6. The new workflow cards were visually inspected after scroll; the example disclaimer distinguishes illustrative content from real operational data.
 
 ## Console and network checks
 
@@ -71,10 +75,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: collapse the marketing navigation at the tablet breakpoint, expose the menu button with `aria-expanded`/`aria-controls`, and keep the open menu stacked with full-width actions.
 - Evidence after fix: the responsive CSS now switches the header to the accessible menu before the CTA group can compress; the audience section remains readable in the narrower capture.
 
+### Pass 4 — final motion and graphics pass
+
+- Finding: `[P2]` the page needed more concrete product storytelling and movement beyond the static editorial rail.
+- Fix: added an explicitly illustrative candidate-review → employee-operations handoff, mirrored state cards, progress/check details, an animated connector, viewport reveal transitions, and reduced-motion overrides.
+- Evidence after fix: browser captures show the cards, connector, and audience switcher in a coherent sequence; content remains accessible in the accessibility tree and the production build remains valid.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the audience and responsive-navigation improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the motion, card, audience, and responsive-navigation improvements.
 
 ## Follow-up polish
 
