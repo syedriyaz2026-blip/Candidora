@@ -289,6 +289,10 @@ def execute_task(task_id):
                     raise ValueError(execution.error or "Workflow retry requested")
                 if execution and execution.status == "FAILED":
                     raise ValueError(execution.error or "Workflow failed permanently")
+            elif task.kind == "assessment_generation":
+                from backend.assessment_generation import process_generation_job
+
+                process_generation_job(db, task.target_id)
             else:
                 raise ValueError("Unsupported worker task kind")
             db.refresh(task)

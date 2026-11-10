@@ -18,13 +18,43 @@ def build_report(db, session, application):
     """Build an evidence-only report. AI text stays empty until a configured provider exists."""
     round_row = db.get(m.InterviewRound, session.round_id)
     job = db.get(m.Job, application.job_id)
-    questions = round_row.config.get("questions", []) if round_row else []
-    responses = session.evidence.get("responses", {})
-    unanswered = [
-        str(item.get("id", index))
-        for index, item in enumerate(questions)
-        if str(item.get("id", index)) not in responses
-    ]
+    assignments = db.scalars(
+        select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id).order_by(m.InterviewQuestion.sequence)
+    ).all()
+    persisted_responses = {
+        row.interview_question_id: row
+        for row in db.scalars(select(m.CandidateResponse).where(m.CandidateResponse.session_id == session.id)).all()
+    }
+    if assignments:
+        questions = [
+            {
+                "id": assignment.id,
+                "sequence": assignment.sequence,
+                "prompt": assignment.prompt_snapshot,
+                "section_key": assignment.section_key,
+                "difficulty": assignment.difficulty_code,
+            }
+            for assignment in assignments
+        ]
+        responses = {
+            assignment.id: {
+                "answer_text": persisted_responses[assignment.id].answer_text,
+                "answer_payload": persisted_responses[assignment.id].answer_payload,
+                "evaluation": persisted_responses[assignment.id].evaluation,
+                "score": persisted_responses[assignment.id].score,
+            }
+            for assignment in assignments
+            if assignment.id in persisted_responses
+        }
+        unanswered = [assignment.id for assignment in assignments if assignment.id not in persisted_responses]
+    else:
+        questions = round_row.config.get("questions", []) if round_row else []
+        responses = session.evidence.get("responses", {})
+        unanswered = [
+            str(item.get("id", index))
+            for index, item in enumerate(questions)
+            if str(item.get("id", index)) not in responses
+        ]
     errors = [
         event.detail.get("reason", "Technical interruption")
         for event in db.scalars(
@@ -114,6 +144,30 @@ def authorize_first_round(db, application, actor_id=None):
         .where(m.InterviewRound.job_id == application.job_id, m.InterviewRound.active.is_(True))
         .order_by(m.InterviewRound.position)
     )
+    if not round_row:
+        # Every posted role has a usable first-round path even when HR has not
+        # yet customised the workflow.  This is deliberately configuration,
+        # not generated content: validated questions are selected at start.
+        round_row = m.InterviewRound(
+            job_id=application.job_id,
+            position=1,
+            name="AI first-round assessment",
+            interview_type="AI",
+            config={
+                "difficulty": "MODERATE",
+                "experience_level": "MID_LEVEL",
+                "question_count": 10,
+                "duration_minutes": 30,
+                "passing_score": 60,
+                "sections": ["introduction", "communication", "technical", "practical"],
+                "human_review": True,
+                "proctoring": {"required": False},
+                "instructions": "Complete the role-specific first-round assessment in your own words.",
+            },
+            active=True,
+        )
+        db.add(round_row)
+        db.flush()
     return create_session(db, application, round_row, actor_id) if round_row else None
 
 

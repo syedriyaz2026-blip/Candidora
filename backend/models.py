@@ -122,6 +122,70 @@ class MarketingLeadActivity(Record, Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class ServiceCatalogueItem(Record, Base):
+    """Versioned, public-safe service marketplace hierarchy.
+
+    Categories and services share one table so future feature/workflow/task
+    nodes can be added without another parallel catalogue model.
+    """
+
+    __tablename__ = "service_catalogue_items"
+    __table_args__ = (
+        UniqueConstraint("node_type", "slug", name="uq_service_catalogue_node_slug"),
+        Index("ix_service_catalogue_parent_status", "parent_id", "status"),
+        Index("ix_service_catalogue_module_public", "module_code", "is_public", "status"),
+    )
+    parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("service_catalogue_items.id", ondelete="CASCADE"), index=True
+    )
+    node_type: Mapped[str] = mapped_column(String(20), default="SERVICE", index=True)
+    module_code: Mapped[str] = mapped_column(String(12), default="", index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    slug: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    icon: Mapped[str] = mapped_column(String(80), default="layers")
+    image_url: Mapped[str] = mapped_column(String(500), default="")
+    public_path: Mapped[str] = mapped_column(String(300), default="")
+    features: Mapped[list] = mapped_column(JSON, default=list)
+    deliverables: Mapped[list] = mapped_column(JSON, default=list)
+    eligibility: Mapped[list] = mapped_column(JSON, default=list)
+    target_customers: Mapped[list] = mapped_column(JSON, default=list)
+    pricing_model: Mapped[str] = mapped_column(String(60), default="CUSTOM")
+    subscription_plans: Mapped[list] = mapped_column(JSON, default=list)
+    configuration: Mapped[dict] = mapped_column(JSON, default=dict)
+    required_documents: Mapped[list] = mapped_column(JSON, default=list)
+    required_workflows: Mapped[list] = mapped_column(JSON, default=list)
+    sla: Mapped[dict] = mapped_column(JSON, default=dict)
+    dependencies: Mapped[list] = mapped_column(JSON, default=list)
+    permissions: Mapped[list] = mapped_column(JSON, default=list)
+    activation_rules: Mapped[dict] = mapped_column(JSON, default=dict)
+    renewal_rules: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ServiceEntitlement(Record, Base):
+    """Auditable activation of a catalogue service for one subscriber."""
+
+    __tablename__ = "service_entitlements"
+    __table_args__ = (
+        UniqueConstraint("subscriber_type", "subscriber_id", "service_id", name="uq_service_entitlement"),
+        Index("ix_service_entitlements_subscriber_status", "subscriber_type", "subscriber_id", "status"),
+    )
+    subscriber_type: Mapped[str] = mapped_column(String(20), index=True)
+    subscriber_id: Mapped[str] = mapped_column(String(36), index=True)
+    service_id: Mapped[str] = mapped_column(
+        ForeignKey("service_catalogue_items.id", ondelete="RESTRICT"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    activated_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    activated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    audit_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class OrganizationUnit(Record, Base):
     """Departments, teams and cost centres in the organization hierarchy."""
 
@@ -760,6 +824,177 @@ class Role(Owned, Base):
     config: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class UniversalIndustry(Record, Base):
+    __tablename__ = "universal_industries"
+    __table_args__ = (UniqueConstraint("code"), UniqueConstraint("normalized_name"))
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class UniversalJobFamily(Record, Base):
+    __tablename__ = "universal_job_families"
+    __table_args__ = (UniqueConstraint("industry_id", "normalized_name"),)
+    industry_id: Mapped[str] = mapped_column(ForeignKey("universal_industries.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalJobRole(Record, Base):
+    __tablename__ = "universal_job_roles"
+    __table_args__ = (UniqueConstraint("normalized_title"), Index("ix_universal_roles_family_active", "family_id", "active"))
+    family_id: Mapped[str] = mapped_column(ForeignKey("universal_job_families.id", ondelete="RESTRICT"), index=True)
+    canonical_title: Mapped[str] = mapped_column(String(200))
+    normalized_title: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(220), unique=True)
+    description_template: Mapped[str] = mapped_column(Text, default="")
+    required_skills: Mapped[list] = mapped_column(JSON, default=list)
+    optional_skills: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    source: Mapped[str] = mapped_column(String(40), default="seed")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class UniversalJobRoleAlias(Record, Base):
+    __tablename__ = "universal_job_role_aliases"
+    __table_args__ = (UniqueConstraint("normalized_alias"), Index("ix_universal_role_alias_role", "role_id"))
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(200))
+    normalized_alias: Mapped[str] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(40), default="seed")
+
+
+class UniversalJobRoleVersion(Record, Base):
+    __tablename__ = "universal_job_role_versions"
+    __table_args__ = (UniqueConstraint("role_id", "version_number"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    description_template: Mapped[str] = mapped_column(Text, default="")
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(40), default="seed")
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+
+class UniversalSubjectCategory(Record, Base):
+    __tablename__ = "universal_subject_categories"
+    __table_args__ = (UniqueConstraint("normalized_name"),)
+    code: Mapped[str] = mapped_column(String(60), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalSubject(Record, Base):
+    __tablename__ = "universal_subjects"
+    __table_args__ = (UniqueConstraint("normalized_name"), Index("ix_universal_subject_category_active", "category_id", "active"))
+    category_id: Mapped[str] = mapped_column(ForeignKey("universal_subject_categories.id", ondelete="RESTRICT"), index=True)
+    code: Mapped[str] = mapped_column(String(80), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class UniversalSubjectTopic(Record, Base):
+    __tablename__ = "universal_subject_topics"
+    __table_args__ = (UniqueConstraint("subject_id", "normalized_name"),)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalSubjectSubtopic(Record, Base):
+    __tablename__ = "universal_subject_subtopics"
+    __table_args__ = (UniqueConstraint("topic_id", "normalized_name"),)
+    topic_id: Mapped[str] = mapped_column(ForeignKey("universal_subject_topics.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalSkill(Record, Base):
+    __tablename__ = "universal_skills"
+    __table_args__ = (UniqueConstraint("normalized_name"),)
+    subject_id: Mapped[str | None] = mapped_column(ForeignKey("universal_subjects.id", ondelete="SET NULL"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalSkillAlias(Record, Base):
+    __tablename__ = "universal_skill_aliases"
+    __table_args__ = (UniqueConstraint("normalized_alias"),)
+    skill_id: Mapped[str] = mapped_column(ForeignKey("universal_skills.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(160))
+    normalized_alias: Mapped[str] = mapped_column(String(160))
+
+
+class UniversalExperienceLevel(Record, Base):
+    __tablename__ = "universal_experience_levels"
+    __table_args__ = (UniqueConstraint("code"), UniqueConstraint("sort_order"))
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(100))
+    sort_order: Mapped[int] = mapped_column(Integer)
+    min_years: Mapped[float | None] = mapped_column(Float)
+    max_years: Mapped[float | None] = mapped_column(Float)
+    expectations: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalRoleSubjectMapping(Record, Base):
+    __tablename__ = "universal_role_subject_mappings"
+    __table_args__ = (UniqueConstraint("role_id", "subject_id"), Index("ix_role_subject_mapping_type", "mapping_type"))
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    mapping_type: Mapped[str] = mapped_column(String(20), default="CORE")
+    weight: Mapped[float] = mapped_column(Float, default=1)
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+    practical_categories: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalRoleSkillMapping(Record, Base):
+    __tablename__ = "universal_role_skill_mappings"
+    __table_args__ = (UniqueConstraint("role_id", "skill_id"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    skill_id: Mapped[str] = mapped_column(ForeignKey("universal_skills.id", ondelete="CASCADE"), index=True)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    proficiency: Mapped[str] = mapped_column(String(40), default="WORKING")
+    weight: Mapped[float] = mapped_column(Float, default=1)
+
+
+class UniversalRoleExperienceMapping(Record, Base):
+    __tablename__ = "universal_role_experience_mappings"
+    __table_args__ = (UniqueConstraint("role_id", "experience_level_id"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    experience_level_id: Mapped[str] = mapped_column(ForeignKey("universal_experience_levels.id", ondelete="CASCADE"), index=True)
+    expectations: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class UniversalRoleCompetency(Record, Base):
+    __tablename__ = "universal_role_competencies"
+    __table_args__ = (UniqueConstraint("role_id", "normalized_name"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    normalized_name: Mapped[str] = mapped_column(String(160))
+    category: Mapped[str] = mapped_column(String(50), default="ROLE")
+    rubric: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
 class Source(Owned, Base):
     __tablename__ = "job_sources"
     name: Mapped[str] = mapped_column(String(100))
@@ -796,6 +1031,9 @@ class Job(Owned, Base):
         Index("ix_jobs_user_created", "user_id", "created_at"),
     )
     company_id: Mapped[str] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"))
+    universal_role_id: Mapped[str | None] = mapped_column(
+        ForeignKey("universal_job_roles.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     title: Mapped[str] = mapped_column(String(200))
     company: Mapped[str] = mapped_column(String(160))
     location: Mapped[str] = mapped_column(String(200), default="")
@@ -1272,6 +1510,50 @@ class AgencyAssignment(Record, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+class EntityRelationship(Record, Base):
+    """Auditable, scoped edge between two Candidora domain entities.
+
+    Domain records keep their typed foreign keys for referential integrity. This
+    ledger is the cross-module projection used when a relationship spans more
+    than one bounded context (for example candidate -> agency -> company).
+    Endpoint identifiers stay scalar because the supported entity types are
+    intentionally extensible; the owning tenant, agency, actor and consent
+    references remain typed foreign keys.
+    """
+
+    __tablename__ = "entity_relationships"
+    __table_args__ = (
+        UniqueConstraint("dedupe_key"),
+        Index("ix_entity_relationships_subject", "subject_type", "subject_id", "status"),
+        Index("ix_entity_relationships_target", "target_type", "target_id", "status"),
+        Index("ix_entity_relationships_scope", "scope_type", "scope_id", "status"),
+        Index("ix_entity_relationships_tenant_status", "organization_id", "agency_id", "status"),
+    )
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="SET NULL"), index=True)
+    subject_type: Mapped[str] = mapped_column(String(40), index=True)
+    subject_id: Mapped[str] = mapped_column(String(36), index=True)
+    relationship_type: Mapped[str] = mapped_column(String(60), index=True)
+    target_type: Mapped[str] = mapped_column(String(40), index=True)
+    target_id: Mapped[str] = mapped_column(String(36), index=True)
+    scope_type: Mapped[str | None] = mapped_column(String(40), index=True)
+    scope_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    source_type: Mapped[str] = mapped_column(String(40), default="USER_ACTION")
+    source_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    consent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("candidate_share_consents.id", ondelete="SET NULL"), index=True
+    )
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    revoked_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    valid_from: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    valid_until: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    reason: Mapped[str] = mapped_column(String(1000), default="")
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    dedupe_key: Mapped[str | None] = mapped_column(String(128), index=True)
+
+
 class AgencyScorecard(Record, Base):
     """Structured recruiter/client quality review for an agency submission."""
 
@@ -1361,6 +1643,382 @@ class InterviewSession(Record, Base):
     completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AssessmentTemplate(Record, Base):
+    __tablename__ = "assessment_templates"
+    __table_args__ = (UniqueConstraint("code", "version"),)
+    code: Mapped[str] = mapped_column(String(80), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    default_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+
+class AssessmentSection(Record, Base):
+    __tablename__ = "assessment_sections"
+    __table_args__ = (UniqueConstraint("template_id", "section_key"),)
+    template_id: Mapped[str] = mapped_column(ForeignKey("assessment_templates.id", ondelete="CASCADE"), index=True)
+    section_key: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(160))
+    section_type: Mapped[str] = mapped_column(String(40))
+    position: Mapped[int] = mapped_column(Integer)
+    weight: Mapped[float] = mapped_column(Float, default=0)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AssessmentRoleMapping(Record, Base):
+    __tablename__ = "assessment_role_mappings"
+    __table_args__ = (UniqueConstraint("template_id", "role_id"),)
+    template_id: Mapped[str] = mapped_column(ForeignKey("assessment_templates.id", ondelete="CASCADE"), index=True)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class AssessmentDifficultyMapping(Record, Base):
+    __tablename__ = "assessment_difficulty_mappings"
+    __table_args__ = (UniqueConstraint("template_id", "difficulty_code"),)
+    template_id: Mapped[str] = mapped_column(ForeignKey("assessment_templates.id", ondelete="CASCADE"), index=True)
+    difficulty_code: Mapped[str] = mapped_column(String(30))
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AssessmentExperienceMapping(Record, Base):
+    __tablename__ = "assessment_experience_mappings"
+    __table_args__ = (UniqueConstraint("template_id", "experience_level_id"),)
+    template_id: Mapped[str] = mapped_column(ForeignKey("assessment_templates.id", ondelete="CASCADE"), index=True)
+    experience_level_id: Mapped[str] = mapped_column(ForeignKey("universal_experience_levels.id", ondelete="CASCADE"), index=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AssessmentScoringRule(Record, Base):
+    __tablename__ = "assessment_scoring_rules"
+    __table_args__ = (UniqueConstraint("template_id", "rule_key"),)
+    template_id: Mapped[str] = mapped_column(ForeignKey("assessment_templates.id", ondelete="CASCADE"), index=True)
+    section_id: Mapped[str | None] = mapped_column(ForeignKey("assessment_sections.id", ondelete="CASCADE"), index=True)
+    rule_key: Mapped[str] = mapped_column(String(80))
+    passing_score: Mapped[float] = mapped_column(Float, default=0)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class QuestionType(Record, Base):
+    __tablename__ = "question_types"
+    __table_args__ = (UniqueConstraint("code"),)
+    code: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(120))
+    response_mode: Mapped[str] = mapped_column(String(30), default="TEXT")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class QuestionBank(Record, Base):
+    __tablename__ = "question_bank"
+    __table_args__ = (
+        Index("ix_question_bank_rotation", "role_id", "subject_id", "difficulty_code", "experience_level_code", "status"),
+        UniqueConstraint("fingerprint"),
+        UniqueConstraint("semantic_fingerprint", name="uq_question_bank_semantic_fingerprint"),
+    )
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[str | None] = mapped_column(ForeignKey("universal_subject_topics.id", ondelete="SET NULL"), index=True)
+    question_type_id: Mapped[str] = mapped_column(ForeignKey("question_types.id", ondelete="RESTRICT"), index=True)
+    difficulty_code: Mapped[str] = mapped_column(String(30), index=True)
+    experience_level_code: Mapped[str] = mapped_column(String(40), index=True)
+    prompt: Mapped[str] = mapped_column(Text)
+    reference_answer: Mapped[str] = mapped_column(Text, default="")
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    evaluation_criteria: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected_keywords: Mapped[list] = mapped_column(JSON, default=list)
+    common_incorrect_answers: Mapped[list] = mapped_column(JSON, default=list)
+    scoring_criteria: Mapped[dict] = mapped_column(JSON, default=dict)
+    practical_scenario: Mapped[str] = mapped_column(Text, default="")
+    time_limit_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    marks: Mapped[float] = mapped_column(Float, default=1)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    semantic_fingerprint: Mapped[str] = mapped_column(String(128), default="", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING_VALIDATION", index=True)
+    source: Mapped[str] = mapped_column(String(40), default="generated")
+    secure_solution: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class QuestionVersion(Record, Base):
+    __tablename__ = "question_versions"
+    __table_args__ = (UniqueConstraint("question_id", "version"),)
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    change_reason: Mapped[str] = mapped_column(Text, default="")
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+
+class QuestionOption(Record, Base):
+    __tablename__ = "question_options"
+    __table_args__ = (UniqueConstraint("question_id", "position"),)
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    option_text: Mapped[str] = mapped_column(Text)
+    is_correct: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class QuestionFingerprint(Record, Base):
+    __tablename__ = "question_fingerprints"
+    __table_args__ = (
+        UniqueConstraint("fingerprint"),
+        UniqueConstraint("question_id"),
+        UniqueConstraint("semantic_fingerprint", name="uq_question_fingerprints_semantic_fingerprint"),
+    )
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    semantic_fingerprint: Mapped[str] = mapped_column(String(128), default="", index=True)
+    similarity_method: Mapped[str] = mapped_column(String(40), default="normalized-sha256")
+
+
+class QuestionRubric(Record, Base):
+    __tablename__ = "question_rubrics"
+    __table_args__ = (UniqueConstraint("question_id", "version"),)
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    criteria: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected_elements: Mapped[list] = mapped_column(JSON, default=list)
+    scoring_bands: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class QuestionValidationRecord(Record, Base):
+    __tablename__ = "question_validation_records"
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    validator_type: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    score: Mapped[float | None] = mapped_column(Float)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    validation_data: Mapped[dict] = mapped_column(JSON, default=dict)
+    validated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+
+class QuestionApprovalRecord(Record, Base):
+    __tablename__ = "question_approval_records"
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    decision: Mapped[str] = mapped_column(String(30), index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    approved_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+
+class QuestionUsageHistory(Record, Base):
+    __tablename__ = "question_usage_history"
+    __table_args__ = (Index("ix_question_usage_rotation", "question_id", "role_id", "used_at"),)
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), index=True)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str | None] = mapped_column(ForeignKey("interview_sessions.id", ondelete="SET NULL"), index=True)
+    candidate_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
+    used_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    outcome: Mapped[str] = mapped_column(String(30), default="ASSIGNED")
+
+
+class QuestionInventoryTarget(Record, Base):
+    __tablename__ = "question_inventory_targets"
+    __table_args__ = (UniqueConstraint("role_id", "subject_id", "difficulty_code"), Index("ix_question_inventory_targets_gap", "validated_count", "target_count"))
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    difficulty_code: Mapped[str] = mapped_column(String(30), index=True)
+    target_count: Mapped[int] = mapped_column(Integer, default=1000)
+    validated_count: Mapped[int] = mapped_column(Integer, default=0)
+    reserve_threshold: Mapped[int] = mapped_column(Integer, default=100)
+    status: Mapped[str] = mapped_column(String(30), default="DEPLETED", index=True)
+    last_replenished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class QuestionGenerationJob(Record, Base):
+    __tablename__ = "question_generation_jobs"
+    __table_args__ = (Index("ix_question_generation_jobs_status_priority", "status", "priority"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    difficulty_code: Mapped[str] = mapped_column(String(30))
+    experience_level_code: Mapped[str] = mapped_column(String(40))
+    target_count: Mapped[int] = mapped_column(Integer)
+    generated_count: Mapped[int] = mapped_column(Integer, default=0)
+    validated_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="QUEUED", index=True)
+    priority: Mapped[int] = mapped_column(Integer, default=50)
+    provider: Mapped[str] = mapped_column(String(60), default="not-configured")
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class QuestionGenerationLog(Record, Base):
+    __tablename__ = "question_generation_logs"
+    generation_job_id: Mapped[str] = mapped_column(ForeignKey("question_generation_jobs.id", ondelete="CASCADE"), index=True)
+    event: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CodingProblem(Record, Base):
+    __tablename__ = "coding_problems"
+    question_id: Mapped[str] = mapped_column(ForeignKey("question_bank.id", ondelete="CASCADE"), unique=True, index=True)
+    language_options: Mapped[list] = mapped_column(JSON, default=list)
+    starter_code: Mapped[dict] = mapped_column(JSON, default=dict)
+    reference_solution: Mapped[dict] = mapped_column(JSON, default=dict)
+    complexity_expectation: Mapped[dict] = mapped_column(JSON, default=dict)
+    sandbox_policy: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CodingTestCase(Record, Base):
+    __tablename__ = "coding_test_cases"
+    __table_args__ = (UniqueConstraint("problem_id", "position"),)
+    problem_id: Mapped[str] = mapped_column(ForeignKey("coding_problems.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    input_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected_output: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=True)
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+
+
+class PracticalAssessmentTemplate(Record, Base):
+    __tablename__ = "practical_assessment_templates"
+    __table_args__ = (UniqueConstraint("role_id", "subject_id", "template_key"),)
+    role_id: Mapped[str] = mapped_column(ForeignKey("universal_job_roles.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("universal_subjects.id", ondelete="CASCADE"), index=True)
+    template_key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(160))
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    deliverable_schema: Mapped[dict] = mapped_column(JSON, default=dict)
+    rubric: Mapped[dict] = mapped_column(JSON, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class InterviewQuestion(Record, Base):
+    __tablename__ = "interview_questions"
+    __table_args__ = (UniqueConstraint("session_id", "sequence"), Index("ix_interview_questions_session_status", "session_id", "status"))
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[str | None] = mapped_column(ForeignKey("question_bank.id", ondelete="SET NULL"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    prompt_snapshot: Mapped[str] = mapped_column(Text)
+    section_key: Mapped[str] = mapped_column(String(60), default="technical")
+    subject_id: Mapped[str | None] = mapped_column(ForeignKey("universal_subjects.id", ondelete="SET NULL"), index=True)
+    difficulty_code: Mapped[str] = mapped_column(String(30), default="MODERATE")
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(30), default="ASSIGNED", index=True)
+    served_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    responded_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class CandidateResponse(Record, Base):
+    __tablename__ = "candidate_responses"
+    __table_args__ = (UniqueConstraint("interview_question_id"), Index("ix_candidate_responses_session", "session_id"))
+    interview_question_id: Mapped[str] = mapped_column(ForeignKey("interview_questions.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    answer_text: Mapped[str] = mapped_column(Text, default="")
+    answer_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    submitted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    evaluation_status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    evaluation: Mapped[dict] = mapped_column(JSON, default=dict)
+    score: Mapped[float | None] = mapped_column(Float)
+
+
+class CandidateScore(Record, Base):
+    __tablename__ = "candidate_scores"
+    __table_args__ = (UniqueConstraint("session_id", "section_key", "subject_id"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    section_key: Mapped[str] = mapped_column(String(60))
+    subject_id: Mapped[str | None] = mapped_column(ForeignKey("universal_subjects.id", ondelete="SET NULL"), index=True)
+    score: Mapped[float] = mapped_column(Float, default=0)
+    max_score: Mapped[float] = mapped_column(Float, default=100)
+    percentage: Mapped[float] = mapped_column(Float, default=0)
+    evaluator: Mapped[str] = mapped_column(String(40), default="pending")
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CommunicationAssessment(Record, Base):
+    __tablename__ = "communication_assessments"
+    __table_args__ = (UniqueConstraint("session_id"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    language: Mapped[str] = mapped_column(String(80), default="en")
+    transcript: Mapped[str] = mapped_column(Text, default="")
+    scores: Mapped[dict] = mapped_column(JSON, default=dict)
+    accommodation: Mapped[str] = mapped_column(Text, default="")
+    evaluator: Mapped[str] = mapped_column(String(40), default="pending")
+
+
+class PracticalAssessment(Record, Base):
+    __tablename__ = "practical_assessments"
+    __table_args__ = (UniqueConstraint("session_id", "sequence"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    problem_id: Mapped[str | None] = mapped_column(ForeignKey("coding_problems.id", ondelete="SET NULL"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    submitted_solution: Mapped[dict] = mapped_column(JSON, default=dict)
+    execution_results: Mapped[dict] = mapped_column(JSON, default=dict)
+    score: Mapped[float | None] = mapped_column(Float)
+    evaluation: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+
+
+class ProctoringSession(Record, Base):
+    __tablename__ = "proctoring_sessions"
+    __table_args__ = (UniqueConstraint("interview_session_id"),)
+    interview_session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    consent: Mapped[bool] = mapped_column(Boolean, default=False)
+    policy: Mapped[dict] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ProctoringIncident(Record, Base):
+    __tablename__ = "proctoring_incidents"
+    __table_args__ = (Index("ix_proctoring_incidents_session_severity", "proctoring_session_id", "severity"),)
+    proctoring_session_id: Mapped[str] = mapped_column(ForeignKey("proctoring_sessions.id", ondelete="CASCADE"), index=True)
+    incident_type: Mapped[str] = mapped_column(String(60))
+    severity: Mapped[str] = mapped_column(String(30), index=True)
+    observed_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    evidence_reference: Mapped[str | None] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    candidate_explanation: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CandidateConsentRecord(Record, Base):
+    __tablename__ = "candidate_consent_records"
+    __table_args__ = (Index("ix_candidate_consents_session_type", "session_id", "consent_type"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    consent_type: Mapped[str] = mapped_column(String(50))
+    granted: Mapped[bool] = mapped_column(Boolean, default=False)
+    policy_version: Mapped[str] = mapped_column(String(40), default="v1")
+    withdrawn_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class IdentityVerificationRecord(Record, Base):
+    __tablename__ = "identity_verification_records"
+    __table_args__ = (Index("ix_identity_verification_session_status", "session_id", "status"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    method: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    provider_reference: Mapped[str | None] = mapped_column(String(200))
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class HRInterviewReview(Record, Base):
+    __tablename__ = "hr_interview_reviews"
+    __table_args__ = (UniqueConstraint("session_id", "reviewer_user_id", "review_type"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    review_type: Mapped[str] = mapped_column(String(30), default="FINAL")
+    decision: Mapped[str] = mapped_column(String(40), index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[float | None] = mapped_column(Float)
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    appeal_status: Mapped[str] = mapped_column(String(30), default="NOT_REQUESTED")
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class InterviewEvent(Record, Base):

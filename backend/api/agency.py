@@ -12,6 +12,7 @@ from backend import models as m
 from backend import schemas as s
 from backend.agency_access import APPROVED_AGENCY_STATES, agency_job_has_active_contract, current_agency
 from backend.agency_operations import create_contract_version, recruiter_has_assignment
+from backend.assessment_engine import attach_universal_role, validate_round_config
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.interviews import add_event, advance_after_review, build_report
@@ -19,6 +20,7 @@ from backend.matching import analyze_job_description
 from backend.rbac import user_has_role
 from backend.recruiting_views import agency_job_view, clean_url, job_values
 from backend.recruitment_policy import PUBLIC_JOB_STATES, enforce_posting_limit
+from backend.relationship_engine import create_relationship
 from backend.security import (
     agency_membership,
     agency_user,
@@ -594,6 +596,60 @@ def submit_company_job_candidate(
             reason=data.note or "Agency candidate submission",
         )
     )
+    for edge in (
+        s.RelationshipCreateInput(
+            subject_type="CANDIDATE",
+            subject_id=candidate.id,
+            relationship_type="REPRESENTED_BY",
+            target_type="AGENCY",
+            target_id=agency.id,
+            scope_type="JOB",
+            scope_id=job.id,
+            consent_id=consent.id,
+            source_type="AGENCY_SUBMISSION",
+            source_id=submission.id,
+            reason="Candidate represented for an authorized company job submission.",
+        ),
+        s.RelationshipCreateInput(
+            subject_type="CANDIDATE",
+            subject_id=candidate.id,
+            relationship_type="SUBMITTED_TO",
+            target_type="JOB",
+            target_id=job.id,
+            scope_type="APPLICATION",
+            scope_id=application.id,
+            consent_id=consent.id,
+            source_type="AGENCY_SUBMISSION",
+            source_id=submission.id,
+            reason="Agency submitted the consented candidate to the company job.",
+        ),
+        s.RelationshipCreateInput(
+            subject_type="APPLICATION",
+            subject_id=application.id,
+            relationship_type="RECEIVED_BY",
+            target_type="ORGANIZATION",
+            target_id=job.organization_id,
+            scope_type="JOB",
+            scope_id=job.id,
+            consent_id=consent.id,
+            source_type="AGENCY_SUBMISSION",
+            source_id=submission.id,
+            reason="Company received the agency submission.",
+        ),
+        s.RelationshipCreateInput(
+            subject_type="AGENCY",
+            subject_id=agency.id,
+            relationship_type="CONTRACTED_WITH",
+            target_type="ORGANIZATION",
+            target_id=job.organization_id,
+            scope_type="JOB",
+            scope_id=job.id,
+            source_type="AGENCY_SUBMISSION",
+            source_id=share.contract_id,
+            reason="Active client contract covers this job submission.",
+        ),
+    ):
+        create_relationship(db, edge, user)
     org_members = db.scalars(
         select(m.User).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))
     ).all()
@@ -667,6 +723,7 @@ def create_agency_job(data: s.AgencyJobInput, user=Depends(agency_user), db=Depe
     job.requirements = analyze_job_description(job)
     db.add(job)
     db.flush()
+    attach_universal_role(db, job)
     audit(db, user.id, "agency.job.created", job.id)
     if data.submit_for_review:
         if agency.status not in APPROVED_AGENCY_STATES:
@@ -1162,6 +1219,7 @@ def configure_interview_workflow(
     )
     for item in data.rounds:
         config = dict(item.config or {})
+        config = validate_round_config(config, item.interview_type)
         reviewer_ids = config.get("reviewer_user_ids", [])
         if not isinstance(reviewer_ids, list) or len(reviewer_ids) > 20 or any(not str(value) for value in reviewer_ids):
             raise HTTPException(422, "reviewer_user_ids must be a list of at most 20 user IDs")

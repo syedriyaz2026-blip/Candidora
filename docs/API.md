@@ -26,6 +26,9 @@ Authentication returns `{user, csrf}` and sets an HTTP-only SameSite=Strict cook
 | `/api/dashboard`, `/api/daily-summary`, `/api/companies`, `/api/notifications` | reporting and daily summary notifications |
 | `/api/health`, `/api/system-health`, `/api/admin` | liveness, authenticated dependency checks, admin records |
 | `/api/account/export`, `/api/account` | export, password-confirmed deletion |
+| `/api/universal` | authenticated universal industries, subjects, roles, role resolution, and super-admin coverage/seed controls |
+| `/api/assessments` | question-bank administration, coverage, generation-job queue, candidate-session review, and question-type/experience catalogue endpoints |
+| `/api/service-catalog` | public service marketplace list/detail, catalogue categories, entitlement listing, guarded activation, and admin coverage |
 
 Errors use `detail`, either a safe string or validation items containing `loc`, `msg`, `type`. Validation does not echo inputs (passwords included). Ownership misses return 404. Auth failures return 401, CSRF/RBAC failures 403, conflicts 409, invalid business inputs 422 and quotas 429.
 

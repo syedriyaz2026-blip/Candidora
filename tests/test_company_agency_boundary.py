@@ -158,6 +158,15 @@ def test_agency_submission_requires_candidate_consent_and_preserves_company_owne
     assert submitted.status_code == 201, submitted.text
     assert submitted.json()["current_owner"] == "company"
     assert submitted.json()["source_type"] == "AGENCY"
+    edges = db.scalars(
+        select(m.EntityRelationship).where(m.EntityRelationship.source_id == submitted.json()["submission_id"])
+    ).all()
+    assert {edge.relationship_type for edge in edges} == {
+        "REPRESENTED_BY",
+        "SUBMITTED_TO",
+        "RECEIVED_BY",
+        "CONTRACTED_WITH",
+    }
     duplicate = client.post(
         f"/api/agency/jobs/{job_id}/candidate-submissions",
         json={"candidate_user_id": candidate.id, "role_id": role["id"]},

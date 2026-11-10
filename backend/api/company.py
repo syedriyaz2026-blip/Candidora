@@ -15,6 +15,7 @@ from backend.agency_operations import (
     create_contract_version,
 )
 from backend.agency_portal_services import fee_for_submission
+from backend.assessment_engine import attach_universal_role, validate_round_config
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.hr_access import job_scope_predicate
@@ -480,6 +481,32 @@ def create_company_job(data: s.AgencyJobInput, user=Depends(company_user), db=De
     job.requirements = analyze_job_description(job)
     db.add(job)
     db.flush()
+    attach_universal_role(db, job)
+    round_type = "AI" if data.round1_mode == "AI" else "HUMAN_INTERVIEW"
+    db.add(
+        m.InterviewRound(
+            job_id=job.id,
+            position=1,
+            name="AI first-round assessment" if round_type == "AI" else "First interview",
+            interview_type=round_type,
+            config=validate_round_config(
+                {
+                    "difficulty": "MODERATE",
+                    "experience_level": "MID_LEVEL",
+                    "question_count": 10,
+                    "duration_minutes": 30 if round_type == "AI" else 60,
+                    "passing_score": 60,
+                    "sections": ["introduction", "communication", "technical", "practical"]
+                    if round_type == "AI"
+                    else ["communication", "technical"],
+                    "human_review": True,
+                    "instructions": "Complete the scheduled interview and follow the hiring team's instructions.",
+                },
+                round_type,
+            ),
+            active=True,
+        )
+    )
     audit(db, user.id, "company.job.created", job.id, organization_id=organization.id)
     db.commit()
     return agency_job_view(db, job)
@@ -1070,6 +1097,7 @@ def configure_company_interview_workflow(
     )
     for item in data.rounds:
         config = dict(item.config or {})
+        config = validate_round_config(config, item.interview_type)
         reviewer_ids = config.get("reviewer_user_ids", [])
         if not isinstance(reviewer_ids, list) or len(reviewer_ids) > 20 or any(not str(value) for value in reviewer_ids):
             raise HTTPException(422, "reviewer_user_ids must be a list of at most 20 user IDs")

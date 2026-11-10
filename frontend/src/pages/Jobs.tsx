@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -1071,13 +1071,13 @@ export function ApplicationDetail() {
                       </div>
                       {session.status === "AUTHORIZED" || session.status === "SCHEDULED" ? (
                         <div className="stack">
-                          {(session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share) && <label className="checkbox-row"><input type="checkbox" checked={interviewConsent} onChange={(event) => setInterviewConsent(event.target.checked)} /> I understand which device permissions are requested and how the session evidence will be used.</label>}
-                          <Button busy={busy} disabled={Boolean((session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share) && !interviewConsent)} onClick={() => act(async () => {
+                          {(session.round?.interview_type === "AI" || session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share || session.round?.config?.proctoring?.required) && <label className="checkbox-row"><input type="checkbox" checked={interviewConsent} onChange={(event) => setInterviewConsent(event.target.checked)} /> I understand the interview instructions, device permissions, proctoring policy, and how session evidence will be used{session.round?.interview_type === "AI" ? "; I also consent to AI-assisted screening with human review available." : "."}</label>}
+                          <Button busy={busy} disabled={Boolean((session.round?.interview_type === "AI" || session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share || session.round?.config?.proctoring?.required) && !interviewConsent)} onClick={() => act(async () => {
                             try {
                               setInterviewError("");
                               const readiness = await checkBrowserReadiness(session.round?.config || {});
                               const { readiness: confirmed, streams } = await requestInterviewPermissions(session.round?.config || {}, readiness);
-                              await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, ai_disclosure_consent: true, readiness: confirmed }, "POST");
+                              await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, ai_disclosure_consent: session.round?.interview_type === "AI" ? interviewConsent : true, readiness: confirmed }, "POST");
                               stopInterviewStreams(streams);
                               interviews.reload();
                             } catch (error) {
@@ -1088,17 +1088,7 @@ export function ApplicationDetail() {
                           {session.status === "SCHEDULED" && <div className="inline-actions"><a className="button secondary" href={`/api/applications/${id}/interviews/${session.id}/calendar.ics`}>Download calendar</a><Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); interviews.reload(); }, "Google Calendar event created")}>Sync Google Calendar</Button><Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); interviews.reload(); }, "Outlook Calendar event created")}>Sync Outlook</Button></div>}
                         </div>
                       ) : session.status === "IN_PROGRESS" ? (
-                        <div className="inline-actions">
-                          <input aria-label="Assessment evidence identifier" placeholder="Evidence or submission ID" value={artifactId} onChange={(event) => setArtifactId(event.target.value)} />
-                          <Button busy={busy} onClick={() => act(async () => {
-                            await send(`/applications/${id}/interviews/${session.id}/complete`, {
-                              idempotency_key: `${session.id}-completion`,
-                              evidence: { completed: true, ...(artifactId ? { artifact_id: artifactId, submission_id: artifactId } : {}) },
-                              result: {},
-                            });
-                            interviews.reload();
-                          }, "Interview submitted for review")}>Submit completion</Button>
-                        </div>
+                        <AssessmentRunner applicationId={String(id)} session={session} artifactId={artifactId} setArtifactId={setArtifactId} busy={busy} act={act} onRefresh={interviews.reload} />
                       ) : session.round?.interview_type === "AI" && ["FAILED", "COMPLETED", "AWAITING_REVIEW"].includes(session.status) && !session.evidence?.candidate_human_review_requested ? (
                         <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/human-review`, { reason: "I am requesting human review of this AI screening outcome." }, "POST"); interviews.reload(); }, "Human review requested")}>Request human review</Button>
                       ) : null}
@@ -1250,4 +1240,93 @@ export function ApplicationDetail() {
       </LoadState>
     </>
   );
+}
+
+function VoiceAnswer({ onRecorded, hasRecording }: { onRecorded: (dataUrl: string) => void; hasRecording: boolean }) {
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => () => {
+    recorder.current?.stop();
+    stream.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+  const start = async () => {
+    try {
+      setError("");
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("Voice recording is not supported in this browser.");
+      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+      const chunks: Blob[] = [];
+      const nextRecorder = new MediaRecorder(stream.current, mimeType ? { mimeType } : undefined);
+      recorder.current = nextRecorder;
+      nextRecorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      nextRecorder.onstop = () => {
+        const reader = new FileReader();
+        reader.onloadend = () => onRecorded(String(reader.result || ""));
+        reader.readAsDataURL(new Blob(chunks, { type: nextRecorder.mimeType || "audio/webm" }));
+        stream.current?.getTracks().forEach((track) => track.stop());
+        stream.current = null;
+      };
+      nextRecorder.start();
+      setRecording(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Microphone permission was not granted.");
+      stream.current?.getTracks().forEach((track) => track.stop());
+      stream.current = null;
+    }
+  };
+  const stop = () => {
+    recorder.current?.stop();
+    recorder.current = null;
+    setRecording(false);
+  };
+  return <div className="voice-answer"><div className="inline-actions"><Button type="button" variant={recording ? "secondary" : "ghost"} onClick={recording ? stop : start}>{recording ? "Stop recording" : hasRecording ? "Record again" : "Record voice answer"}</Button>{hasRecording && !recording && <span className="success-note">Voice response ready</span>}</div>{error && <p className="warning-note">{error} You can use the written response instead.</p>}</div>;
+}
+
+function AssessmentRunner({
+  applicationId,
+  session,
+  artifactId,
+  setArtifactId,
+  busy,
+  act,
+  onRefresh,
+}: {
+  applicationId: string;
+  session: Row;
+  artifactId: string;
+  setArtifactId: (value: string) => void;
+  busy: boolean;
+  act: ReturnType<typeof useAction>["act"];
+  onRefresh: () => void;
+}) {
+  const assessment = useQuery<Row>(`/applications/${applicationId}/interviews/${session.id}/assessment`);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<Record<string, boolean>>({});
+  const [voiceAnswers, setVoiceAnswers] = useState<Record<string, string>>({});
+  const [activeIndex, setActiveIndex] = useState(0);
+  const questions = assessment.data?.questions || [];
+  const answeredCount = Object.values(saved).filter(Boolean).length;
+  const currentQuestion = questions[activeIndex] as Row | undefined;
+  useEffect(() => {
+    if (!questions.length) return;
+    const nextAnswers: Record<string, string> = {};
+    const nextSaved: Record<string, boolean> = {};
+    questions.forEach((question: Row) => {
+      nextAnswers[question.id] = String(question.answer_text || "");
+      nextSaved[question.id] = Boolean(question.answered);
+    });
+    setAnswers(nextAnswers);
+    setSaved(nextSaved);
+    setActiveIndex((current) => Math.min(current, questions.length - 1));
+  }, [assessment.data?.session_id, questions.length]);
+  return <div className="assessment-runner">
+    <LoadState loading={assessment.loading} error={assessment.error} retry={assessment.reload}>
+      <div className="assessment-runner-head"><div><strong>Assessment in progress</strong><small>{answeredCount}/{questions.length || 0} responses saved · {assessment.data?.proctoring?.status || "proctoring not required"}</small></div><Badge>{session.round?.config?.difficulty || "MODERATE"}</Badge></div>
+      {assessment.data?.instructions && <p className="muted">{assessment.data.instructions}</p>}
+      {currentQuestion ? <div className="assessment-question-list"><div className="assessment-question"><div className="assessment-question-meta"><Badge>{currentQuestion.sequence} / {questions.length}</Badge><span>{currentQuestion.section_key} · {currentQuestion.response_mode} · {currentQuestion.marks} mark{currentQuestion.marks === 1 ? "" : "s"}</span></div><h4>{currentQuestion.prompt}</h4>{currentQuestion.response_mode === "AUDIO" && <VoiceAnswer hasRecording={Boolean(voiceAnswers[currentQuestion.id])} onRecorded={(dataUrl) => setVoiceAnswers({ ...voiceAnswers, [currentQuestion.id]: dataUrl })} />}<textarea rows={7} value={answers[currentQuestion.id] || ""} onChange={(event) => setAnswers({ ...answers, [currentQuestion.id]: event.target.value })} placeholder={currentQuestion.response_mode === "AUDIO" ? "Optional transcript or written fallback" : "Write your own response. Your answer is saved to this question only."} /><div className="inline-actions"><Button variant="secondary" busy={busy} disabled={(!answers[currentQuestion.id]?.trim() && !voiceAnswers[currentQuestion.id]) || saved[currentQuestion.id]} onClick={() => act(async () => { await send(`/applications/${applicationId}/interviews/${session.id}/questions/${currentQuestion.id}/response`, { question_id: currentQuestion.id, answer_text: answers[currentQuestion.id] || (voiceAnswers[currentQuestion.id] ? "Voice response submitted" : ""), answer_payload: voiceAnswers[currentQuestion.id] ? { audio_data_url: voiceAnswers[currentQuestion.id] } : {} }); setSaved({ ...saved, [currentQuestion.id]: true }); assessment.reload(); }, "Response saved")}>{saved[currentQuestion.id] ? "Saved" : "Save response"}</Button>{saved[currentQuestion.id] && <span className="success-note">Saved</span>}</div><div className="assessment-step-actions"><Button variant="ghost" disabled={activeIndex === 0} onClick={() => setActiveIndex((current) => Math.max(0, current - 1))}>Previous</Button><Button variant="secondary" disabled={activeIndex >= questions.length - 1} onClick={() => setActiveIndex((current) => Math.min(questions.length - 1, current + 1))}>Next question</Button></div></div></div> : <div className="info-strip compact"><strong>No validated questions are available yet.</strong><p className="muted">Your session can still be submitted with the required evidence, and the hiring team will see that the question bank needs replenishment.</p></div>}
+      <div className="assessment-complete"><input aria-label="Assessment evidence identifier" placeholder="Evidence or submission ID (required for practical rounds)" value={artifactId} onChange={(event) => setArtifactId(event.target.value)} /><Button busy={busy} onClick={() => act(async () => { await send(`/applications/${applicationId}/interviews/${session.id}/complete`, { idempotency_key: `${session.id}-completion`, evidence: { completed: true, answered_count: answeredCount, ...(artifactId ? { artifact_id: artifactId, submission_id: artifactId } : {}) }, result: {} }); onRefresh(); }, "Interview submitted for review")}>Submit completion</Button></div>
+    </LoadState>
+  </div>;
 }

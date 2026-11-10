@@ -6,6 +6,8 @@
 .deepeval/
 __pycache__/
 *.pyc
+marketing-site-deploy-*.tar.gz
+marketing-site-package*.tar.gz
 .pytest_cache/
 .ruff_cache/
 node_modules/

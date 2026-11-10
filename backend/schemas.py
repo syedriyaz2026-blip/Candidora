@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1159,6 +1160,52 @@ class InterviewProgressInput(Input):
     responses: dict = Field(default_factory=dict)
 
 
+class AssessmentResponseInput(Input):
+    question_id: str = Field(min_length=1, max_length=64)
+    answer_text: str = Field(default="", max_length=100000)
+    answer_payload: dict = Field(default_factory=dict)
+
+    @field_validator("answer_payload")
+    @classmethod
+    def bounded_answer_payload(cls, value):
+        if len(json.dumps(value, ensure_ascii=False, default=str)) > 2_000_000:
+            raise ValueError("Assessment evidence is too large")
+        return value
+
+
+class ProctoringIncidentInput(Input):
+    incident_type: str = Field(min_length=2, max_length=60)
+    severity: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "LOW"
+    description: str = Field(default="", max_length=4000)
+    evidence_reference: str | None = Field(default=None, max_length=300)
+    candidate_explanation: str = Field(default="", max_length=4000)
+    metadata: dict = Field(default_factory=dict)
+
+
+class AssessmentQuestionInput(Input):
+    role_id: str
+    subject_id: str
+    question_type_id: str
+    difficulty_code: Literal["EASY", "MODERATE", "ADVANCED", "EXPERT"]
+    experience_level_code: str = Field(min_length=2, max_length=40)
+    prompt: str = Field(min_length=10, max_length=30000)
+    reference_answer: str = Field(default="", max_length=30000)
+    explanation: str = Field(default="", max_length=30000)
+    evaluation_criteria: dict = Field(default_factory=dict)
+    expected_keywords: list[str] = Field(default_factory=list, max_length=100)
+    common_incorrect_answers: list[str] = Field(default_factory=list, max_length=100)
+    scoring_criteria: dict = Field(default_factory=dict)
+    practical_scenario: str = Field(default="", max_length=10000)
+    time_limit_seconds: int = Field(default=300, ge=15, le=7200)
+    marks: float = Field(default=1, gt=0, le=100)
+
+
+class AssessmentQuestionValidationInput(Input):
+    status: Literal["VALIDATED", "REJECTED", "APPROVED"]
+    notes: str = Field(default="", max_length=4000)
+    score: float | None = Field(default=None, ge=0, le=100)
+
+
 class InterviewFailureInput(Input):
     reason: str = Field(min_length=3, max_length=2000)
     recoverable: bool = True
@@ -1190,6 +1237,91 @@ class WorkflowDefinitionInput(Input):
 
 class WorkflowDecisionInput(Input):
     status: Literal["ACTIVATE", "PAUSE", "RETIRE"]
+
+
+class RelationshipCreateInput(Input):
+    subject_type: Literal[
+        "CANDIDATE",
+        "AGENCY",
+        "RECRUITER",
+        "COMPANY",
+        "ORGANIZATION",
+        "HR_USER",
+        "HIRING_MANAGER",
+        "INTERVIEWER",
+        "JOB",
+        "APPLICATION",
+        "EMPLOYEE",
+        "STAFFING_PROVIDER",
+        "CLIENT_COMPANY",
+        "RECRUITMENT_PARTNER",
+        "EXTERNAL_HR_CONSULTANT",
+        "PARENT_COMPANY",
+        "SUBSIDIARY",
+    ]
+    subject_id: str = Field(min_length=1, max_length=36)
+    relationship_type: Literal[
+        "CREATED",
+        "REGISTERED",
+        "REPRESENTED_BY",
+        "REFERRED_BY",
+        "SUBMITTED_TO",
+        "MANAGED_BY",
+        "RECEIVED_BY",
+        "ASSIGNED_TO",
+        "INTERVIEWED_BY",
+        "EVALUATED_BY",
+        "OFFERED_BY",
+        "EMPLOYED_BY",
+        "PAYROLL_PROCESSED_BY",
+        "DEPLOYED_TO",
+        "CLIENT_OF",
+        "PARENT_OF",
+        "SUBSIDIARY_OF",
+        "CONTRACTED_WITH",
+        "PLACED_BY",
+        "OWNS_RELATIONSHIP",
+        "SCOPED_TO",
+    ]
+    target_type: Literal[
+        "CANDIDATE",
+        "AGENCY",
+        "RECRUITER",
+        "COMPANY",
+        "ORGANIZATION",
+        "HR_USER",
+        "HIRING_MANAGER",
+        "INTERVIEWER",
+        "JOB",
+        "APPLICATION",
+        "EMPLOYEE",
+        "STAFFING_PROVIDER",
+        "CLIENT_COMPANY",
+        "RECRUITMENT_PARTNER",
+        "EXTERNAL_HR_CONSULTANT",
+        "PARENT_COMPANY",
+        "SUBSIDIARY",
+    ]
+    target_id: str = Field(min_length=1, max_length=36)
+    scope_type: str | None = Field(default=None, max_length=40)
+    scope_id: str | None = Field(default=None, max_length=36)
+    consent_id: str | None = None
+    source_type: str = Field(default="USER_ACTION", max_length=40)
+    source_id: str | None = Field(default=None, max_length=36)
+    valid_until: datetime | None = None
+    reason: str = Field(default="", max_length=1000)
+    metadata_json: dict = Field(default_factory=dict)
+
+    @field_validator("valid_until")
+    @classmethod
+    def valid_until_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Relationship validity must include a timezone")
+        return value
+
+
+class RelationshipRevokeInput(Input):
+    reason: str = Field(default="", max_length=1000)
 
 
 class AgencyJobInput(Input):

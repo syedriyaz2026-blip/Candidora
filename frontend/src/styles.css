@@ -4022,6 +4022,23 @@ td a:hover {
   border-radius: 30px;
   font-size: 8px;
   color: #c3d5b1;
+  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+  animation: login-pill-rise 520ms both;
+}
+.login-pills > span:nth-child(2) {
+  animation-delay: 70ms;
+}
+.login-pills > span:nth-child(3) {
+  animation-delay: 140ms;
+}
+.login-pills > span:hover {
+  transform: translateY(-2px);
+  border-color: #b9d39a66;
+  background: #afd08618;
+}
+@keyframes login-pill-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .login-footer {
   font-size: 9px;
@@ -4059,6 +4076,216 @@ td a:hover {
   font-size: 11px;
   color: #a5af99;
   margin-bottom: 29px;
+}
+.login-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  margin: -4px 0 18px;
+  border: 0;
+  background: transparent;
+  color: #7d966d;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.assessment-runner {
+  display: grid;
+  gap: 1rem;
+  min-width: min(100%, 560px);
+}
+
+.assessment-runner-head,
+.assessment-question-meta,
+.assessment-complete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.assessment-step-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.voice-answer {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+}
+
+.interview-schedule-control {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 15rem;
+}
+
+.interview-schedule-control label,
+.check-field {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.check-field {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  align-self: end;
+  min-height: 2.75rem;
+}
+
+.check-field input {
+  width: 1rem;
+  height: 1rem;
+}
+
+.assessment-runner-head small,
+.assessment-question-meta span {
+  display: block;
+  color: var(--muted);
+  font-size: .78rem;
+  margin-top: .2rem;
+}
+
+.assessment-question-list {
+  display: grid;
+  gap: .85rem;
+  max-height: 32rem;
+  overflow: auto;
+  padding-right: .25rem;
+}
+
+.assessment-question {
+  display: grid;
+  gap: .65rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+}
+
+.assessment-question h4 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.assessment-question textarea {
+  min-height: 7rem;
+}
+
+.assessment-complete {
+  align-items: stretch;
+  flex-wrap: wrap;
+  padding-top: .75rem;
+  border-top: 1px solid var(--line);
+}
+
+.assessment-complete input {
+  flex: 1 1 16rem;
+}
+
+.success-note {
+  color: var(--success, #267a5a);
+  font-size: .82rem;
+  align-self: center;
+}
+.login-back:hover {
+  color: #557344;
+  transform: translateX(-2px);
+}
+.login-portal-picker {
+  display: grid;
+  gap: 10px;
+  margin-top: 30px;
+}
+.login-portal-button {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 13px;
+  border: 1px solid #e0e8d5;
+  border-radius: 15px;
+  background: #fbfcf7;
+  color: #607952;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+.login-portal-button:hover,
+.login-portal-button:focus-visible {
+  transform: translateY(-2px);
+  border-color: #b7cb9e;
+  background: #f5f9ed;
+  box-shadow: 0 9px 20px #536c3814;
+  outline: none;
+}
+.login-portal-button:active {
+  transform: translateY(0);
+}
+.login-portal-button > span:nth-child(2) {
+  display: grid;
+  gap: 3px;
+}
+.login-portal-button strong {
+  color: #536e45;
+  font-size: 11px;
+}
+.login-portal-button small {
+  color: #9aa88c;
+  font-size: 9px;
+  line-height: 1.35;
+}
+.login-portal-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: #e8f1dc;
+  color: #789865;
+}
+.login-password-field {
+  position: relative;
+}
+.login-password-field input {
+  padding-right: 42px;
+}
+.login-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8da17b;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.login-password-toggle:hover,
+.login-password-toggle:focus-visible {
+  background: #edf3e5;
+  color: #5d7d4d;
+  outline: none;
 }
 .login-form form {
   display: flex;
@@ -4247,6 +4474,30 @@ td a:hover {
 }
 [data-theme="dark"] .login-form-inner input {
   border-color: var(--line);
+}
+[data-theme="dark"] .login-portal-button {
+  border-color: #304434;
+  background: #1d2b22;
+  color: #c3d7bd;
+}
+[data-theme="dark"] .login-portal-button:hover,
+[data-theme="dark"] .login-portal-button:focus-visible {
+  border-color: #587458;
+  background: #25382a;
+}
+[data-theme="dark"] .login-portal-button strong,
+[data-theme="dark"] .login-back,
+[data-theme="dark"] .login-password-toggle {
+  color: #b3cba7;
+}
+[data-theme="dark"] .login-portal-button small {
+  color: #8fa38b;
+}
+[data-theme="dark"] .login-portal-icon,
+[data-theme="dark"] .login-password-toggle:hover,
+[data-theme="dark"] .login-password-toggle:focus-visible {
+  background: #2c452f;
+  color: #b3cba7;
 }
 [data-theme="dark"] .skeletons > div {
   background: linear-gradient(90deg, #223526, #2b422d, #223526);

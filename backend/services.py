@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend import models as m
+from backend.assessment_engine import attach_universal_role
 from backend.config import settings
 from backend.matching import ENGINE_VERSION, analyze_job_description, estimate
 from backend.recruitment_policy import score_decision
@@ -190,6 +191,7 @@ def import_job(db, user_id, data: JobInput):
         job.requirements = analyze_job_description(job)
         db.add(job)
         db.flush()
+        attach_universal_role(db, job)
     db.add(m.JobSource(user_id=user_id, job_id=job.id, source_id=source.id, external_id=data.external_id, url=url))
     db.flush()
     return job, created

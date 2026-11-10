@@ -10,6 +10,7 @@ import {
 } from "react-router-dom";
 import {
   Activity,
+  ArrowLeft,
   ArrowUpRight,
   ArrowRight,
   Bell,
@@ -23,6 +24,8 @@ import {
   Command,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FileCheck2,
   Globe2,
@@ -87,6 +90,7 @@ const PlatformPrivacy = lazy(() => import("./pages/PlatformModules").then((m) =>
 const PlatformWorkflows = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformWorkflows })));
 const PlatformUsage = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformUsage })));
 const PlatformStorage = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformStorage })));
+const PlatformAssessment = lazy(() => import("./pages/PlatformModules").then((m) => ({ default: m.PlatformAssessment })));
 
 const navigation = [
   {
@@ -133,7 +137,16 @@ const candidateNavigation = [
   },
 ] as const;
 
+type LoginPortal = "candidate" | "agency" | "company";
+
+const loginPortals: Array<{ id: LoginPortal; label: string; description: string; icon: typeof UserRound }> = [
+  { id: "candidate", label: "Candidate portal", description: "Find roles, apply, and manage interviews.", icon: UserRound },
+  { id: "agency", label: "Agency portal", description: "Coordinate recruiters, clients, and placements.", icon: BriefcaseBusiness },
+  { id: "company", label: "Company portal", description: "Hire, onboard, and run people operations.", icon: Building2 },
+];
+
 function Login({ onLogin }: { onLogin: (data: any) => void }) {
+  const [selectedPortal, setSelectedPortal] = useState<LoginPortal | null>(null);
   const [register, setRegister] = useState(false);
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,7 +156,30 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
   const [otpMode, setOtpMode] = useState(false);
   const [otpRequested, setOtpRequested] = useState(false);
   const [otpCode, setOtpCode] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [form, setForm] = useState({ email: "", password: "", name: "", account_type: "candidate" });
+  const activePortal = loginPortals.find((portal) => portal.id === selectedPortal) ?? null;
+  const selectPortal = (portal: LoginPortal) => {
+    setSelectedPortal(portal);
+    setRegister(false);
+    setRecovery(false);
+    setOtpMode(false);
+    setOtpRequested(false);
+    setMfaChallenge("");
+    setMfaCode("");
+    setError("");
+    setForm((current) => ({ ...current, account_type: portal }));
+  };
+  const backToPortals = () => {
+    setSelectedPortal(null);
+    setRegister(false);
+    setRecovery(false);
+    setOtpMode(false);
+    setOtpRequested(false);
+    setMfaChallenge("");
+    setMfaCode("");
+    setError("");
+  };
   return (
     <>
     <SEO title="Sign in | Candidora" description="Sign in to your private Candidora workspace." robots="noindex,nofollow,noarchive" canonicalPath="/login" />
@@ -184,23 +220,25 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
       <section className="login-form">
         <div className="login-form-inner">
           <div className="small-icon">
-            <BriefcaseBusiness size={25} />
+            {activePortal ? (() => { const Icon = activePortal.icon; return <Icon size={25} />; })() : <BriefcaseBusiness size={25} />}
           </div>
-          <h2>{recovery ? "Get back in." : register ? "Make room for what’s next." : "Welcome back."}</h2>
+          {selectedPortal && <button type="button" className="login-back" onClick={backToPortals}><ArrowLeft size={15} /> Choose another portal</button>}
+          <h2>{!selectedPortal ? "Choose your portal." : recovery ? "Get back in." : register ? `Create your ${activePortal?.label.replace(" portal", "").toLowerCase()} workspace.` : `Sign in to your ${activePortal?.label.replace(" portal", "").toLowerCase()} workspace.`}</h2>
           <p className="muted">
-            {recovery
+            {!selectedPortal
+              ? "Start by choosing the workspace that matches how you use Candidora."
+              : recovery
               ? "We’ll send a short-lived password recovery link if the account exists."
               : register
-              ? "Create your personal job-search workspace."
-              : "Your next opportunity is waiting. Let’s get to it."}
+              ? selectedPortal === "candidate" ? "Create your candidate workspace to apply, prepare, and follow every interview." : "Create your workspace and continue with your team."
+              : activePortal?.description}
           </p>
-          {!recovery && !register && (
-            <div className="login-pills" aria-label="Available portals">
-              <span><UserRound size={15} /> Candidate portal</span>
-              <span><BriefcaseBusiness size={15} /> Agency portal</span>
-              <span><Building2 size={15} /> Company portal</span>
+          {!selectedPortal ? (
+            <div className="login-portal-picker" aria-label="Available portals">
+              {loginPortals.map((portal) => { const Icon = portal.icon; return <button key={portal.id} type="button" className="login-portal-button" onClick={() => selectPortal(portal.id)}><span className="login-portal-icon"><Icon size={17} /></span><span><strong>{portal.label}</strong><small>{portal.description}</small></span><ArrowUpRight size={16} /></button>; })}
             </div>
-          )}
+          ) : (
+          <>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -275,15 +313,19 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               label="Password"
               hint={register ? "At least 10 characters." : undefined}
             >
-              <input
-                type="password"
-                autoComplete={register ? "new-password" : "current-password"}
-                required
-                minLength={10}
-                maxLength={128}
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
+              <div className="login-password-field">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  aria-label="Password"
+                  autoComplete={register ? "new-password" : "current-password"}
+                  required
+                  minLength={10}
+                  maxLength={128}
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+                <button type="button" className="login-password-toggle" aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+              </div>
             </Field>}
             {error && (
               <p className="form-error" role="alert">
@@ -308,6 +350,8 @@ function Login({ onLogin }: { onLogin: (data: any) => void }) {
               {register ? "Sign in" : "Create an account"}
             </button>
           </p>
+          </>
+          )}
           <div className="login-trust">
             <ShieldCheck size={16} /> Your credentials and resumes are
             encrypted.
@@ -482,7 +526,7 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "platform_operations_admin" | "security_admin" | "billing_admin" | "support_admin" | "company_user" | "company_admin" | "hr_admin" | "manager" | "employee" | "agency_user" | "agency_admin" | "agency_recruiter" | "candidate">; children: ReactNode }) {
+function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"super_admin" | "admin" | "platform_operations_admin" | "security_admin" | "billing_admin" | "support_admin" | "assessment_admin" | "company_user" | "company_admin" | "hr_admin" | "manager" | "employee" | "agency_user" | "agency_admin" | "agency_recruiter" | "candidate">; children: ReactNode }) {
   const hasAccess = allowed.some(r => {
     if (r === "super_admin") return isSuperAdmin(user);
     if (r === "admin") return isAdmin(user);
@@ -496,6 +540,7 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     if (hasRole(user, "employee")) return <Navigate to="/people/self-service" replace />;
     if (isAgencyUser(user)) return <Navigate to="/agency" replace />;
     if (isAdmin(user)) return <Navigate to="/admin" replace />;
+    if (hasRole(user, "assessment_admin")) return <Navigate to="/admin/platform" replace />;
     return <Navigate to="/dashboard" replace />;
   }
   return <>{children}</>;
@@ -503,6 +548,7 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
 
 function workspacePath(user: User) {
   if (isAdmin(user)) return "/admin";
+  if (hasRole(user, "assessment_admin")) return "/admin/platform";
   if (isAgencyUser(user)) return "/agency";
   if (hasRole(user, "employee")) return "/people/self-service";
   return "/dashboard";
@@ -637,7 +683,7 @@ export default function App() {
     );
   const isSuperAdminUser = isSuperAdmin(user);
   const isAdminUser = isAdmin(user);
-  const isPlatformAdminUser = hasAnyPermission(user, ["operations.read", "security.read", "billing.read"]);
+  const isPlatformAdminUser = hasAnyPermission(user, ["operations.read", "security.read", "billing.read", "assessment.read"]);
   const isCompany = isCompanyUser(user);
   const isAgency = isAgencyUser(user);
   const isEmployeeAccount = hasRole(user, "employee") && user.candidate_status === "EMPLOYEE";
@@ -653,7 +699,7 @@ export default function App() {
         { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
       ]
     : isPlatformAdminUser
-    ? [{ section: "PLATFORM", items: [["/admin/platform", "Platform control center", ShieldCheck], ["/system-health", "System health", Activity]] as const }, { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const }]
+    ? [{ section: "PLATFORM", items: [["/admin/platform", "Platform control center", ShieldCheck], ["/admin/platform/assessment", "Assessment content", BookOpen], ["/system-health", "System health", Activity]] as const }, { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const }]
     : isAgency
     ? [
         { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
@@ -902,13 +948,14 @@ export default function App() {
               <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/leads" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
               <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformAdministration /></RoleGate>} />
+              <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin", "assessment_admin"]}><PlatformAdministration /></RoleGate>} />
               <Route path="/admin/platform/security" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformSecurity /></RoleGate>} />
               <Route path="/admin/platform/operations" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformOperations /></RoleGate>} />
               <Route path="/admin/platform/privacy" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformPrivacy /></RoleGate>} />
               <Route path="/admin/platform/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformWorkflows /></RoleGate>} />
               <Route path="/admin/platform/usage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformUsage /></RoleGate>} />
               <Route path="/admin/platform/storage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformStorage /></RoleGate>} />
+              <Route path="/admin/platform/assessment" element={<RoleGate user={user} allowed={["super_admin", "admin", "assessment_admin"]}><PlatformAssessment /></RoleGate>} />
               <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin", "platform_operations_admin", "security_admin", "billing_admin"]}><Health /></RoleGate>} />
               <Route
                 path="*"

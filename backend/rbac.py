@@ -82,6 +82,11 @@ SYSTEM_ROLES = {
         "description": "Job seeker managing a profile, applications, and interviews",
         "is_system": True,
     },
+    "assessment_admin": {
+        "display_name": "Assessment Administrator",
+        "description": "Manages universal assessment content, validation, coverage and replenishment queues",
+        "is_system": True,
+    },
 }
 
 PERMISSIONS = {
@@ -159,6 +164,11 @@ PERMISSIONS = {
     "webhooks.manage": {"display_name": "Manage Webhooks", "module": "webhooks", "action": "manage"},
     "leads.read": {"display_name": "View CRM Leads", "module": "leads", "action": "read"},
     "leads.manage": {"display_name": "Manage CRM Leads", "module": "leads", "action": "manage"},
+    "assessment.read": {"display_name": "View Assessment Operations", "module": "assessment", "action": "read"},
+    "assessment.manage": {"display_name": "Manage Assessment Content", "module": "assessment", "action": "manage"},
+    "taxonomy.manage": {"display_name": "Manage Universal Taxonomy", "module": "taxonomy", "action": "manage"},
+    "catalog.read": {"display_name": "View Service Catalogue", "module": "catalog", "action": "read"},
+    "catalog.activate": {"display_name": "Activate Services", "module": "catalog", "action": "activate"},
 }
 
 ROLE_PERMISSIONS = {
@@ -213,6 +223,11 @@ ROLE_PERMISSIONS = {
         "webhooks.manage",
         "leads.read",
         "leads.manage",
+        "assessment.read",
+        "assessment.manage",
+        "taxonomy.manage",
+        "catalog.read",
+        "catalog.activate",
     ],
     "platform_operations_admin": [
         "users.read", "users.update", "organizations.read", "organizations.update",
@@ -222,6 +237,9 @@ ROLE_PERMISSIONS = {
         "profile.read", "profile.update",
         "webhooks.manage", "storage.read", "storage.manage",
         "leads.read", "leads.manage",
+        "assessment.read",
+        "catalog.read",
+        "catalog.activate",
     ],
     "security_admin": [
         "users.read", "users.update", "audit.read", "audit.export", "security.read", "security.manage",
@@ -299,6 +317,9 @@ ROLE_PERMISSIONS = {
         "applications.read",
         "applications.manage",
         "webhooks.manage",
+        "assessment.read",
+        "catalog.read",
+        "catalog.activate",
     ],
     "hr_admin": [
         "users.read",
@@ -310,6 +331,7 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+        "catalog.read",
         "settings.update",
         "employees.read",
         "employees.manage",
@@ -323,6 +345,7 @@ ROLE_PERMISSIONS = {
         "performance.manage",
         "exit.manage",
         "approvals.manage",
+        "assessment.read",
     ],
     "employee": [
         "profile.read",
@@ -357,6 +380,8 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+        "catalog.read",
+        "catalog.activate",
     ],
     "agency_admin": [
         "users.create",
@@ -382,7 +407,10 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "settings.read",
+        "catalog.read",
+        "catalog.activate",
         "webhooks.manage",
+        "assessment.read",
     ],
     "agency_recruiter": [
         "jobs.read",
@@ -394,9 +422,12 @@ ROLE_PERMISSIONS = {
         "uploads.read",
         "reports.read",
         "notifications.read",
+        "catalog.read",
+        "catalog.activate",
         "profile.read",
         "profile.update",
         "settings.read",
+        "assessment.read",
     ],
     "candidate": [
         "jobs.read",
@@ -408,6 +439,16 @@ ROLE_PERMISSIONS = {
         "profile.read",
         "profile.update",
         "notifications.read",
+    ],
+    "assessment_admin": [
+        "assessment.read",
+        "assessment.manage",
+        "taxonomy.manage",
+        "reports.read",
+        "reports.generate",
+        "audit.read",
+        "profile.read",
+        "profile.update",
     ],
 }
 

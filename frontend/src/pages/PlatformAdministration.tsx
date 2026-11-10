@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, Database, FileText, Gauge, HardDrive, RefreshCw, Scale, ShieldCheck, Workflow } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, CheckCircle2, Database, FileText, Gauge, HardDrive, RefreshCw, Scale, ShieldCheck, Workflow } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { adminApi, hasAnyPermission } from "../api";
 import { Button, useApp } from "../ui";
@@ -14,6 +14,7 @@ const modules = [
   { path: "/admin/platform/workflows", label: "Workflows", description: "Review governed workflow definitions and status.", icon: Workflow, permissions: ["workflows.read"] },
   { path: "/admin/platform/usage", label: "Usage & entitlements", description: "Inspect the current subscriber entitlement state.", icon: Gauge, permissions: ["usage.read"] },
   { path: "/admin/platform/storage", label: "Storage", description: "Review manifests and reconcile referenced objects.", icon: HardDrive, permissions: ["storage.read"] },
+  { path: "/admin/platform/assessment", label: "Assessment content", description: "Review question-bank coverage, validation state, and rotation inventory.", icon: BookOpen, permissions: ["assessment.read"] },
   { path: "/admin/audit-logs", label: "Audit evidence", description: "Search append-only governance evidence.", icon: FileText, permissions: ["audit.read"] },
   { path: "/system-health", label: "System health", description: "View service and deployment readiness signals.", icon: Database, permissions: ["operations.read"] },
 ];

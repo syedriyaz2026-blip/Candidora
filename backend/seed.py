@@ -12,6 +12,7 @@ from backend.db import SessionLocal
 from backend.rbac import assign_role_to_user, init_rbac
 from backend.schemas import DEFAULT_WEIGHTS, JobInput, ProfileInput, RoleConfig, SourceConfig
 from backend.security import encrypt, password_hasher
+from backend.service_catalogue import seed_service_catalogue
 from backend.services import create_application, event, import_job, match_job, prepare_application
 from scheduler.service import next_occurrence
 
@@ -26,6 +27,7 @@ def seed():
         raise SystemExit("Demo seed is disabled in production")
     with SessionLocal() as db:
         init_rbac(db)
+        seed_service_catalogue(db)
         existing = db.scalar(select(m.User).where(m.User.email == DEMO_CANDIDATE_EMAIL))
         if existing:
             # Local-only convenience: make the documented demo credentials stable

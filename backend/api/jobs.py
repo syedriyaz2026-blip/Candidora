@@ -6,6 +6,15 @@ from sqlalchemy import func, select
 
 from backend import models as m
 from backend import schemas as s
+from backend.assessment_engine import (
+    assessment_session_payload,
+    close_proctoring,
+    record_consent,
+    record_response,
+    score_session,
+    start_proctoring,
+    validate_round_config,
+)
 from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
 from backend.db import get_db
 from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
@@ -82,6 +91,31 @@ def public_agency_job_view(db, job, user_id):
     result["matches"] = []
     result["sources"] = []
     return result
+
+
+def _interview_actor_session(db, application_id, session_id, user, *, allow_candidate=True):
+    """Authorize candidate self-service and hiring-side scheduling safely.
+
+    The legacy candidate endpoint remains compatible for candidate-owned
+    sessions, while company HR users may schedule/no-show sessions belonging
+    to jobs in their organization.  Neither path exposes another tenant's
+    application.
+    """
+
+    session = db.get(m.InterviewSession, session_id)
+    application = db.get(m.Application, application_id)
+    if not session or not application or session.application_id != application.id:
+        raise HTTPException(404, "Interview session not found")
+    if allow_candidate and application.user_id == user.id:
+        return session, application, db.get(m.InterviewRound, session.round_id)
+    job = db.get(m.Job, application.job_id)
+    is_platform_admin = user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")
+    is_company_member = bool(
+        user.account_type == "company" and user.organization_id and job and job.organization_id == user.organization_id
+    )
+    if not (is_platform_admin or is_company_member):
+        raise HTTPException(404, "Interview session not found")
+    return session, application, db.get(m.InterviewRound, session.round_id)
 
 
 @router.get("/jobs")
@@ -694,7 +728,9 @@ def application_interviews(application_id: str, user=Depends(company_user), db=D
 def schedule_interview(
     application_id: str, session_id: str, data: s.InterviewScheduleInput, user=Depends(company_user), db=Depends(get_db)
 ):
-    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    session, application, _ = _interview_actor_session(db, application_id, session_id, user)
+    if application.user_id == user.id and session.status == "SCHEDULED":
+        raise HTTPException(403, "Candidates cannot reschedule a confirmed interview")
     if session.status not in {"AUTHORIZED", "SCHEDULED"}:
         raise HTTPException(409, "This interview cannot be scheduled")
     had_calendar_sync = bool((session.evidence or {}).get("calendar_sync"))
@@ -703,7 +739,23 @@ def schedule_interview(
     if had_calendar_sync:
         session.evidence = {key: value for key, value in session.evidence.items() if key != "calendar_sync"}
         add_event(db, session, "CALENDAR_SYNC_INVALIDATED", user.id, {"reason": "interview_rescheduled"})
-    add_event(db, session, "SCHEDULED", user.id, {"scheduled_for": data.scheduled_for.isoformat()})
+    add_event(
+        db,
+        session,
+        "SCHEDULED",
+        user.id,
+        {"scheduled_for": data.scheduled_for.isoformat(), "scheduled_by": user.id},
+    )
+    if application.user_id != user.id:
+        db.add(
+            m.Notification(
+                user_id=application.user_id,
+                title="Interview scheduled",
+                body="Your hiring team scheduled the next interview round.",
+                href=f"/applications/{application.id}",
+                category="interview",
+            )
+        )
     db.commit()
     return public(session)
 
@@ -807,8 +859,14 @@ def start_interview(
     session, _, round_row = candidate_session(db, application_id, user.id, session_id)
     if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
         raise HTTPException(409, "This interview session is not available")
-    requires_media = (
-        round_row.config.get("camera") or round_row.config.get("microphone") or round_row.config.get("screen_share")
+    proctoring_policy = round_row.config.get("proctoring") or {}
+    requires_media = bool(
+        round_row.config.get("camera")
+        or round_row.config.get("microphone")
+        or round_row.config.get("screen_share")
+        or proctoring_policy.get("camera")
+        or proctoring_policy.get("microphone")
+        or proctoring_policy.get("screen_share")
     )
     if requires_media and not data.consent:
         raise HTTPException(422, "Explicit interview consent is required before requesting device access")
@@ -819,6 +877,19 @@ def start_interview(
             raise HTTPException(422, "AI screening disclosure consent is required before starting this interview")
     if requires_media and not data.readiness.get("ready"):
         raise HTTPException(422, "Browser and device readiness must be confirmed before starting")
+    config = validate_round_config(round_row.config, round_row.interview_type)
+    # Preserve legacy top-level media flags while moving new sessions to the
+    # explicit proctoring policy object.
+    config["proctoring"] = {
+        **config.get("proctoring", {}),
+        **{
+            key: bool(round_row.config.get(key))
+            for key in ("camera", "microphone", "screen_share")
+            if key in round_row.config
+        },
+    }
+    round_row.config = config
+    media_policy = {**round_row.config, **(round_row.config.get("proctoring") or {})}
     session.status = "IN_PROGRESS"
     session.started_at = session.started_at or m.utcnow()
     duration_minutes = round_row.config.get("duration_minutes")
@@ -834,6 +905,16 @@ def start_interview(
         "language": data.language,
         "readiness": data.readiness,
     }
+    for consent_type, granted in {
+        "INTERVIEW": data.consent,
+        "AI_DISCLOSURE": data.ai_disclosure_consent,
+        "CAMERA": bool(data.readiness.get("camera")) if "camera" in data.readiness else bool(media_policy.get("camera")),
+        "MICROPHONE": bool(data.readiness.get("microphone")) if "microphone" in data.readiness else bool(media_policy.get("microphone")),
+        "SCREEN_SHARE": bool(data.readiness.get("screen_share")) if "screen_share" in data.readiness else bool(media_policy.get("screen_share")),
+    }.items():
+        record_consent(db, session, db.get(m.Application, application_id), consent_type, granted, data.readiness)
+    start_proctoring(db, session, db.get(m.Application, application_id), config, data.consent)
+    assessment_payload = assessment_session_payload(db, session, db.get(m.Application, application_id), round_row)
     add_event(
         db,
         session,
@@ -849,21 +930,14 @@ def start_interview(
         },
     )
     db.commit()
-    return public(session) | {
-        "round": public(round_row),
-        "instructions": round_row.config.get(
-            "instructions", "Review the instructions and submit only the permitted evidence."
-        ),
-        "tasks": round_row.config.get("tasks", []),
-        "questions": round_row.config.get("questions", []),
-    }
+    return public(session) | {"round": public(round_row), "tasks": round_row.config.get("tasks", []), **assessment_payload}
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/progress")
 def update_interview_progress(
     application_id: str, session_id: str, data: s.InterviewProgressInput, user=Depends(company_user), db=Depends(get_db)
 ):
-    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    session, application, _ = candidate_session(db, application_id, user.id, session_id)
     if session.status != "IN_PROGRESS":
         raise HTTPException(409, "Progress can only be saved for an active interview")
     if session.expires_at and session.expires_at < m.utcnow():
@@ -872,9 +946,79 @@ def update_interview_progress(
         db.commit()
         raise HTTPException(409, "This interview session has expired")
     session.evidence = {**session.evidence, "completed_tasks": data.completed_tasks, "responses": data.responses}
+    assignments = {item.id: item for item in db.scalars(select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id)).all()}
+    for question_id, answer in data.responses.items():
+        assignment = assignments.get(str(question_id))
+        if assignment:
+            if isinstance(answer, dict):
+                answer_text, answer_payload = str(answer.get("answer_text") or answer.get("answer") or ""), answer
+            else:
+                answer_text, answer_payload = str(answer or ""), {"answer": answer}
+            record_response(db, session, application, assignment.id, answer_text, answer_payload)
     add_event(db, session, "PROGRESS_SAVED", user.id, {"completed_tasks": data.completed_tasks})
     db.commit()
     return public(session)
+
+
+@router.get("/applications/{application_id}/interviews/{session_id}/assessment")
+def get_interview_assessment(
+    application_id: str, session_id: str, user=Depends(company_user), db=Depends(get_db)
+):
+    """Return the candidate-safe question set for an active interview."""
+
+    session, application, round_row = candidate_session(db, application_id, user.id, session_id)
+    if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
+        raise HTTPException(409, "This interview assessment is not available")
+    return assessment_session_payload(db, session, application, round_row)
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/questions/{question_id}/response")
+def submit_interview_response(
+    application_id: str,
+    session_id: str,
+    question_id: str,
+    data: s.AssessmentResponseInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    session, application, _ = candidate_session(db, application_id, user.id, session_id)
+    if data.question_id != question_id:
+        raise HTTPException(422, "Question identifier does not match the URL")
+    if session.status != "IN_PROGRESS":
+        raise HTTPException(409, "Responses can only be submitted for an active interview")
+    if session.expires_at and session.expires_at < m.utcnow():
+        session.status = "EXPIRED"
+        add_event(db, session, "EXPIRED", user.id, {"reason": "Session duration elapsed"})
+        db.commit()
+        raise HTTPException(409, "This interview session has expired")
+    response, assignment = record_response(db, session, application, question_id, data.answer_text, data.answer_payload)
+    add_event(db, session, "ANSWER_SUBMITTED", user.id, {"question_id": assignment.id})
+    db.commit()
+    return {
+        "question_id": assignment.id,
+        "status": assignment.status,
+        "evaluation_status": response.evaluation_status,
+        "saved": True,
+    }
+
+
+@router.post("/applications/{application_id}/interviews/{session_id}/proctoring/incidents")
+def report_proctoring_incident(
+    application_id: str,
+    session_id: str,
+    data: s.ProctoringIncidentInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    session, _, _ = candidate_session(db, application_id, user.id, session_id)
+    if session.status != "IN_PROGRESS":
+        raise HTTPException(409, "Proctoring incidents can only be recorded during an active interview")
+    from backend.assessment_engine import record_proctoring_incident
+
+    row = record_proctoring_incident(db, session, data.model_dump(), data.candidate_explanation, data.metadata)
+    add_event(db, session, "PROCTORING_INCIDENT", user.id, {"incident_id": row.id, "severity": row.severity})
+    db.commit()
+    return {"id": row.id, "status": row.status, "recorded": True}
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/failure")
@@ -919,9 +1063,12 @@ def complete_interview(
         raise HTTPException(409, "This interview session has expired")
     if not completion_is_valid(round_row, data.evidence, data.result):
         raise HTTPException(422, "Explicit completion evidence is required for this interview type")
+    assessment_result = score_session(db, session, application, round_row)
+    close_proctoring(db, session)
     session.status = "AWAITING_REVIEW" if round_row.config.get("human_review", True) else "COMPLETED"
     session.completed_at = m.utcnow()
-    session.evidence, session.result = {**session.evidence, **data.evidence}, data.result
+    session.evidence = {**session.evidence, **data.evidence}
+    session.result = {**assessment_result, "submitted_result": data.result}
     session.completion_key = data.idempotency_key
     report = build_report(db, session, application)
     add_event(db, session, "COMPLETED", user.id, {"idempotency_key": data.idempotency_key})
@@ -993,7 +1140,7 @@ def request_interview_human_review(
 @router.post("/applications/{application_id}/interviews/{session_id}/no-show")
 def mark_interview_no_show(application_id: str, session_id: str, user=Depends(company_user), db=Depends(get_db)):
     """Allow the authorized hiring side to record a missed scheduled session."""
-    session, application, _ = candidate_session(db, application_id, user.id, session_id)
+    session, application, _ = _interview_actor_session(db, application_id, session_id, user, allow_candidate=False)
     if session.status != "SCHEDULED":
         raise HTTPException(409, "Only scheduled interviews can be marked as no-show")
     if not session.scheduled_for or session.scheduled_for > m.utcnow():

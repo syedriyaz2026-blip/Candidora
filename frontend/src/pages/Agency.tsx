@@ -4,6 +4,7 @@ import { Plus, UsersRound } from "lucide-react";
 import { send } from "../api";
 import type { Row } from "../api";
 import { Badge, Button, Empty, Field, LoadState, PageHeader, Panel, useAction, useQuery } from "../ui";
+import { RelationshipLedgerPanel } from "../components/RelationshipLedgerPanel";
 
 export function AgencyDashboard() {
   const profile = useQuery<Row>("/agency/profile");
@@ -78,6 +79,7 @@ export function AgencyDashboard() {
           <Plus size={16} /> Create job
         </Button>
       </PageHeader>
+      <RelationshipLedgerPanel title="Agency relationship ledger" subtitle="Trace candidate representation, job submissions, recruiter scope, and company relationships without exposing unrelated records." />
 
       {!canSubmitForReview && (
         <Panel title="Verification required" subtitle="A Super Admin must verify this agency before jobs can be submitted.">

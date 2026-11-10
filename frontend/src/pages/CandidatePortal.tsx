@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, CheckCircle2, Download, Eye, FileCheck2, LockKeyhole, ShieldCheck, Upload } from "lucide-react";
 import { send } from "../api";
 import { Badge, Button, Empty, Field, LoadState, PageHeader, Panel, useAction, useQuery } from "../ui";
+import { RelationshipLedgerPanel } from "../components/RelationshipLedgerPanel";
 
 type Lifecycle = {
   candidate_status: string;
@@ -66,6 +67,7 @@ export function CandidatePortal({ section = "overview" }: { section?: "overview"
           <Panel title="Data-sharing history" subtitle="Every agency or company share is recorded against the application that created it.">
             {sharing.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Recipient</th><th>Job</th><th>Resume</th><th>Status</th><th>Granted</th></tr></thead><tbody>{sharing.data.items.map((item) => <tr key={item.id}><td>{item.target_type === "AGENCY" ? item.agency : item.company}<small>{item.recruiter || "No recruiter recorded"}</small></td><td>{item.job}</td><td>{item.resume_id || "Profile only"}</td><td><Badge>{item.status}</Badge>{item.status === "GRANTED" && <Button variant="ghost" onClick={() => act(async () => { await send(`/candidate/sharing/${item.id}/revoke`); sharing.reload(); }, "Sharing access revoked")}>Revoke</Button>}</td><td>{item.granted_at ? new Date(item.granted_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No sharing yet" text="When a company or agency receives your profile, the record will appear here." />}
           </Panel>
+          <RelationshipLedgerPanel title="Relationship history" subtitle="Review the active relationships that are visible to your candidate account." />
         </LoadState>
       </>
     );
