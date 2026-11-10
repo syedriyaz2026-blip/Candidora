@@ -95,10 +95,16 @@ The source is a tall editorial concept board while the implementation is a respo
 - Fix: added a tablet-safe sticky offset below the header, viewport-height math, a responsive menu threshold, non-wrapping header actions, persistent story CTAs, and a compact tablet layout that keeps the primary action and stage card inside the frame.
 - Evidence after fix: the 903 × 604 capture shows the candidate/decision scenes without horizontal overflow, the primary conversion action remains visible, the menu exposes full navigation with correct `aria-expanded` state, and the sticky scene no longer disappears behind the header.
 
+### Pass 7 — singular employee run state
+
+- Finding: `[P2]` the `03 / RUN` state still carried the candidate/role orbit chips into the employee scene, making the handoff feel visually noisy and making the employee card read as one hard-coded example.
+- Fix: hide the orbit data and soften the background grid/rings in the employee state, relabel the card as an illustrative sample, rotate through four synthetic employee records with module/status variations, animate record swaps, and extend the track for a cleaner landing moment.
+- Evidence after fix: the employee state shows one focused record, the background data is hidden, examples rotate between synthetic records such as `Maya Rao · EMP-024` and `Vikram Shah · EMP-118`, and the final scroll frame no longer releases into the header prematurely.
+
 ### Final pass
 
 - No actionable P0, P1, or P2 findings remain.
-- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, and responsive conversion improvements.
+- Build verification: typecheck passed; 9 test files and 30 tests passed; production build passed; 15 prerendered public SEO routes plus robots and sitemap validated; `git diff --check` passed after the scroll-story, proof, motion, card, audience, responsive-navigation, responsive conversion, and singular employee-state improvements.
 
 ## Follow-up polish
 

@@ -224,6 +224,13 @@ const storyStages: Array<{ id: StoryStageId; eyebrow: string; title: string; det
   { id: "employee", eyebrow: "03 / RUN", title: "Then the work keeps moving.", detail: "When the decision becomes a hire, the record carries forward into onboarding, attendance, payroll preparation, and compliance workflows.", metric: "HANDOFF COMPLETE" },
 ];
 
+const illustrativeEmployeeRecords = [
+  { name: "Maya Rao", id: "EMP-024", detail: "Product designer · Bengaluru", status: "Joining workflow · active", modules: ["Onboarding", "Attendance", "Compliance", "Payroll prep"] },
+  { name: "Asha Menon", id: "EMP-041", detail: "People operations · Chennai", status: "Probation review · due soon", modules: ["Documents", "Leave balance", "Payroll prep", "Manager review"] },
+  { name: "Vikram Shah", id: "EMP-118", detail: "Backend engineer · Pune", status: "Transfer workflow · ready", modules: ["Branch transfer", "Timesheets", "Compliance", "Salary context"] },
+  { name: "Nisha Iyer", id: "EMP-203", detail: "Customer success · Hyderabad", status: "Onboarding checklist · 3 left", modules: ["Policy sign-off", "Shift plan", "PF / ESI", "Payroll prep"] },
+];
+
 const storyMotionFrames = [
   { p: 0, x: 72, y: 18, scale: 0.62, rotate: -8 },
   { p: 0.14, x: 68, y: 60, scale: 0.94, rotate: -3 },
@@ -253,10 +260,12 @@ function interpolateStoryFrame(progress: number) {
 function CandidoraScrollStory() {
   const trackRef = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState(0);
+  const [employeeRecordIndex, setEmployeeRecordIndex] = useState(0);
   const reducedMotionRef = useRef(false);
   const frame = interpolateStoryFrame(progress);
   const activeStage: StoryStageId = progress < 0.3 ? "candidate" : progress < 0.67 ? "decision" : "employee";
   const stage = storyStages.find((item) => item.id === activeStage) ?? storyStages[0];
+  const employeeRecord = illustrativeEmployeeRecords[employeeRecordIndex] ?? illustrativeEmployeeRecords[0];
   const artifactStyle = {
     "--story-x": `${frame.x}%`,
     "--story-y": `${frame.y}%`,
@@ -283,6 +292,15 @@ function CandidoraScrollStory() {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
+  useEffect(() => {
+    if (activeStage !== "employee") return undefined;
+    setEmployeeRecordIndex((current) => (current + 1) % illustrativeEmployeeRecords.length);
+    const interval = window.setInterval(() => {
+      setEmployeeRecordIndex((current) => (current + 1) % illustrativeEmployeeRecords.length);
+    }, 3200);
+    return () => window.clearInterval(interval);
+  }, [activeStage]);
+
   return (
     <section ref={trackRef} className="candidora-story" aria-labelledby="story-heading">
       <div className={`candidora-story-sticky is-${activeStage}`}>
@@ -307,10 +325,10 @@ function CandidoraScrollStory() {
             <div className="story-orbit-chip story-orbit-chip-two"><BriefcaseBusiness size={15} /><span>role context</span></div>
             <div className="story-orbit-chip story-orbit-chip-three"><ShieldCheck size={15} /><span>protected flow</span></div>
             <div className="story-artifact" style={artifactStyle}>
-              <div className="story-artifact-bar"><span className="story-artifact-brand">C</span><span>WORKSPACE RECORD</span><strong>SYNCED</strong></div>
+              <div className="story-artifact-bar"><span className="story-artifact-brand">C</span><span>{activeStage === "employee" ? "ILLUSTRATIVE RECORD" : "WORKSPACE RECORD"}</span><strong>SYNCED</strong></div>
               {activeStage === "candidate" && <div className="story-record story-record-candidate"><div className="story-record-person"><span className="story-person-mark">MR</span><div><small>CANDIDATE</small><strong>Maya Rao</strong><span>Product designer · Bengaluru</span></div></div><div className="story-record-rule" /><div className="story-record-tags"><span>Portfolio</span><span>Interview ready</span><span>Consent captured</span></div><div className="story-record-footer"><span>Profile completeness</span><b>86%</b></div><div className="story-record-meter"><span /></div></div>}
               {activeStage === "decision" && <div className="story-record story-record-decision"><div className="story-record-title"><small>HIRING DECISION</small><strong>Product designer</strong><span>Interview loop · 3 reviewers</span></div><div className="story-decision-score"><span>ALIGNMENT</span><b>92</b><em>/100</em></div><div className="story-decision-lines"><span><CheckCircle2 size={14} />Skills match</span><span><CheckCircle2 size={14} />Panel feedback</span><span><CheckCircle2 size={14} />Approval route</span></div><div className="story-record-footer"><span>Next action</span><b>Send offer for review</b></div></div>}
-              {activeStage === "employee" && <div className="story-record story-record-employee"><div className="story-record-title"><small>EMPLOYEE OPERATIONS</small><strong>Maya Rao · EMP-024</strong><span>Joining workflow · active</span></div><div className="story-employee-grid"><span><FileText size={14} />Onboarding</span><span><Clock3 size={14} />Attendance</span><span><ShieldCheck size={14} />Compliance</span><span><BriefcaseBusiness size={14} />Payroll prep</span></div><div className="story-record-footer"><span>Context carried forward</span><b>4 / 4 modules</b></div></div>}
+              {activeStage === "employee" && <div className="story-record story-record-employee" key={employeeRecord.id}><div className="story-record-title"><small>EMPLOYEE OPERATIONS · SAMPLE</small><strong>{employeeRecord.name} · {employeeRecord.id}</strong><span>{employeeRecord.detail} · {employeeRecord.status}</span></div><div className="story-employee-grid"><span><FileText size={14} />{employeeRecord.modules[0]}</span><span><Clock3 size={14} />{employeeRecord.modules[1]}</span><span><ShieldCheck size={14} />{employeeRecord.modules[2]}</span><span><BriefcaseBusiness size={14} />{employeeRecord.modules[3]}</span></div><div className="story-record-footer"><span>Context carried forward</span><b>{employeeRecord.modules.length} / 4 modules</b></div></div>}
               <div className="story-artifact-foot"><span>LAST UPDATED JUST NOW</span><span>•••</span></div>
             </div>
             <div className="story-stage-shadow" style={{ opacity: 0.16 + progress * 0.42 }} />

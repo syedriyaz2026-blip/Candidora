@@ -6384,7 +6384,7 @@ dialog.modal::backdrop {
 
 .candidora-story {
   position: relative;
-  height: 540vh;
+  height: 560vh;
   background: var(--editorial-paper);
 }
 
@@ -6874,7 +6874,7 @@ dialog.modal::backdrop {
 }
 
 @media (max-width: 720px) {
-  .candidora-story { height: 460vh; }
+  .candidora-story { height: 480vh; }
   .candidora-story-sticky { min-height: 620px; }
   .candidora-story-topline { padding-top: 19px; font-size: 11px; }
   .candidora-story-topline span:last-child { display: none; }
@@ -6966,4 +6966,26 @@ dialog.modal::backdrop {
 @media (max-width: 720px) {
   .candidora-story-sticky { top: 66px; height: calc(100svh - 66px); min-height: 0; }
   .candidora-story-layout { height: calc(100% - 95px); }
+}
+
+/* The run state is intentionally singular: the employee record owns the scene. */
+.candidora-story-sticky.is-employee .story-orbit-chip {
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(.82);
+  pointer-events: none;
+}
+
+.candidora-story-sticky.is-employee .story-stage-grid { opacity: .22; }
+.candidora-story-sticky.is-employee .story-stage-ring { opacity: .2; }
+.candidora-story-sticky.is-employee .story-stage-glow { left: 35%; width: 42%; background: radial-gradient(circle, rgb(240 169 120 / 20%), transparent 68%); }
+.story-record-employee { animation: story-record-swap 520ms cubic-bezier(.22, 1, .36, 1) both; }
+
+@keyframes story-record-swap {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-record-employee { animation: none; }
 }
