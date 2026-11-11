@@ -19,7 +19,9 @@ def upgrade():
         sa.Column("target_service_id", sa.String(length=36), nullable=False),
         sa.Column("relationship_type", sa.String(length=40), nullable=False),
         sa.Column("status", sa.String(length=20), nullable=False, server_default="ACTIVE"),
-        sa.Column("rationale", sa.Text(), nullable=False, server_default=""),
+        # MySQL rejects defaults on TEXT/BLOB columns.  The ORM supplies the
+        # empty-string client default when a relationship is created.
+        sa.Column("rationale", sa.Text(), nullable=False),
         sa.Column("metadata_json", sa.JSON(), nullable=False),
         sa.ForeignKeyConstraint(["source_service_id"], ["service_catalogue_items.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["target_service_id"], ["service_catalogue_items.id"], ondelete="CASCADE"),

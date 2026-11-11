@@ -52,3 +52,14 @@ npm --prefix frontend test -- --run
 ```
 
 The complete repository test suite remains the release gate. A green test run proves the local workflow and authorization contract; production readiness still requires configuring the approved AI, notification, storage, calendar, and compliance providers and running their integration checks.
+
+## Error correction log — 11 November 2026
+
+- Fixed question creation passing duplicate difficulty/experience arguments to the model constructor. The API now creates, normalizes, versions, and approves questions successfully; duplicate submissions return 409.
+- Candidate round projections omit private question configuration. Assessment reads require an active, unexpired session; expired sessions cannot be restarted, and assignments returned by the read endpoint are persisted.
+- Pending evaluations, recorded audio awaiting evaluation, and empty assessments have no final score or qualification result. Completion routes them to review even if automatic completion was configured. Fully evaluated answers retain weighted scoring and unanswered questions retain their zero contribution.
+- Replaced the 180-character PDF truncation with wrapped, paginated reports. Plain code/text is preserved; only the HTML endpoint strips markup. Reports retain PDF 1.4 compatibility and page numbers. Built-in WinAnsi fonts preserve unsupported characters as visible Unicode escapes.
+- Fixed import ordering and made OpenAPI exports deterministic by sorting keys. No database schema changes were needed for these fixes; the configured database and migration graph both report `cj12345678901`.
+- Updated the company panel test to configure the default first round created by the job API, avoiding a duplicate `(job_id, position)` fixture.
+
+Validation evidence: the initial assessment/domain/migration/route set passed 14 tests. The broader marketplace/company/security/API run passed 66 tests and identified the panel fixture and PDF-header failures. After correction, the final targeted run passed all 8 tests, including both failures, six assessment/report regressions, review authorization, and weighted scoring. This covers 83 distinct backend tests across the runs; the entire backend suite was not rerun in this pass. All 30 frontend tests passed; the production build and all 15 public SEO route checks passed. Ruff, Python compilation, and `git diff --check` passed. First and last pages of the generated three-page PDF were visually checked with Poppler.

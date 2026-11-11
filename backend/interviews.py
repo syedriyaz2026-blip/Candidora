@@ -111,13 +111,18 @@ def create_session(db, application, round_row, actor_id=None):
             m.InterviewSession.application_id == application.id, m.InterviewSession.round_id == round_row.id
         )
     )
-    if existing and existing.status not in {"CANCELLED", "NO_SHOW", "EXPIRED", "FAILED"}:
+    if existing:
+        if existing.status in {"CANCELLED", "NO_SHOW", "EXPIRED", "FAILED"}:
+            # The current unique(application_id, round_id) constraint cannot
+            # store another attempt. Never erase a closed session's history or
+            # relabel it as fresh while its answers and timer remain attached.
+            raise HTTPException(409, "This interview attempt is closed and cannot be restarted. Contact the hiring team to arrange another round.")
         return existing
-    session = existing or m.InterviewSession(
+    session = m.InterviewSession(
         application_id=application.id,
         round_id=round_row.id,
         session_key=token_urlsafe(32),
-        attempt=(existing.attempt + 1 if existing else 1),
+        attempt=1,
     )
     session.status = "AUTHORIZED"
     session.evidence = {}

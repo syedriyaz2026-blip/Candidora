@@ -187,6 +187,7 @@ export function Profile() {
                     </select>
                   </Field>
                   {input("notice_days", "Notice period (days)", "number")}
+                  {input("work_authorization", "Employment eligibility / work authorization")}
                 </div>
               </Panel>
               <div className="privacy-card">

@@ -48,6 +48,27 @@ ONBOARDING_REQUIRED_ITEMS = [
     "DECLARATIONS",
 ]
 
+ONBOARDING_DATA_FIELDS = {
+    "LEGAL_NAME": ("legal_name", "full_name", "first_name", "last_name"),
+    "CONTACT_INFORMATION": ("email", "phone", "mobile"),
+    "ADDRESS": ("address", "present_address", "permanent_address", "same_as_permanent_address"),
+    "EMERGENCY_CONTACT": ("emergency_contact",),
+    "BANK_DETAILS": ("bank_details",),
+    "TAX_INFORMATION": ("tax_information",),
+    "DECLARATIONS": ("declarations",),
+}
+
+
+def update_onboarding_data(case: m.OnboardingCase, values: dict) -> None:
+    """A changed answer must be reviewed again; unchanged answers retain review."""
+    current = case.candidate_data or {}
+    statuses = dict(case.item_status or {})
+    for item, fields in ONBOARDING_DATA_FIELDS.items():
+        if any(field in values and current.get(field) != values[field] for field in fields):
+            statuses[item] = "NOT_STARTED"
+    case.candidate_data = {**current, **values}
+    case.item_status = statuses
+
 APPLICATION_STATUS_MAP = {
     "ACTION_REQUIRED": "MANUAL_ACTION_REQUIRED",
     "READY_TO_APPLY": "READY_TO_SUBMIT",
@@ -146,21 +167,24 @@ def onboarding_progress(case: m.OnboardingCase) -> dict:
     statuses = case.item_status or {}
     required = case.required_items or []
     candidate_data = case.candidate_data or {}
-    data_backed_items = {
-        "LEGAL_NAME": ("legal_name", "full_name"),
-        "CONTACT_INFORMATION": ("email", "phone", "mobile"),
-        "ADDRESS": ("address", "present_address", "permanent_address"),
-        "EMERGENCY_CONTACT": ("emergency_contact",),
-        "BANK_DETAILS": ("bank_details",),
-        "TAX_INFORMATION": ("tax_information",),
-        "DECLARATIONS": ("declarations",),
-    }
+
+    def has_value(value) -> bool:
+        if isinstance(value, dict):
+            return any(has_value(child) for child in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(has_value(child) for child in value)
+        return bool(value.strip()) if isinstance(value, str) else bool(value)
 
     def complete(item: str) -> bool:
+        if statuses.get(item) in {"REJECTED", "RESUBMISSION_REQUIRED"}:
+            return False
         if statuses.get(item) in {"UPLOADED", "ACCEPTED", "COMPLETED"}:
             return True
-        keys = data_backed_items.get(item, ())
-        return bool(keys) and any(candidate_data.get(key) for key in keys)
+        if item == "DECLARATIONS":
+            declarations = candidate_data.get("declarations")
+            return isinstance(declarations, dict) and declarations.get("accepted") is True
+        keys = ONBOARDING_DATA_FIELDS.get(item, ())
+        return bool(keys) and any(has_value(candidate_data.get(key)) for key in keys if key != "same_as_permanent_address")
 
     completed = sum(1 for item in required if complete(item))
     return {

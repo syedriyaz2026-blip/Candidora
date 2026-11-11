@@ -358,6 +358,8 @@ def _evaluate_answer(question, answer_text, answer_payload):
     """Return a bounded local score; provider-based evaluation can supersede it."""
 
     payload = _as_dict(answer_payload)
+    if payload.get("audio_data_url"):
+        return 0.0, {"method": "pending_human_or_provider_evaluation"}
     expected = [normalize(item) for item in _as_list(question.expected_keywords) if normalize(item)] if question else []
     text = normalize(answer_text or payload.get("answer") or payload.get("code") or "")
     if not text:
@@ -385,6 +387,7 @@ def record_response(db, session, application, question_id, answer_text, answer_p
         return existing, assignment
     question = db.get(m.QuestionBank, assignment.question_id) if assignment.question_id else None
     score, evaluation = _evaluate_answer(question, answer_text, answer_payload)
+    auto_scored = bool(question and (question.reference_answer or question.expected_keywords)) and evaluation["method"] != "pending_human_or_provider_evaluation"
     response = db.scalar(select(m.CandidateResponse).where(m.CandidateResponse.interview_question_id == assignment.id))
     if not response:
         response = m.CandidateResponse(
@@ -393,9 +396,9 @@ def record_response(db, session, application, question_id, answer_text, answer_p
             answer_text=answer_text or "",
             answer_payload=_as_dict(answer_payload),
             submitted_at=m.utcnow(),
-            evaluation_status="AUTO_SCORED" if question and (question.reference_answer or question.expected_keywords) else "PENDING",
+            evaluation_status="AUTO_SCORED" if auto_scored else "PENDING",
             evaluation=evaluation,
-            score=score if question and (question.reference_answer or question.expected_keywords) else None,
+            score=score if auto_scored else None,
         )
         db.add(response)
     assignment.status = "RESPONDED"
@@ -410,7 +413,7 @@ def score_session(db, session, application, round_row):
         row.interview_question_id: row
         for row in db.scalars(select(m.CandidateResponse).where(m.CandidateResponse.session_id == session.id)).all()
     }
-    by_section = defaultdict(lambda: {"score": 0.0, "max": 0.0, "answered": 0, "total": 0, "subject_id": None})
+    by_section = defaultdict(lambda: {"score": 0.0, "max": 0.0, "answered": 0, "pending": 0, "total": 0, "subject_id": None})
     for assignment in assignments:
         question = db.get(m.QuestionBank, assignment.question_id) if assignment.question_id else None
         bucket = by_section[assignment.section_key or "technical"]
@@ -420,16 +423,23 @@ def score_session(db, session, application, round_row):
         response = responses.get(assignment.id)
         if response:
             bucket["answered"] += 1
-            if response.score is not None:
+            if response.score is None or response.evaluation_status == "PENDING":
+                bucket["pending"] += 1
+            else:
                 bucket["score"] += float(response.score) / 100 * float(question.marks if question else 1)
     total_score = sum(item["score"] for item in by_section.values())
     total_max = sum(item["max"] for item in by_section.values()) or 1
     percentage = round(total_score / total_max * 100, 2)
     config = validate_round_config(round_row.config, round_row.interview_type)
+    pending_count = sum(item["pending"] for item in by_section.values())
+    requires_review = not assignments or pending_count > 0
     result = {
-        "score": percentage,
+        "score": None if requires_review else percentage,
         "passing_score": config["passing_score"],
-        "qualified": percentage >= config["passing_score"],
+        "qualified": None if requires_review else percentage >= config["passing_score"],
+        "evaluation_status": "PENDING_REVIEW" if requires_review else "SCORED",
+        "pending_responses": pending_count,
+        "requires_review": requires_review,
         "answered": sum(item["answered"] for item in by_section.values()),
         "total_questions": len(assignments),
         "sections": {},
@@ -437,7 +447,10 @@ def score_session(db, session, application, round_row):
     }
     for section_key, item in by_section.items():
         section_percentage = round(item["score"] / (item["max"] or 1) * 100, 2)
-        result["sections"][section_key] = {"score": section_percentage, "answered": item["answered"], "total": item["total"]}
+        result["sections"][section_key] = {
+            "score": None if item["pending"] else section_percentage,
+            "answered": item["answered"], "total": item["total"], "pending": item["pending"],
+        }
         existing = db.scalar(
             select(m.CandidateScore).where(
                 m.CandidateScore.session_id == session.id,
@@ -453,15 +466,16 @@ def score_session(db, session, application, round_row):
                 score=item["score"],
                 max_score=item["max"],
                 percentage=section_percentage,
-                evaluator="local_rules",
-                details={"answered": item["answered"], "total": item["total"]},
+                evaluator="pending" if item["pending"] else "local_rules",
+                details={"answered": item["answered"], "total": item["total"], "pending": item["pending"]},
             )
             db.add(existing)
         else:
             existing.score = item["score"]
             existing.max_score = item["max"]
             existing.percentage = section_percentage
-            existing.details = {"answered": item["answered"], "total": item["total"]}
+            existing.evaluator = "pending" if item["pending"] else "local_rules"
+            existing.details = {"answered": item["answered"], "total": item["total"], "pending": item["pending"]}
     session.result = {**_as_dict(session.result), "assessment": result}
     db.flush()
     return result

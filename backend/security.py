@@ -373,6 +373,8 @@ def owned(db, model, object_id, user_id):
 
 
 def public(record):
+    if record is None:
+        return None
     hidden = {
         "password_hash",
         "is_admin",

@@ -18,6 +18,7 @@ from backend.candidate_lifecycle import (
     onboarding_progress,
     profile_completeness,
     record_candidate_status,
+    update_onboarding_data,
 )
 from backend.config import settings
 from backend.db import get_db
@@ -58,6 +59,11 @@ def case_for_user(db, case_id: str, user: m.User) -> m.OnboardingCase:
     if not row:
         raise HTTPException(404, "Onboarding case not found")
     return row
+
+
+def require_editable_onboarding(row: m.OnboardingCase) -> None:
+    if row.status not in {"INVITED", "IN_PROGRESS", "RESUBMISSION_REQUIRED"}:
+        raise HTTPException(409, "Onboarding edits are unavailable during HR review or after closure")
 
 
 def onboarding_document_payload(document: m.EmployeeDocument) -> dict:
@@ -177,7 +183,9 @@ def candidate_applications(user=Depends(candidate_account), db=Depends(get_db)):
                 "candidate_consent": application.candidate_consent,
                 "response_due_at": application.review_due_at.isoformat() if application.review_due_at else None,
                 "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-                "job": {"id": job.id, "title": job.title, "company": job.company, "location": job.location},
+                "job": {"id": job.id, "title": job.title, "company": job.company, "location": job.location,
+                        "organization_id": job.organization_id, "agency_id": job.agency_id,
+                        "agency_name": db.get(m.Agency, job.agency_id).name if job.agency_id else None},
                 "offer": {"id": offer.id, "title": offer.title, "status": offer.status} if offer else None,
                 "timeline": [
                     {
@@ -312,7 +320,7 @@ def grant_sharing_consent(data: s.CandidateShareConsentInput, user=Depends(candi
         row.revoked_by = None
         row.granted_at = m.utcnow()
         row.scope = data.scope
-        row.resume_id = resume.id if resume else row.resume_id
+        row.resume_id = resume.id if resume else None
         row.recruiter_user_id = data.recruiter_user_id
     else:
         row = m.CandidateShareConsent(
@@ -503,8 +511,11 @@ def decide_candidate_consent_request(
 
 @router.get("/onboarding")
 def candidate_onboarding(user=Depends(candidate_account), db=Depends(get_db)):
-    rows = db.scalars(
-        select(m.OnboardingCase)
+    rows = db.execute(
+        select(m.OnboardingCase, m.Job, m.Organization)
+        .join(m.Application, m.Application.id == m.OnboardingCase.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .join(m.Organization, m.Organization.id == m.OnboardingCase.organization_id)
         .where(m.OnboardingCase.candidate_user_id == user.id)
         .order_by(m.OnboardingCase.created_at.desc())
     ).all()
@@ -517,6 +528,8 @@ def candidate_onboarding(user=Depends(candidate_account), db=Depends(get_db)):
                 "application_id": row.application_id,
                 "offer_id": row.offer_id,
                 "employee_id": row.employee_id,
+                "job_title": job.title,
+                "company": organization.name,
                 "required_items": row.required_items,
                 "item_status": row.item_status,
                 "candidate_data": row.candidate_data,
@@ -531,7 +544,7 @@ def candidate_onboarding(user=Depends(candidate_account), db=Depends(get_db)):
                 ],
                 "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
             }
-            for row in rows
+            for row, job, organization in rows
         ]
     }
 
@@ -577,10 +590,9 @@ def update_typed_candidate_onboarding(
     db=Depends(get_db),
 ):
     row = case_for_user(db, case_id, user)
-    if row.status in {"COMPLETED", "CANCELLED"}:
-        raise HTTPException(409, "This onboarding case is closed")
-    values = data.model_dump(mode="json", exclude_none=True)
-    row.candidate_data = {**(row.candidate_data or {}), **values}
+    require_editable_onboarding(row)
+    values = data.model_dump(mode="json", exclude_unset=True)
+    update_onboarding_data(row, values)
     if row.status == "INVITED":
         row.status = "IN_PROGRESS"
     audit(db, user.id, "candidate.onboarding.typed_details_updated", row.id, fields=list(values))
@@ -596,16 +608,13 @@ def update_candidate_onboarding(
     db=Depends(get_db),
 ):
     row = case_for_user(db, case_id, user)
-    if row.status in {"COMPLETED", "CANCELLED"}:
-        raise HTTPException(409, "This onboarding case is closed")
+    require_editable_onboarding(row)
     if any(
-        status in {"UPLOADED", "ACCEPTED", "COMPLETED"}
-        and (row.item_status or {}).get(item) != status
+        (row.item_status or {}).get(item) != status
         for item, status in data.item_status.items()
     ):
-        raise HTTPException(422, "Document completion is recorded by an upload or HR review")
-    row.candidate_data = {**(row.candidate_data or {}), **data.candidate_data}
-    row.item_status = {**(row.item_status or {}), **data.item_status}
+        raise HTTPException(422, "Checklist status is recorded by an upload or HR review")
+    update_onboarding_data(row, data.candidate_data)
     if row.status == "INVITED":
         row.status = "IN_PROGRESS"
     if user.candidate_status in {"OFFER_ACCEPTED", "OFFERED"}:
@@ -660,8 +669,7 @@ def upload_onboarding_document(
     db=Depends(get_db),
 ):
     row = case_for_user(db, case_id, user)
-    if row.status in {"COMPLETED", "CANCELLED"}:
-        raise HTTPException(409, "This onboarding case is closed")
+    require_editable_onboarding(row)
     if not row.employee_id:
         raise HTTPException(409, "HR must start onboarding before documents can be uploaded")
     try:

@@ -5,6 +5,7 @@ their bounded domain tables, while this layer gives the platform one shared
 identity for service discovery, activation, entitlements, and SEO content.
 """
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -57,6 +58,73 @@ CATALOGUE = [
 
 
 SERVICE_RELATIONSHIP_TYPES = {"CONNECTED_TO", "DEPENDS_ON"}
+
+RELATIONSHIP_NOTICE = (
+    "Catalogue relationships describe discovery and declared dependencies only. "
+    "They do not verify operational integration, data exchange, or provider availability."
+)
+ACTIVATION_NOTICE = (
+    "Activation records a service entitlement only. It does not provision a workspace, "
+    "connect providers, execute workflows, or grant domain permissions."
+)
+
+
+class ActivationInput(BaseModel):
+    """Only preferences are accepted; tenant, permission and billing scope are server-owned."""
+
+    model_config = ConfigDict(extra="forbid")
+    region: str | None = Field(
+        default=None, min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$",
+        description="Optional two-letter region preference; does not configure statutory rules or providers.",
+    )
+
+    @field_validator("region")
+    @classmethod
+    def normalize_region(cls, value):
+        return value.upper() if value else value
+
+
+def _availability(summary, gap, *screens, api_only=False):
+    return {
+        "status": "PARTIAL_UI" if screens else "API_ONLY" if api_only else "CATALOGUE_ONLY",
+        "summary": summary,
+        "gap": gap,
+        "screens": [{"label": label, "path": path} for label, path in screens],
+    }
+
+
+# Explicit inventory of implemented React screens and bounded APIs, independent
+# of the seeded capability graph. Keep this evidence list in sync with routes.
+# HR tabs currently use local state, so links open /hr rather than invented URLs.
+MODULE_AVAILABILITY = {
+    "M01": _availability("Jobs, applications, company hiring and agency recruitment screens.", "The full catalogue scope, including external background verification, is not implemented by activation.", ("Jobs", "/jobs"), ("Company hiring", "/company"), ("Agency recruitment", "/agency")),
+    "M02": _availability("Employee project allocations, transfers and release records in HR.", "No complete staffing deployment, bench, forecasting or redeployment workspace.", ("HR workspace — People", "/hr")),
+    "M03": _availability("Employee records, organisation, documents, approvals, exits and self-service.", "The full lifecycle capability list is broader than these screens.", ("HR workspace — People", "/hr"), ("Employee self-service", "/people/self-service")),
+    "M04": _availability("Salary structures, payroll calculation, review and exports.", "Payment-provider execution and the full payroll catalogue scope are not supplied by activation.", ("HR workspace — Salary & payroll", "/hr")),
+    "M05": _availability("Statutory configuration, law details, locations, holidays, compliance reviews and PF batches/downloads.", "No verified government portal filing integration; coverage remains bounded to implemented rules and records.", ("HR workspace — Compliance", "/hr"), ("HR workspace — Salary & payroll", "/hr")),
+    "M06": _availability("Register and upload-template configuration, payroll register and report catalogue screens; statutory preview/export APIs.", "No complete register mapping, approval and reprocessing UI for every declared register.", ("HR workspace — Compliance", "/hr"), ("HR workspace — Salary & payroll", "/hr"), ("HR workspace — Reports", "/hr")),
+    "M07": _availability("Vendor audit register with vendor creation, review, finalization, activities and comments.", "No complete contractor workforce, vendor invoicing or payment workspace.", ("HR workspace — Audit", "/hr")),
+    "M08": _availability("Vendor review, audit activities, decisions, comments and finalization; separate HR audit logs.", "No complete audit planning, scheduling, CAPA and re-audit workspace for every audit type.", ("HR workspace — Audit", "/hr")),
+    "M09": _availability("Company profiles, hiring and agency client contracts.", "No complete corporate account profitability, establishment and service-delivery workspace.", ("Company workspace", "/company"), ("Companies", "/companies")),
+    "M10": _availability("Agency members, assignments, submissions, placements, contracts and invoices.", "Catalogue activation does not verify payment-provider settlement.", ("Agency workspace", "/agency")),
+    "M11": _availability("Catalogue definition.", "No GCC feasibility, setup or BOT transition workspace."),
+    "M12": _availability("Catalogue definition; general recruitment exists separately.", "No dedicated mobility, visa, immigration or expatriate operations workspace."),
+    "M13": _availability("Catalogue definition; hiring assessments exist separately.", "No course delivery, learning paths or training certification workspace."),
+    "M14": _availability("Catalogue definition.", "No apprenticeship agreements, stipend or government reimbursement workspace."),
+    "M15": _availability("Attendance import, shifts, time tracking, self-service clocking, leave policies and requests.", "No verified biometric/device, GPS or geofencing integration.", ("HR workspace — Attendance & leave", "/hr"), ("Employee self-service", "/people/self-service")),
+    "M16": _availability("Performance cycles and employee reviews.", "No complete OKR, succession planning or talent analytics suite.", ("HR workspace — Performance", "/hr")),
+    "M17": _availability("Employee insurance coverage, family details and local insurance finalization.", "No verified insurer integration or full claims and renewal workspace.", ("HR workspace — People / Benefits", "/hr")),
+    "M18": _availability("Platform subscriptions and invoices, agency billing records and HR purchase orders.", "No general ledger, full accounting suite or verified paid checkout.", ("Billing & subscription", "/billing"), ("Agency invoices", "/agency"), ("HR workspace — People / Purchase orders", "/hr")),
+    "M19": _availability("Employee documents and company/agency contract records.", "No verified e-signature provider or complete legal case management.", ("HR workspace — Documents", "/hr"), ("Company contracts", "/company"), ("Agency contracts", "/agency")),
+    "M20": _availability("Catalogue definition.", "No managed-services project, asset, incident or change-management workspace."),
+    "M21": _availability("Resume, job discovery and application tracking tools.", "No dedicated employer outplacement programme or coaching workflow.", ("Resumes", "/resumes"), ("Applications", "/applications")),
+    "M22": _availability("Catalogue definition.", "No patient enrolment, adherence or clinical programme workspace."),
+    "M23": _availability("Catalogue definition.", "No verified Zoho connector or consulting delivery workspace."),
+    "M24": _availability("Administrative lead capture, follow-up and conversion records.", "No complete opportunity pipeline, quotations or sales forecasting suite.", ("Lead administration", "/admin/leads")),
+    "M25": _availability("Catalogue definition; messaging exists separately.", "No dedicated support ticket, SLA, knowledge base or voice-assistant workspace."),
+    "M26": _availability("Recruitment dashboards, HR workforce reports and platform metrics.", "No unified BI coverage across all 27 modules.", ("Dashboard", "/dashboard"), ("HR workspace — Reports", "/hr"), ("Platform dashboard", "/admin/platform")),
+    "M27": _availability("Bounded job automation, schedules and workflow inspection.", "No autonomous execution of every catalogue service; provider availability is separately controlled.", ("Automation", "/automation"), ("Schedules", "/scheduler"), ("Workflow governance", "/admin/platform/workflows")),
+}
 
 
 def _relationship_values(source, target, relationship_type, *, rationale, metadata=None):
@@ -256,8 +324,8 @@ def seed_service_catalogue(db: Session) -> dict:
                     source,
                     target,
                     "CONNECTED_TO",
-                    rationale="Every Candidora service participates in the shared customer, workflow, data, and analytics fabric.",
-                    metadata={"graph_scope": "enterprise", "bidirectional": True},
+                    rationale="Related service in the enterprise discovery catalogue; no operational integration is asserted.",
+                    metadata={"graph_scope": "catalogue", "bidirectional": True, "semantics": "DISCOVERY_ONLY"},
                 )
             )
 
@@ -272,8 +340,8 @@ def seed_service_catalogue(db: Session) -> dict:
                     source,
                     target,
                     "DEPENDS_ON",
-                    rationale=f"{source.name} requires governed capabilities from {target.name}.",
-                    metadata={"dependency_key": dependency},
+                    rationale=f"{source.name} declares {target.name} as a design dependency; execution is not verified.",
+                    metadata={"dependency_key": dependency, "semantics": "DECLARED_DEPENDENCY"},
                 )
             )
 
@@ -315,6 +383,12 @@ def service_projection(row: m.ServiceCatalogueItem, *, children=None):
         "renewal_rules": row.renewal_rules or {},
         "status": row.status,
         "sort_order": row.sort_order,
+        "capability_scope": "CATALOGUE_DEFINITION",
+        "activation_notice": ACTIVATION_NOTICE,
+        "activation_input_schema": ActivationInput.model_json_schema(),
+        "availability": MODULE_AVAILABILITY.get(row.module_code, _availability(
+            "Catalogue definition.", "Operational availability has not been inventoried."
+        )),
     }
     if children is not None:
         result["children"] = children

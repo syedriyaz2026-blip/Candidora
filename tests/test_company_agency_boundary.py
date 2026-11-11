@@ -89,9 +89,16 @@ def test_company_job_share_requires_contract_and_agency_acceptance(client, db):
 
     client.post("/api/auth/logout")
     _login(client, agency_owner.email, "Boundary-agency-password-31415!")
+    invitations = client.get("/api/agency/job-shares")
+    assert invitations.status_code == 200, invitations.text
+    assert [(item["id"], item["status"]) for item in invitations.json()["items"]] == [(share.json()["id"], "PENDING")]
     accepted = client.post(f"/api/agency/job-shares/{share.json()['id']}/accept")
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["status"] == "ACTIVE"
+    contract.start_date = m.utcnow() + timedelta(days=1)
+    db.commit()
+    assert client.get("/api/agency/job-shares").json()["items"] == []
+    assert client.get("/api/agency/jobs").json()["items"] == []
 
 
 def test_agency_submission_requires_candidate_consent_and_preserves_company_ownership(client, db, user, role):

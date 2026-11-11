@@ -74,6 +74,22 @@ def test_assessment_mutations_are_scoped_and_generation_is_durable(client, db, u
     role = db.scalars(select(m.UniversalJobRole)).first()
     subject = db.scalars(select(m.UniversalSubject)).first()
     assert role and subject
+    question_type = db.scalars(select(m.QuestionType)).first()
+    question_input = {
+        "role_id": role.id, "subject_id": subject.id, "question_type_id": question_type.id,
+        "difficulty_code": "MODERATE", "experience_level_code": "mid_level",
+        "prompt": "Explain how you would validate the requirements for this role.",
+        "reference_answer": "Review requirements with stakeholders and verify acceptance criteria.",
+    }
+    created = client.post("/api/assessments/question-bank", json=question_input)
+    assert created.status_code == 201, created.text
+    assert created.json()["experience_level_code"] == "MID_LEVEL"
+    assert created.json()["status"] == "PENDING_VALIDATION"
+    assert client.post("/api/assessments/question-bank", json=question_input).status_code == 409
+    question_id = created.json()["id"]
+    approved = client.post(f"/api/assessments/question-bank/{question_id}/validate", json={"status": "APPROVED"})
+    assert approved.status_code == 200, approved.text
+    assert db.scalar(select(m.QuestionVersion).where(m.QuestionVersion.question_id == question_id)) is not None
     queued = client.post(
         "/api/assessments/generation-jobs",
         json={

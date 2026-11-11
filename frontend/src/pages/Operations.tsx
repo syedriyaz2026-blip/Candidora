@@ -30,7 +30,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { adminApi, api, date, send, workflowDefinitionPayload } from "../api";
+import { adminApi, api, date, hasAnyPermission, send, workflowDefinitionPayload } from "../api";
+import { canOpenWorkspacePath } from "../access";
 import type { Row } from "../api";
 import {
   Badge,
@@ -1400,6 +1401,7 @@ const MailIcon = Send;
 export function Admin() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useApp();
   const { act, busy } = useAction();
   const routeTab = location.pathname.split("/")[2];
   const [tab, setTab] = useState(routeTab || "users");
@@ -1455,7 +1457,7 @@ export function Admin() {
         title="Platform Administration"
         description="Manage users, organizations, agencies, CRM leads, workflows, and view audit logs."
       >
-        {tab === "workflows" && (
+        {tab === "workflows" && hasAnyPermission(user, ["workflows.manage"]) && (
           <Button onClick={() => setEditingWorkflow({ id: "", name: "", trigger: "application_created", steps: [], policy: {} })}>
             <Plus size={16} /> Create Workflow
           </Button>
@@ -1465,7 +1467,7 @@ export function Admin() {
         </Button>
       </PageHeader>
       <div className="tabs">
-        {["users", "organizations", "agencies", "leads", "audit-logs", "workflows"].map((v) => (
+        {["users", "organizations", "agencies", "leads", "audit-logs", "workflows"].filter(v => canOpenWorkspacePath(user, `/admin/${v}`)).map((v) => (
           <button
             key={v}
             className={tab === v ? "active capitalize" : "capitalize"}
@@ -1511,7 +1513,7 @@ export function Admin() {
                           <td>
                             <div className="inline-actions">
                               <Button variant="ghost" onClick={() => navigate(`/admin/users/${row.id}`)}>View</Button>
-                              {!row.active && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.updateUser(row.id, { active: true }); usersQuery.reload(); }, "User reactivated")}>Activate</Button>}
+                              {!row.active && hasAnyPermission(user, ["users.update"]) && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.updateUser(row.id, { active: true }); usersQuery.reload(); }, "User reactivated")}>Activate</Button>}
                             </div>
                           </td>
                         </>
@@ -1538,8 +1540,9 @@ export function Admin() {
                           <td>{date(row.created_at, true)}</td>
                           <td>
                             <div className="inline-actions">
-                              {!(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "VERIFIED", verification_info: {} }); agenciesQuery.reload(); }, "Agency approved")}>Approve</Button>}
-                              {row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "SUSPENDED", verification_info: {} }); agenciesQuery.reload(); }, "Agency suspended")}>Suspend</Button>}
+                              <Button variant="ghost" onClick={() => navigate(`/admin/agencies/${row.id}`)}>View</Button>
+                              {hasAnyPermission(user, ["agencies.verify"]) && !(["APPROVED", "VERIFIED"].includes(row.status)) && <Button busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "VERIFIED", verification_info: row.verification_info || {} }); agenciesQuery.reload(); }, "Agency approved")}>Approve</Button>}
+                              {hasAnyPermission(user, ["agencies.verify"]) && row.status !== "SUSPENDED" && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.verifyAgency(row.id, { status: "SUSPENDED", verification_info: row.verification_info || {} }); agenciesQuery.reload(); }, "Agency suspended")}>Suspend</Button>}
                             </div>
                           </td>
                         </>
@@ -1563,10 +1566,10 @@ export function Admin() {
                           <td>{date(row.created_at, true)}</td>
                           <td>
                             <div className="inline-actions">
-                              <Button variant="ghost" onClick={() => handleEditWorkflow(row)}>Edit</Button>
-                              <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.decideWorkflow(row.id, row.status === "ACTIVE" ? "PAUSE" : "ACTIVATE"); workflowsQuery.reload(); }, row.status === "ACTIVE" ? "Workflow paused" : "Workflow activated")}>
+                              {hasAnyPermission(user, ["workflows.manage"]) && <Button variant="ghost" onClick={() => handleEditWorkflow(row)}>Edit</Button>}
+                              {hasAnyPermission(user, ["workflows.manage"]) && <Button variant="secondary" busy={busy} onClick={() => act(async () => { await adminApi.decideWorkflow(row.id, row.status === "ACTIVE" ? "PAUSE" : "ACTIVATE"); workflowsQuery.reload(); }, row.status === "ACTIVE" ? "Workflow paused" : "Workflow activated")}>
                                 {row.status === "ACTIVE" ? "Pause" : "Activate"}
-                              </Button>
+                              </Button>}
                             </div>
                           </td>
                         </>

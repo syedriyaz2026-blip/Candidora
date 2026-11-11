@@ -1,5 +1,3 @@
-import html as html_module
-import re
 import secrets
 import time
 from datetime import datetime
@@ -29,6 +27,7 @@ from backend.rbac import (
     set_admin_scope,
     user_has_role,
 )
+from backend.reporting import text_pdf
 from backend.security import (
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
@@ -53,6 +52,7 @@ PRIVILEGED_ROLES = {
     "security_admin",
     "billing_admin",
     "support_admin",
+    "assessment_admin",
 }
 PLATFORM_ADMIN_ROLES = PRIVILEGED_ROLES
 COMPANY_ROLES = {"company_admin", "hr_admin", "manager", "employee", "company_user"}
@@ -182,41 +182,13 @@ def issue_password_recovery_links(data: dict, user=Depends(admin_user), db=Depen
     return {"items": issued, "local_only": True, "plaintext_passwords": False}
 
 
-def _text_pdf(text: str) -> bytes:
-    """Create a small valid PDF without a network/browser dependency."""
-    lines = [
-        html_module.unescape(re.sub(r"<[^>]+>", " ", text))
-        .replace("\\", "\\\\")
-        .replace("(", "\\(")
-        .replace(")", "\\)")
-    ]
-    stream = "BT /F1 16 Tf 48 760 Td (" + lines[0][:180] + ") Tj ET"
-    objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
-        f"<< /Length {len(stream.encode())} >>\nstream\n{stream}\nendstream",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ]
-    output = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for index, obj in enumerate(objects, 1):
-        offsets.append(len(output))
-        output.extend(f"{index} 0 obj\n{obj}\nendobj\n".encode())
-    start = len(output)
-    output.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
-    output.extend("".join(f"{offset:010d} 00000 n \n" for offset in offsets[1:]).encode())
-    output.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode())
-    return bytes(output)
-
-
 @router.post("/reports/html-to-pdf")
 def generate_html_to_pdf(data: dict, user=Depends(admin_user)):
     content = str(data.get("html") or "")
     if not content.strip():
         raise HTTPException(400, "html is required")
     return Response(
-        content=_text_pdf(content),
+        content=text_pdf(content, html=True),
         media_type="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="report.pdf"'},
     )
@@ -808,6 +780,14 @@ def list_agencies(
     ).all()
 
     return {"items": [public(a) for a in agencies], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/agencies/{agency_id}")
+def get_agency(agency_id: str, user=Depends(require_permission("agencies.read")), db=Depends(get_db)):
+    agency = db.get(m.Agency, agency_id)
+    if not agency or not can_access_agency(db, user.id, agency_id):
+        raise HTTPException(404, "Agency not found")
+    return public(agency)
 
 
 @router.post("/agencies", status_code=201)

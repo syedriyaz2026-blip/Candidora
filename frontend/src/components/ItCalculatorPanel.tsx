@@ -10,6 +10,7 @@ export function ItCalculatorPanel({ visible }: { visible: boolean }) {
   const [result, setResult] = useState<Result | null>(null);
   const [taxResult, setTaxResult] = useState<TaxResult | null>(null);
   const [taxForm, setTaxForm] = useState({ annual_income: "1200000", deductions: "150000" });
+  const [slabs, setSlabs] = useState("");
   const [error, setError] = useState("");
   const [componentItems, setComponentItems] = useState<{ description: string; tooltip: string; category: string; amount: string }[]>([]);
   const { act } = useAction();
@@ -26,11 +27,13 @@ export function ItCalculatorPanel({ visible }: { visible: boolean }) {
     </form>
     {error && <p className="error">{error}</p>}
     {result && <div className="list-row"><span>Exempt HRA: <strong>{result.exempt_hra.toFixed(2)}</strong></span><span>Taxable HRA: <strong>{result.taxable_hra.toFixed(2)}</strong></span></div>}
-    <form className="inline-actions" onSubmit={async (event) => { event.preventDefault(); setError(""); try { const value = await api<TaxResult>("/statutory/it/income-tax-calculate", { method: "POST", body: JSON.stringify({ annual_income: Number(taxForm.annual_income), deductions: Number(taxForm.deductions) }) }); setTaxResult(value); } catch (e) { setError(e instanceof Error ? e.message : "Tax calculation failed"); } }}>
+    <form className="inline-actions" onSubmit={async (event) => { event.preventDefault(); setError(""); setTaxResult(null); try { const value = await api<TaxResult>("/statutory/it/income-tax-calculate", { method: "POST", body: JSON.stringify({ annual_income: Number(taxForm.annual_income), deductions: Number(taxForm.deductions), ...(slabs.trim() ? { slabs: JSON.parse(slabs) } : {}) }) }); setTaxResult(value); } catch (e) { setError(e instanceof Error ? e.message : "Tax calculation failed"); } }}>
       <input aria-label="Annual income" type="number" min="0" value={taxForm.annual_income} onChange={(e) => setTaxForm({ ...taxForm, annual_income: e.target.value })} />
       <input aria-label="Annual deductions" type="number" min="0" value={taxForm.deductions} onChange={(e) => setTaxForm({ ...taxForm, deductions: e.target.value })} />
       <Button type="submit">Estimate annual tax</Button>
+      <label>Custom tax slabs<textarea aria-label="Custom tax slabs JSON" placeholder='[{"upto":500000,"rate":0},{"upto":null,"rate":0.1}]' value={slabs} onChange={(event) => setSlabs(event.target.value)} /></label>
     </form>
+    <p>This is a local slab estimate. Supply the applicable approved slabs, or leave blank to use the existing application defaults. It does not include a verified tax filing or automatically update payroll withholding.</p>
     {taxResult && <div className="list-row"><span>Taxable income: <strong>{taxResult.taxable_income.toFixed(2)}</strong></span><span>Estimated tax: <strong>{taxResult.estimated_tax.toFixed(2)}</strong></span></div>}
     <div className="list-row"><span><strong>IT components</strong></span><Button variant="ghost" onClick={() => act(async () => { const value = await api<{ items: typeof componentItems }>("/statutory/it/components", { method: "POST", body: JSON.stringify([]) }); setComponentItems(value.items); }, "IT components loaded")}>Load components</Button></div>
     {componentItems.map((row) => <div className="list-row" key={row.category}><span>{row.description}</span><small>{row.tooltip || "Configured local component"}</small></div>)}

@@ -116,38 +116,16 @@ def delete_plan(
 
 
 def _get_subscriber_info(user, db):
-    """Get subscriber type and ID based on user's role and context."""
-    # Check if user is agency member
-    from backend.rbac import user_has_role
+    """Use the same subscriber boundary as catalogue activation.
 
-    if (
-        (
-            user_has_role(db, user.id, "agency_user")
-            or user_has_role(db, user.id, "agency_admin")
-            or user_has_role(db, user.id, "agency_recruiter")
-        )
-        or user_has_role(db, user.id, "admin")
-        or user_has_role(db, user.id, "super_admin")
-    ):
-        agency_member = db.scalar(
-            select(m.AgencyMember)
-            .where(
-                m.AgencyMember.user_id == user.id,
-                m.AgencyMember.active.is_(True),
-            )
-            .order_by(m.AgencyMember.created_at, m.AgencyMember.id)
-        )
-        if agency_member:
-            return "agency", agency_member.agency_id
+    Active, non-null agency membership wins, followed by agency ownership.
+    An agency actor without either cannot fall back to a personal subscription.
+    Organisation context is retained even when suspended; validity and billing
+    management authorization remain the responsibility of their existing gates.
+    """
+    from backend.api.service_catalogue import _subscriber_for_user
 
-    # Check if user belongs to organization
-    if user.organization_id:
-        org = db.get(m.Organization, user.organization_id)
-        if org and org.status in {"ACTIVE", "APPROVED", "VERIFIED"}:
-            return "organization", org.id
-
-    # Default to user-level subscription
-    return "user", user.id
+    return _subscriber_for_user(db, user)
 
 
 @router.get("/subscription")
@@ -157,6 +135,11 @@ def get_subscription(
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
     status = SubscriptionService.get_subscription_status(db, subscriber_type, subscriber_id)
+    try:
+        _require_subscription_management(user, db, subscriber_type, subscriber_id)
+        status["can_manage"] = True
+    except HTTPException:
+        status["can_manage"] = False
     return status
 
 
@@ -247,6 +230,7 @@ def list_invoices(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
 
     query = select(m.Invoice).where(
         m.Invoice.subscriber_type == subscriber_type,
@@ -270,6 +254,7 @@ def get_invoice(
     db=Depends(get_db),
 ):
     subscriber_type, subscriber_id = _get_subscriber_info(user, db)
+    _require_subscription_management(user, db, subscriber_type, subscriber_id)
 
     invoice = db.get(m.Invoice, invoice_id)
     if not invoice or invoice.subscriber_type != subscriber_type or invoice.subscriber_id != subscriber_id:
@@ -322,7 +307,10 @@ def get_usage(
         )
         return {"usage": {}, "limits": free_plan.limits if free_plan else {}}
 
-    usage = db.scalars(select(m.UsageRecord).where(m.UsageRecord.subscription_id == subscription.id)).all()
+    usage = db.scalars(select(m.UsageRecord).where(
+        m.UsageRecord.subscription_id == subscription.id,
+        m.UsageRecord.period == m.utcnow().strftime("%Y-%m"),
+    )).all()
 
     return {
         "usage": {u.metric: {"used": u.used, "limit": u.limit} for u in usage},

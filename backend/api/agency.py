@@ -252,8 +252,8 @@ def public_job(job_id: str, db=Depends(get_db)):
 
 @router.get("/agency/profile")
 def agency_profile(user=Depends(agency_user), db=Depends(get_db)):
-    agency, _ = current_agency(db, user)
-    return public(agency) | {"verification_status": agency.status}
+    agency, membership = current_agency(db, user)
+    return public(agency) | {"verification_status": agency.status, "membership_role": membership.role}
 
 
 @router.put("/agency/profile")
@@ -408,7 +408,15 @@ def agency_job_shares(user=Depends(agency_user), db=Depends(get_db)):
     result = []
     for share in rows:
         job = db.get(m.Job, share.job_id)
-        if not job or not agency_job_has_active_contract(db, job, agency.id):
+        # Pending invitations must be visible before acceptance; the ordinary
+        # job-access predicate intentionally requires an ACTIVE share.
+        contract = db.get(m.ClientContract, share.contract_id)
+        now = m.utcnow()
+        if (not job or not contract or contract.status != "ACTIVE"
+                or contract.agency_id != agency.id
+                or contract.client_organization_id != job.organization_id
+                or contract.start_date > now
+                or (contract.end_date and contract.end_date <= now)):
             continue
         result.append(
             {
@@ -445,6 +453,7 @@ def accept_agency_job_share(share_id: str, user=Depends(agency_user), db=Depends
                 m.ClientContract.client_organization_id == share.organization_id,
                 m.ClientContract.agency_id == agency.id,
                 m.ClientContract.status == "ACTIVE",
+                m.ClientContract.start_date <= m.utcnow(),
                 (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
             )
         )
@@ -1645,6 +1654,8 @@ def sync_agency_interview_calendar(
         )
     except Exception:
         raise HTTPException(502, "Calendar provider could not accept this event") from None
+    if not isinstance(result, dict) or not result.get("id"):
+        raise HTTPException(502, "Calendar provider returned no event confirmation")
     session.evidence = {
         **session.evidence,
         "calendar_sync": {"provider": data.provider, "event_id": result.get("id", "")},

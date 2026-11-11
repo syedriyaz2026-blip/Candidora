@@ -12,10 +12,10 @@ from sqlalchemy import case, func, select
 
 from backend import models as m
 from backend import schemas as s
-from backend.api.admin import _text_pdf
 from backend.assessment_engine import VALID_QUESTION_STATUSES, normalize
 from backend.db import get_db
 from backend.rbac import user_has_permission, user_has_role
+from backend.reporting import text_pdf
 from backend.security import agency_membership, audit, current_user, public, require_any_permission
 
 router = APIRouter(prefix="/api/assessments", tags=["Assessments"])
@@ -133,10 +133,10 @@ def create_question(data: s.AssessmentQuestionInput, user=Depends(assessment_man
         raise HTTPException(409, "An identical question already exists")
     if db.scalar(select(m.QuestionBank.id).where(m.QuestionBank.semantic_fingerprint == semantic_fingerprint)):
         raise HTTPException(409, "A semantically identical question already exists")
+    values = data.model_dump()
+    values.update(difficulty_code=data.difficulty_code.upper(), experience_level_code=data.experience_level_code.upper())
     row = m.QuestionBank(
-        **data.model_dump(),
-        difficulty_code=data.difficulty_code.upper(),
-        experience_level_code=data.experience_level_code.upper(),
+        **values,
         fingerprint=fingerprint,
         semantic_fingerprint=semantic_fingerprint,
         status="PENDING_VALIDATION",
@@ -339,7 +339,10 @@ def review_assessment(session_id: str, user=Depends(current_user), db=Depends(ge
             }
             for assignment in assignments
         ],
-        "scores": [public(row) for row in scores],
+        "scores": [
+            public(row) | ({"score": None, "percentage": None} if row.evaluator == "pending" else {})
+            for row in scores
+        ],
         "proctoring": {
             "session": public(proctoring) if proctoring else None,
             "incidents": [public(row) for row in incidents],
@@ -355,7 +358,7 @@ def download_assessment_report(session_id: str, user=Depends(current_user), db=D
     summary = json.dumps(payload, indent=2, default=str)
     content = f"Candidora assessment report\nSession: {session.get('id')}\nStatus: {session.get('status')}\n\n{summary}"
     return Response(
-        content=_text_pdf(content),
+        content=text_pdf(content),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="assessment-{session_id}.pdf"'},
     )

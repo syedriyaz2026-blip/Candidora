@@ -88,6 +88,8 @@ import { PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
 import { OneTimeStatutoryPanel } from "../components/OneTimeStatutoryPanel";
 import { PayrollPropertyActionPanel } from "../components/PayrollPropertyActionPanel";
 import { EmployeeReleaseWorkflowPanel } from "../components/EmployeeReleaseWorkflowPanel";
+import { SelfServiceWorkforcePanel } from "../components/SelfServiceWorkforcePanel";
+import { AttendanceRegularizationPanel } from "../components/AttendanceRegularizationPanel";
 
 type OrgData = {
   organization: Row | null;
@@ -1987,6 +1989,7 @@ export function HRWorkspace() {
       <ItDeclarationPanel visible={tab === "payroll"} />
       <ItProofReviewPanel visible={tab === "payroll"} />
       <SelfServiceSummary visible={tab === "self"} />
+      <SelfServiceWorkforcePanel visible={tab === "self"} key={JSON.stringify(self.data)} onSaved={self.reload} />
       <SelfServiceClockPanel visible={tab === "self"} />
       <SelfServiceOverviewPanel visible={tab === "self"} />
       <SelfServiceTeamOverviewPanel visible={tab === "self"} />
@@ -2040,6 +2043,7 @@ export function HRWorkspace() {
       />
       <ProhanceAttendancePanel visible={tab === "leave"} />
       <AttendanceShiftPanel visible={tab === "leave"} employees={employees} />
+      <AttendanceRegularizationPanel visible={tab === "leave"} employees={employees} onReview={() => setTab("approvals")} />
       <LeaveGrantPanel visible={tab === "leave"} employees={employees} policies={policies.data?.items || []} />
       <LeaveEncashmentPanel visible={tab === "leave"} employees={employees} policies={policies.data?.items || []} />
       <SelfServiceSettlement visible={tab === "self"} />

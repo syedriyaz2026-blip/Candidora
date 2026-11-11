@@ -172,15 +172,27 @@ def test_contract_versions_assignments_pipeline_invoices_and_context_messages(cl
         json={"action": "SEND"},
     )
     assert sent.status_code == 200, sent.text
+    reset_invoice = client.post(f"/api/agency/placements/{placement_id}/update", json={"action": "MARK_INVOICE_READY"})
+    assert reset_invoice.status_code == 409, reset_invoice.text
+    assert client.get("/api/agency/placements").json()["items"][0]["invoice_status"] == "SENT"
     metrics = client.get("/api/agency/metrics?days=30")
     assert metrics.status_code == 200 and metrics.json()["quality_score"] == 88
 
     login(client, company_user.email, company_password)
+    unpaid_refund = client.post(f"/api/company/agency-invoices/{invoice.json()['id']}/action", json={"action": "REFUND"})
+    assert unpaid_refund.status_code == 409, unpaid_refund.text
     paid = client.post(
         f"/api/company/agency-invoices/{invoice.json()['id']}/action",
         json={"action": "MARK_PAID", "provider": "manual", "provider_invoice_id": "receipt-1"},
     )
     assert paid.status_code == 200, paid.text
+    company_applications = client.get("/api/company/applications").json()
+    application_view = next(item for item in company_applications if item["id"] == application_id)
+    assert application_view["placement"]["invoice_status"] == "PAID"
+    assert application_view["submission"]["id"] == placement.json()["submission"]["id"]
+    assert "recruiter_notes" not in application_view["submission"]
+    assert application_view["candidate_name"] == user["name"]
+    assert application_view["job_title"] == job.title
 
     message = client.post(
         "/api/messages",

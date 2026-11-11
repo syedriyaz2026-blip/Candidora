@@ -30,6 +30,7 @@ import {
   FileCheck2,
   Globe2,
   LayoutDashboard,
+  Layers3,
   Link2,
   LogOut,
   Mail,
@@ -47,8 +48,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, hasAnyPermission, send, setCsrf } from "./api";
+import { api, send, setCsrf } from "./api";
 import type { User } from "./api";
+const LeadCRM = lazy(() => import("./pages/LeadCRM").then(m => ({ default: m.LeadCRM })));
+const ServiceCatalogue = lazy(() => import("./pages/ServiceCatalogue").then(m => ({ default: m.ServiceCatalogue })));
+const AdminRecordDetails = lazy(() => import("./pages/AdminRecordDetails").then(m => ({ default: m.AdminRecordDetails })));
+import { canOpenWorkspacePath, isPlatformOperator, workspacePath } from "./access";
 import { AppContext, Button, Field } from "./ui";
 import { WebSocketProvider } from "./context/WebSocketContext";
 import { MarketingSite, PublicJobDetail, PublicJobs, PublicNotFound, isMarketingPath, marketingPathToKey } from "./pages/Marketing";
@@ -432,7 +437,7 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
   const isAgency = !isAdminUser && isAgencyUser(user);
   const isEmployeeAccount = hasRole(user, "employee");
 
-  const allItems = isEmployeeAccount
+  const roleItems = isEmployeeAccount
     ? employeeItems
     : isAgency
       ? [...agencyItems, ...baseItems.filter((item) => ["/profile", "/notifications"].includes(item.path))]
@@ -442,7 +447,12 @@ function CommandPalette({ onClose, user }: { onClose: () => void; user: User }) 
             ...adminItems,
             ...(isSuperAdminUser ? [systemHealthItem] : []),
           ]
-        : baseItems;
+        : isPlatformOperator(user)
+          ? [{ label: "Platform control center", hint: "Your administration modules", path: "/admin/platform", icon: ShieldCheck }, ...adminItems, systemHealthItem]
+          : isCompanyUser(user)
+            ? [{ label: "Hiring workspace", hint: "Company hiring", path: "/company", icon: Building2 }, { label: "HR workspace", hint: "People and approvals", path: "/hr", icon: UsersRound }, { label: "My employee workspace", hint: "Self-service", path: "/people/self-service", icon: UserRound }]
+            : baseItems;
+  const allItems = [...roleItems, { label: "Service catalogue", hint: "Explore available services", path: "/service-catalog", icon: Layers3 }, { label: "Account settings", hint: "Security and preferences", path: "/settings", icon: Settings2 }].filter(item => canOpenWorkspacePath(user, item.path));
 
   const filtered = allItems.filter((item) =>
     `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
@@ -541,17 +551,14 @@ function RoleGate({ user, allowed, children }: { user: User; allowed: Array<"sup
     if (isAgencyUser(user)) return <Navigate to="/agency" replace />;
     if (isAdmin(user)) return <Navigate to="/admin" replace />;
     if (hasRole(user, "assessment_admin")) return <Navigate to="/admin/platform" replace />;
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={workspacePath(user)} replace />;
   }
   return <>{children}</>;
 }
 
-function workspacePath(user: User) {
-  if (isAdmin(user)) return "/admin";
-  if (hasRole(user, "assessment_admin")) return "/admin/platform";
-  if (isAgencyUser(user)) return "/agency";
-  if (hasRole(user, "employee")) return "/people/self-service";
-  return "/dashboard";
+function PermissionGate({ user, path, children }: { user: User; path: string; children: ReactNode }) {
+  if (!canOpenWorkspacePath(user, path)) return <section className="panel" role="status"><h1>Access unavailable</h1><p>Your role does not have access to this workspace.</p><NavLink to={workspacePath(user)}>Return to your workspace</NavLink></section>;
+  return <>{children}</>;
 }
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -669,7 +676,7 @@ export default function App() {
     "/login", "/reset-password", "/verify-email", "/dashboard", "/candidate", "/roles", "/applications",
     "/messages", "/profile", "/resumes", "/sources", "/connections", "/billing", "/contacts", "/emails",
     "/email-templates", "/answer-bank", "/scheduler", "/automation", "/companies", "/notifications", "/agency",
-    "/company", "/hr", "/people", "/settings", "/admin", "/system-health",
+    "/company", "/hr", "/people", "/settings", "/admin", "/system-health", "/service-catalog",
   ].some((prefix) => location.pathname === prefix || location.pathname.startsWith(prefix + "/"));
   if (!user && !knownPrivatePath) return <PublicNotFound />;
   if (!user)
@@ -683,12 +690,13 @@ export default function App() {
     );
   const isSuperAdminUser = isSuperAdmin(user);
   const isAdminUser = isAdmin(user);
-  const isPlatformAdminUser = hasAnyPermission(user, ["operations.read", "security.read", "billing.read", "assessment.read"]);
+  const isPlatformAdminUser = isPlatformOperator(user);
   const isCompany = isCompanyUser(user);
   const isAgency = isAgencyUser(user);
-  const isEmployeeAccount = hasRole(user, "employee") && user.candidate_status === "EMPLOYEE";
+  const isEmployeeAccount = hasRole(user, "employee");
+  const isManager = hasRole(user, "manager");
 
-  const visibleNavigation = isSuperAdminUser
+  const roleNavigation = isSuperAdminUser
     ? [
         { section: "PLATFORM", items: [["/admin", "Super Admin", ShieldCheck], ["/system-health", "System health", Activity]] as const },
         { section: "ADMIN", items: [["/admin/users", "User Management", UsersRound], ["/admin/organizations", "Organizations", Building2], ["/admin/agencies", "Agencies", BriefcaseBusiness], ["/admin/leads", "CRM Leads", UsersRound], ["/admin/audit-logs", "Audit Logs", FileText]] as const },
@@ -703,14 +711,17 @@ export default function App() {
     : isAgency
     ? [
         { section: "AGENCY", items: [["/agency", "Agency workspace", Building2], ["/agency/jobs", "Jobs", BriefcaseBusiness], ["/agency/applications", "Applications", UsersRound]] as const },
-        { section: "WORKSPACE", items: [["/dashboard", "Overview", LayoutDashboard], ["/jobs", "Discover jobs", Search], ["/applications", "Applications", BriefcaseBusiness]] as const },
+        { section: "ACCOUNT", items: [["/billing", "Subscription & invoices", FileText], ["/notifications", "Notifications", Bell], ["/settings", "Settings", Settings2]] as const },
       ]
     : isEmployeeAccount
     ? [{ section: "EMPLOYEE", items: [["/people/self-service", "My employee workspace", UsersRound], ["/profile", "My profile", UserRound], ["/notifications", "Notifications", Bell]] as const }, { section: "CANDIDATE JOURNEY", items: [["/candidate", "Candidate history", CheckCircle2], ["/candidate/privacy", "Privacy & sharing", ShieldCheck]] as const }]
+    : isManager
+    ? [{ section: "TEAM", items: [["/hr", "Team approvals", UsersRound], ["/people/self-service", "My employee workspace", UserRound], ["/notifications", "Notifications", Bell], ["/settings", "Settings", Settings2]] as const }]
     : isCompany
     ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound], ["/hr", "HR command center", UsersRound]] as const }, ...navigation]
     : hasRole(user, "employee") ? [...candidateNavigation, { section: "EMPLOYEE", items: [["/people/self-service", "Onboarding workspace", UsersRound]] as const }] : candidateNavigation;
 
+  const visibleNavigation = [...roleNavigation, { section: "SERVICES", items: [["/service-catalog", "Service catalogue", Layers3]] as const }].map(group => ({ ...group, items: group.items.filter(([path]) => canOpenWorkspacePath(user, path)) })).filter(group => group.items.length);
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
   const title = allNav.reduce(
     (current, [path, name]) =>
@@ -743,7 +754,7 @@ export default function App() {
             />
           )}
           <aside className={`sidebar ${mobile ? "open" : ""}`}>
-          <NavLink to="/dashboard" className="brand">
+          <NavLink to={workspacePath(user)} className="brand">
             <span className="brand-symbol">
               <Zap size={21} fill="currentColor" />
             </span>
@@ -752,8 +763,8 @@ export default function App() {
           <div className="workspace-picker">
             <span className="workspace-avatar">{user.name.charAt(0)}</span>
             <div>
-              <strong>Personal workspace</strong>
-              <small>Your career, organized</small>
+              <strong>{isPlatformAdminUser ? "Platform administration" : isAgency ? "Agency workspace" : isCompany ? "Company workspace" : isEmployeeAccount ? "Employee workspace" : "Candidate workspace"}</strong>
+              <small>{user.name}</small>
             </div>
             <ChevronDown size={14} />
           </div>
@@ -782,7 +793,7 @@ export default function App() {
             ))}
           </nav>
           <div className="sidebar-bottom">
-            {!isAdminUser && !isAgency && !isEmployeeAccount && <div className="sidebar-tip">
+            {!isPlatformAdminUser && !isCompany && !isAgency && !isEmployeeAccount && <div className="sidebar-tip">
               <Sparkles size={18} />
               <strong>A search that works for you.</strong>
               <p>
@@ -827,7 +838,7 @@ export default function App() {
                   <Download size={16} /> Install app
                 </button>
               )}
-              {!isEmployeeAccount && <form
+              {!isPlatformAdminUser && !isAgency && !isEmployeeAccount && !isManager && <form
                 className="global-search"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -860,7 +871,7 @@ export default function App() {
                 <Bell size={19} />
               </NavLink>
               <div className="topbar-divider" />
-              <NavLink to="/profile" className="user-avatar" title={user.name}>
+              <NavLink to={isEmployeeAccount || isManager ? "/people/self-service" : isAgency || isPlatformAdminUser ? "/settings" : "/profile"} className="user-avatar" title={user.name}>
                 {user.name
                   .split(" ")
                   .map((v) => v[0])
@@ -898,10 +909,10 @@ export default function App() {
               }
             >
               <Routes>
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/" element={<Navigate to={workspacePath(user)} replace />} />
               <Route
                 path="/login"
-                element={<Navigate to="/dashboard" replace />}
+                element={<Navigate to={workspacePath(user)} replace />}
               />
               <Route path="/dashboard" element={<RoleGate user={user} allowed={["candidate", "company_user", "admin", "super_admin"]}><Dashboard /></RoleGate>} />
               <Route path="/candidate" element={<RoleGate user={user} allowed={["candidate"]}><CandidatePortal /></RoleGate>} />
@@ -915,11 +926,13 @@ export default function App() {
               <Route path="/applications" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
               <Route path="/applications/:id" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><ApplicationDetail /></RoleGate>} />
               <Route path="/messages" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "agency_user", "admin", "super_admin"]}><Messages /></RoleGate>} />
-              <Route path="/profile" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
+              <Route path="/profile" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "admin", "super_admin"]}><Profile /></RoleGate>} />
               <Route path="/resumes" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Resumes /></RoleGate>} />
               <Route path="/sources" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Sources /></RoleGate>} />
               <Route path="/connections" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Connections /></RoleGate>} />
-              <Route path="/billing" element={<RoleGate user={user} allowed={["candidate", "company_user", "admin", "super_admin"]}><Billing /></RoleGate>} />
+              <Route path="/billing" element={<Billing />} />
+              <Route path="/service-catalog" element={<ServiceCatalogue />} />
+              <Route path="/service-catalog/:slug" element={<ServiceCatalogue />} />
               <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
               <Route path="/emails" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
               <Route path="/email-templates" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><EmailTemplates /></RoleGate>} />
@@ -927,10 +940,10 @@ export default function App() {
               <Route path="/scheduler" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Scheduler /></RoleGate>} />
               <Route path="/automation" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Automation /></RoleGate>} />
               <Route path="/companies" element={<RoleGate user={user} allowed={["company_user", "agency_user", "admin", "super_admin"]}><Companies /></RoleGate>} />
-              <Route path="/notifications" element={<RoleGate user={user} allowed={["candidate", "employee", "company_user", "agency_user", "admin", "super_admin"]}><Notifications /></RoleGate>} />
+              <Route path="/notifications" element={<Notifications />} />
               <Route path="/agency" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard /></RoleGate>} />
-              <Route path="/agency/jobs" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Jobs /></RoleGate>} />
-              <Route path="/agency/applications" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><Applications /></RoleGate>} />
+              <Route path="/agency/jobs" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard defaultTab="jobs" /></RoleGate>} />
+              <Route path="/agency/applications" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyDashboard defaultTab="applications" /></RoleGate>} />
               <Route path="/agency/invitations/:token" element={<RoleGate user={user} allowed={["agency_user", "admin", "super_admin"]}><AgencyInvitation /></RoleGate>} />
               <Route path="/company" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
               <Route path="/company/jobs" element={<RoleGate user={user} allowed={["company_user"]}><CompanyDashboard /></RoleGate>} />
@@ -942,21 +955,24 @@ export default function App() {
                 element={<Settings dark={dark} setDark={setDark} />}
               />
               <Route path="/admin" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/users" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "support_admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/organizations" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/agencies" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/audit-logs" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/leads" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "billing_admin", "support_admin"]}><Admin /></RoleGate>} />
-              <Route path="/admin/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin"]}><Admin /></RoleGate>} />
+              <Route path="/admin/users" element={<PermissionGate user={user} path="/admin/users"><Admin /></PermissionGate>} />
+              <Route path="/admin/users/:id" element={<PermissionGate user={user} path="/admin/users"><AdminRecordDetails kind="users" /></PermissionGate>} />
+              <Route path="/admin/organizations" element={<PermissionGate user={user} path="/admin/organizations"><Admin /></PermissionGate>} />
+              <Route path="/admin/organizations/:id" element={<PermissionGate user={user} path="/admin/organizations"><AdminRecordDetails kind="organizations" /></PermissionGate>} />
+              <Route path="/admin/agencies" element={<PermissionGate user={user} path="/admin/agencies"><Admin /></PermissionGate>} />
+              <Route path="/admin/agencies/:id" element={<PermissionGate user={user} path="/admin/agencies"><AdminRecordDetails kind="agencies" /></PermissionGate>} />
+              <Route path="/admin/audit-logs" element={<PermissionGate user={user} path="/admin/audit-logs"><Admin /></PermissionGate>} />
+              <Route path="/admin/leads" element={<PermissionGate user={user} path="/admin/leads"><LeadCRM /></PermissionGate>} />
+              <Route path="/admin/workflows" element={<PermissionGate user={user} path="/admin/workflows"><Admin /></PermissionGate>} />
               <Route path="/admin/platform" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin", "assessment_admin"]}><PlatformAdministration /></RoleGate>} />
-              <Route path="/admin/platform/security" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformSecurity /></RoleGate>} />
-              <Route path="/admin/platform/operations" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformOperations /></RoleGate>} />
-              <Route path="/admin/platform/privacy" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformPrivacy /></RoleGate>} />
-              <Route path="/admin/platform/workflows" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformWorkflows /></RoleGate>} />
-              <Route path="/admin/platform/usage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformUsage /></RoleGate>} />
-              <Route path="/admin/platform/storage" element={<RoleGate user={user} allowed={["super_admin", "admin", "platform_operations_admin", "security_admin", "billing_admin", "support_admin"]}><PlatformStorage /></RoleGate>} />
-              <Route path="/admin/platform/assessment" element={<RoleGate user={user} allowed={["super_admin", "admin", "assessment_admin"]}><PlatformAssessment /></RoleGate>} />
-              <Route path="/system-health" element={<RoleGate user={user} allowed={["super_admin", "platform_operations_admin", "security_admin", "billing_admin"]}><Health /></RoleGate>} />
+              <Route path="/admin/platform/security" element={<PermissionGate user={user} path="/admin/platform/security"><PlatformSecurity /></PermissionGate>} />
+              <Route path="/admin/platform/operations" element={<PermissionGate user={user} path="/admin/platform/operations"><PlatformOperations /></PermissionGate>} />
+              <Route path="/admin/platform/privacy" element={<PermissionGate user={user} path="/admin/platform/privacy"><PlatformPrivacy /></PermissionGate>} />
+              <Route path="/admin/platform/workflows" element={<PermissionGate user={user} path="/admin/platform/workflows"><PlatformWorkflows /></PermissionGate>} />
+              <Route path="/admin/platform/usage" element={<PermissionGate user={user} path="/admin/platform/usage"><PlatformUsage /></PermissionGate>} />
+              <Route path="/admin/platform/storage" element={<PermissionGate user={user} path="/admin/platform/storage"><PlatformStorage /></PermissionGate>} />
+              <Route path="/admin/platform/assessment" element={<PermissionGate user={user} path="/admin/platform/assessment"><PlatformAssessment /></PermissionGate>} />
+              <Route path="/system-health" element={<PermissionGate user={user} path="/system-health"><Health /></PermissionGate>} />
               <Route
                 path="*"
                 element={
@@ -973,7 +989,7 @@ export default function App() {
             <footer className="page-footer">
               <span>Built around your next chapter.</span>
               <div>
-                {!isAdminUser && !isAgency && !isEmployeeAccount && <NavLink to="/answer-bank">
+                {!isPlatformAdminUser && !isCompany && !isAgency && !isEmployeeAccount && <NavLink to="/answer-bank">
                   <BookOpen size={13} /> Answer bank
                 </NavLink>}
                 {(isCompany || isAgency || isAdminUser) && <NavLink to="/companies">

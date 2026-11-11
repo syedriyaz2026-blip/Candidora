@@ -189,18 +189,19 @@ def test_company_can_complete_an_independent_interview_panel_review(client, db):
     )
     db.add(application)
     db.flush()
-    round_row = m.InterviewRound(
-        job_id=job.id,
-        position=1,
-        name="Company panel",
-        interview_type="HUMAN_INTERVIEW",
-        config={
-            "reviewer_user_ids": [company_user.id],
-            "decision_rule": "UNANIMOUS_PASS",
-            "scorecard": ["technical_depth"],
-        },
+    # Job creation now supplies round one; configure that round instead of
+    # inserting a second row with the same (job_id, position).
+    round_row = db.scalar(
+        select(m.InterviewRound).where(m.InterviewRound.job_id == job.id, m.InterviewRound.position == 1)
     )
-    db.add(round_row)
+    assert round_row is not None
+    round_row.name = "Company panel"
+    round_row.interview_type = "HUMAN_INTERVIEW"
+    round_row.config = {
+        "reviewer_user_ids": [company_user.id],
+        "decision_rule": "UNANIMOUS_PASS",
+        "scorecard": ["technical_depth"],
+    }
     db.flush()
     session = m.InterviewSession(
         application_id=application.id,

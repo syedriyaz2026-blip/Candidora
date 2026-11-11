@@ -369,6 +369,9 @@ def decide_agency_assignment(
     )
     if not assignment:
         raise HTTPException(404, "Assignment not found")
+    expected_status = "APPROVED" if data.decision == "REVOKE" else "PENDING"
+    if assignment.status != expected_status:
+        raise HTTPException(409, f"Only {expected_status.lower()} assignments support this decision")
     if data.decision == "APPROVE":
         assignment.status = "APPROVED"
         assignment.approved_by_user_id = user.id
@@ -678,6 +681,9 @@ def agency_invoice_action(
         )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+    placement = db.get(m.AgencyPlacement, invoice.placement_id)
+    if placement:
+        placement.invoice_status = invoice.status
     db.commit()
     return public(invoice)
 
@@ -700,35 +706,51 @@ def update_agency_placement(
     user=Depends(agency_user),
     db=Depends(get_db),
 ):
-    agency, _ = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER", "FINANCE"})
+    agency, membership = _agency(db, user, roles={"OWNER", "MANAGER", "RECRUITER", "FINANCE"})
+    if data.action in {"MARK_INVOICE_READY", "CREDIT", "CLOSE_REPLACEMENT"} and membership.role == "RECRUITER":
+        raise HTTPException(403, "Agency finance or management must approve financial placement actions")
     placement = db.scalar(
         select(m.AgencyPlacement).where(m.AgencyPlacement.id == placement_id, m.AgencyPlacement.agency_id == agency.id)
     )
     if not placement:
         raise HTTPException(404, "Placement not found")
     now = m.utcnow()
+    if placement.status in {"PLACEMENT_CLOSED", "CREDITED"} and data.action != "DISPUTE":
+        raise HTTPException(409, "This placement is already closed or credited")
     if data.action == "MARK_HANDOVER_READY":
         placement.status = "HANDOVER_READY"
         placement.handover_checklist = {**(placement.handover_checklist or {}), "agency_ready": True}
     elif data.action == "CONFIRM_HANDOVER":
+        if not (placement.handover_checklist or {}).get("agency_ready"):
+            raise HTTPException(409, "Mark the agency handover ready before confirming it")
         placement.status = "HANDOVER_COMPLETE"
         placement.handover_checklist = {**(placement.handover_checklist or {}), "agency_confirmed": True}
         submission = db.get(m.AgencyCandidateSubmission, placement.submission_id)
         if submission:
             submission.handover_state = "HANDOVER_COMPLETE"
     elif data.action == "CLOSE_REPLACEMENT":
-        if placement.replacement_period_end and placement.replacement_period_end > now:
+        if not placement.replacement_period_end:
+            raise HTTPException(409, "The company must confirm a replacement period before it can close")
+        if placement.replacement_period_end > now:
             raise HTTPException(409, "The replacement period is still active")
         placement.status = "PLACEMENT_CLOSED"
-        placement.fee_status = "CLOSED"
+        # Ending replacement obligations does not cancel an earned fee or
+        # prevent finance from preparing an invoice afterwards.
     elif data.action == "MARK_INVOICE_READY":
         if placement.fee_status not in {"ELIGIBLE", "CALCULATED"} or placement.fee_amount is None:
             raise HTTPException(409, "A calculated placement fee is required before invoicing")
-        invoice = agency_invoice_for_placement(db, placement, user.id)
+        try:
+            invoice = agency_invoice_for_placement(db, placement, user.id)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        if invoice.status not in {"DRAFT", "READY"}:
+            raise HTTPException(409, "An issued invoice cannot be reset to ready")
         invoice.status = "READY"
         placement.invoice_status = "READY"
         placement.status = "INVOICE_READY"
     elif data.action == "CREDIT":
+        if placement.fee_amount is None:
+            raise HTTPException(409, "A calculated placement fee is required before crediting")
         placement.status = "CREDITED"
         placement.fee_status = "CREDITED"
         placement.credit_amount = placement.fee_amount

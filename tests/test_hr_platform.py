@@ -1170,7 +1170,10 @@ def test_pf_monthly_batch_upload_and_working_generation(client, db):
     assert uploaded.json()["status"] == "UPLOADED"
     working = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/generate-working")
     assert working.status_code == 200, working.text
-    assert working.json()["totals"] == {"employees": 1, "employee_pf": 1800.0, "employer_pf": 1800.0}
+    assert working.json()["totals"] == {
+        "employees": 1, "employee_pf": 1800.0, "employer_pf": 1800.0,
+        "employer_eps": 1249.5, "employer_epf": 550.5,
+    }
     listed = client.get("/api/statutory/pf/monthly-batches")
     assert listed.status_code == 200
     assert listed.json()["items"][0]["status"] == "WORKING_GENERATED"
@@ -2270,6 +2273,8 @@ def test_pf_upload_template_and_validation_error_report(client, db):
         "/api/statutory/import",
         json={
             "import_type": "PF_MONTHLY",
+            "period_year": 2026,
+            "period_month": 10,
             "rows": [{"employee_number": "EXPORT-1", "gross_basic_monthly": 10000}],
             "dry_run": False,
         },

@@ -7,6 +7,7 @@ test("candidate workflow: resume, role, import, matching, manual application and
 }) => {
   const email = `browser-${Date.now()}@example.com`;
   await page.goto("/login");
+  await page.getByRole("button", { name: "Candidate portal" }).click();
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Full name").fill("Browser Candidate");
   await page.getByLabel("Email address").fill(email);
@@ -15,7 +16,7 @@ test("candidate workflow: resume, role, import, matching, manual application and
     .fill("Browser-test-Password-31415!");
   await page.getByRole("button", { name: "Create workspace" }).click();
   await expect(
-    page.getByRole("heading", { name: /Let’s make your next move/ }),
+    page.getByRole("heading", { name: "Candidate lifecycle", exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "My profile", exact: true }).click();
   await page.getByLabel("Phone", { exact: true }).fill("2025550142");
@@ -183,11 +184,12 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/login");
+  await page.getByRole("button", { name: "Candidate portal" }).click();
   await page.getByLabel("Email address").fill("demo@example.com");
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
-    page.getByText("Demo workspace ·", { exact: false }),
+    page.getByText("Alex Morgan", { exact: false }),
   ).toBeVisible();
   await page.screenshot({
     path: "../.runtime/screenshots/dashboard-desktop.png",
@@ -224,11 +226,11 @@ test("demo dashboard, navigation, dark theme and mobile layout", async ({
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
-    "rgb(16, 24, 32)",
+    "rgb(17, 24, 32)",
   );
   await expect(page.locator(".panel-heading h2").first()).toHaveCSS(
     "color",
-    "rgb(232, 238, 244)",
+    "rgb(244, 239, 230)",
   );
   await page.screenshot({
     path: "../.runtime/screenshots/dashboard-dark.png",

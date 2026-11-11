@@ -4,10 +4,22 @@ import { Plus, UsersRound } from "lucide-react";
 import { send } from "../api";
 import type { Row } from "../api";
 import { Badge, Button, Empty, Field, LoadState, PageHeader, Panel, useAction, useQuery } from "../ui";
+import { AgencyContractCreate, AgencyMemberEditor, AgencyAssignmentDecision } from "../components/AgencyAdministration";
+import { AgencyPlacementAdministration } from "../components/AgencyPlacementAdministration";
+import { CompanyWorkflowEditors } from "../components/CompanyWorkflowEditors";
+import { AgencyVerificationPanel } from "../components/AgencyVerificationPanel";
+import { CompanyJobEditor } from "../components/CompanyJobEditor";
+import { AgencySubmissionPanel, AgencyInterviewSchedule, AgencyJobActions } from "../components/AgencyWorkflowControls";
+import { CompanyAgencyInvoiceActions } from "../components/CompanyAgencyInvoiceActions";
 import { RelationshipLedgerPanel } from "../components/RelationshipLedgerPanel";
 
-export function AgencyDashboard() {
+export function AgencyDashboard({ defaultTab = "overview" }: { defaultTab?: "overview" | "jobs" | "applications" }) {
+  const [tab, setTab] = useState(defaultTab);
+  useEffect(() => setTab(defaultTab), [defaultTab]);
   const profile = useQuery<Row>("/agency/profile");
+  const membershipRole = profile.data?.membership_role || "";
+  const canManageAgency = ["OWNER", "MANAGER"].includes(membershipRole);
+  const canManageFinance = ["OWNER", "MANAGER", "FINANCE"].includes(membershipRole);
   const jobs = useQuery<{ items: Row[]; total: number }>("/agency/jobs");
   const applications = useQuery<Row[]>("/agency/applications");
   const dashboard = useQuery<Row>("/agency/dashboard");
@@ -17,35 +29,18 @@ export function AgencyDashboard() {
   const submissions = useQuery<{ items: Row[] }>("/agency/submissions");
   const placements = useQuery<{ items: Row[] }>("/agency/placements");
   const contracts = useQuery<{ items: Row[] }>("/agency/client-contracts");
-  const assignments = useQuery<{ items: Row[] }>("/agency/assignments");
-  const invoices = useQuery<{ items: Row[] }>("/agency/invoices");
-  const metrics = useQuery<Row>("/agency/metrics?days=30");
+  const assignments = useQuery<{ items: Row[] }>(["OWNER", "MANAGER", "RECRUITER", "SOURCER"].includes(membershipRole) ? "/agency/assignments" : "");
+  const invoices = useQuery<{ items: Row[] }>(canManageFinance ? "/agency/invoices" : "");
+  const metrics = useQuery<Row>(canManageFinance ? "/agency/metrics?days=30" : "");
   const [selectedJobId, setSelectedJobId] = useState("");
-  const [workflowDraft, setWorkflowDraft] = useState<Array<{ key: string; name: string; stage_type: string }>>([]);
   useEffect(() => {
-    if (!selectedJobId && jobs.data?.items?.[0]?.id) setSelectedJobId(jobs.data.items[0].id);
+    if (!selectedJobId && jobs.data?.items?.some((job) => job.posting_type === "AGENCY")) setSelectedJobId(jobs.data.items.find((job) => job.posting_type === "AGENCY")?.id || "");
   }, [jobs.data, selectedJobId]);
   const pipeline = useQuery<any>(selectedJobId ? `/agency/jobs/${selectedJobId}/pipeline` : "");
-  useEffect(() => {
-    if (pipeline.data?.workflow) {
-      setWorkflowDraft(pipeline.data.workflow.map((stage: Row) => ({ key: stage.key, name: stage.name, stage_type: stage.stage_type })));
-    }
-  }, [pipeline.data]);
   const { act, busy } = useAction();
   const [creating, setCreating] = useState(false);
   const emptyForm = { title: "", company: "", location: "", description: "", url: "", skills: "", work_mode: "Unknown", employment_type: "Full Time", salary_min: "", salary_max: "", experience_min: "", experience_max: "", vacancies: "", application_deadline: "", round1_mode: "VIRTUAL" };
   const [form, setForm] = useState(emptyForm);
-  const interviewWorkflow = useQuery<{ rounds: Row[] }>(selectedJobId ? `/agency/jobs/${selectedJobId}/interview-workflow` : "");
-  const [panelReviewerIds, setPanelReviewerIds] = useState("");
-  const [panelDecisionRule, setPanelDecisionRule] = useState("UNANIMOUS_PASS");
-  const [panelScorecard, setPanelScorecard] = useState("");
-  useEffect(() => {
-    const round = interviewWorkflow.data?.rounds?.[0];
-    const config = round?.config || {};
-    setPanelReviewerIds(Array.isArray(config.reviewer_user_ids) ? config.reviewer_user_ids.join(", ") : "");
-    setPanelDecisionRule(config.decision_rule || "UNANIMOUS_PASS");
-    setPanelScorecard(Array.isArray(config.scorecard) ? config.scorecard.join(", ") : "");
-  }, [interviewWorkflow.data]);
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { score: string; feedback: string; scorecard: Record<string, string> }>>({});
   const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; salary: string; terms: string }>>({});
   const [inviteEmail, setInviteEmail] = useState("");
@@ -61,7 +56,7 @@ export function AgencyDashboard() {
   const [assignmentJobId, setAssignmentJobId] = useState("");
   const [assignmentNote, setAssignmentNote] = useState("");
   const agencyStatus = String(profile.data?.verification_status || profile.data?.status || "PENDING").toUpperCase();
-  const canSubmitForReview = agencyStatus === "VERIFIED" || agencyStatus === "APPROVED";
+  const canSubmitForReview = ["VERIFIED", "APPROVED", "ACTIVE"].includes(agencyStatus);
   const decideApplication = (application: Row, status: string, reason: string) => act(async () => {
     await send(`/agency/applications/${application.id}/decision`, { status, reason });
     applications.reload();
@@ -79,6 +74,7 @@ export function AgencyDashboard() {
           <Plus size={16} /> Create job
         </Button>
       </PageHeader>
+      <nav className="inline-actions" aria-label="Agency workspace views">{(["overview", "jobs", "applications"] as const).map((view) => <Button key={view} variant={tab === view ? "primary" : "secondary"} aria-pressed={tab === view} onClick={() => setTab(view)}>{view === "overview" ? "Overview" : view === "jobs" ? "Jobs" : "Applications"}</Button>)}</nav>
       <RelationshipLedgerPanel title="Agency relationship ledger" subtitle="Trace candidate representation, job submissions, recruiter scope, and company relationships without exposing unrelated records." />
 
       {!canSubmitForReview && (
@@ -120,29 +116,31 @@ export function AgencyDashboard() {
         <article className="metric-card"><span>Funnel health</span><strong>{dashboard.data?.conversion_rates?.hired_from_submitted ?? "—"}%</strong><small>Submitted applications reaching hire · Avg. time to hire: {dashboard.data?.average_time_to_hire_days == null ? "—" : `${dashboard.data.average_time_to_hire_days} days`}</small></article>
       </div>
 
-      <Panel title="Agency team" subtitle="Invite recruiters with an expiring, email-bound invitation.">
-        <div className="form-grid compact-grid">
+      {["OWNER", "MANAGER"].includes(profile.data?.membership_role) && <AgencyVerificationPanel onRefresh={profile.reload} />}
+      {tab === "overview" && (<Panel title="Agency team" subtitle="Invite recruiters with an expiring, email-bound invitation.">
+        {canManageAgency && (<div className="form-grid compact-grid">
           <Field label="Invite by email"><input type="email" placeholder="recruiter@example.com" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} /></Field>
           <Field label="Role"><select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}><option value="RECRUITER">Recruiter</option><option value="MANAGER">Manager</option></select></Field>
-          <Button disabled={!inviteEmail} busy={busy} onClick={() => act(async () => { const result = await send("/agency/invitations", { email: inviteEmail, role: inviteRole }, "POST"); setInvitationLink(`${window.location.origin}/agency/invitations/${result.token}`); setInviteEmail(""); members.reload(); }, "Invitation created")}>Send invitation</Button>
-        </div>
+          <Button disabled={!inviteEmail} busy={busy} onClick={() => act(async () => { const result = await send("/agency/invitations", { email: inviteEmail, role: inviteRole }, "POST"); setInvitationLink(`${window.location.origin}/agency/invitations/${result.token}`); setInviteEmail(""); members.reload(); }, "Invitation created")}>Create invitation link</Button>
+        </div>)}
         {invitationLink && <div className="info-strip compact"><strong>Invitation link</strong><input aria-label="Invitation link" readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><Button variant="secondary" onClick={() => navigator.clipboard?.writeText(invitationLink)}>Copy link</Button></div>}
-        {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
-      </Panel>
-      <Panel title="Recruiter assignments" subtitle="Managers assign client/job scopes; recruiters can act only after approval.">
-        <div className="form-grid compact-grid">
+        {members.data?.length ? <div className="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Status</th><th>Membership</th></tr></thead><tbody>{members.data.map((member) => <tr key={member.id}><td>{member.user?.name || member.user?.email}</td><td><Badge>{member.role}</Badge></td><td>{member.active ? "Active" : "Inactive"}</td><td>{canManageAgency ? <AgencyMemberEditor member={member} ownerUserId={profile.data?.owner_user_id || ""} onRefresh={() => { members.reload(); profile.reload(); }} /> : "Manager access required"}</td></tr>)}</tbody></table></div> : <Empty title="No team members yet" text="Invite a recruiter to share the agency workspace." />}
+      </Panel>)}
+      {tab === "overview" && ["OWNER", "MANAGER", "RECRUITER", "SOURCER"].includes(membershipRole) && (<Panel title="Recruiter assignments" subtitle="Managers assign client/job scopes; recruiters can act only after approval.">
+        {canManageAgency && (<div className="form-grid compact-grid">
           <Field label="Recruiter"><select value={assignmentRecruiterId} onChange={(event) => setAssignmentRecruiterId(event.target.value)}><option value="">Select recruiter</option>{members.data?.filter((member) => member.active && ["RECRUITER", "SOURCER", "MANAGER"].includes(member.role)).map((member) => <option key={member.user_id} value={member.user_id}>{member.user?.name || member.user?.email}</option>)}</select></Field>
           <Field label="Job"><select value={assignmentJobId} onChange={(event) => setAssignmentJobId(event.target.value)}><option value="">Select authorized job</option>{jobs.data?.items?.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}</select></Field>
           <Field label="Manager note"><input value={assignmentNote} onChange={(event) => setAssignmentNote(event.target.value)} placeholder="Scope and expected outcome" /></Field>
           <Button disabled={!assignmentRecruiterId || !assignmentJobId} busy={busy} onClick={() => act(async () => { await send("/agency/assignments", { recruiter_user_id: assignmentRecruiterId, job_id: assignmentJobId, scope_type: "JOB", note: assignmentNote }); assignments.reload(); setAssignmentNote(""); }, "Assignment submitted for approval")}>Create assignment</Button>
-        </div>
-        {assignments.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Recruiter</th><th>Job</th><th>Scope</th><th>Status</th><th>Decision</th></tr></thead><tbody>{assignments.data.items.map((item) => <tr key={item.id}><td>{item.recruiter?.name || item.recruiter?.email}</td><td>{item.job?.title || "—"}</td><td>{item.scope_type}</td><td><Badge>{item.status}</Badge></td><td>{item.status === "PENDING" ? <div className="inline-actions"><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/assignments/${item.id}/decision`, { decision: "APPROVE", note: "Approved by agency manager" }); assignments.reload(); }, "Assignment approved")}>Approve</Button><Button variant="ghost" onClick={() => act(async () => { await send(`/agency/assignments/${item.id}/decision`, { decision: "REJECT", note: "Assignment not approved" }); assignments.reload(); }, "Assignment rejected")}>Reject</Button></div> : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No assignments" text="Create a manager-approved recruiter assignment for a client job." />}
-      </Panel>
-      <Panel title="Client contracts" subtitle="Review contract status and submit controlled revisions for company approval.">
+        </div>)}
+        {assignments.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Recruiter</th><th>Job</th><th>Scope</th><th>Status</th><th>Decision</th></tr></thead><tbody>{assignments.data.items.map((item) => <tr key={item.id}><td>{item.recruiter?.name || item.recruiter?.email}</td><td>{item.job?.title || "—"}</td><td>{item.scope_type}</td><td><Badge>{item.status}</Badge></td><td>{canManageAgency ? <AgencyAssignmentDecision assignment={item} onRefresh={assignments.reload} /> : "Manager access required"}</td></tr>)}</tbody></table></div> : <Empty title="No assignments" text="Create a manager-approved recruiter assignment for a client job." />}
+      </Panel>)}
+      {tab === "overview" && canManageAgency && <AgencyContractCreate onRefresh={contracts.reload} />}
+      {tab === "overview" && (<Panel title="Client contracts" subtitle="Review contract status and submit controlled revisions for company approval.">
         {contracts.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Contract</th><th>Status</th><th>History</th><th>Revision</th></tr></thead><tbody>{contracts.data.items.map((contract) => <tr key={contract.id}><td>{contract.title}</td><td><Badge>{contract.status}</Badge></td><td>{contract.approval_history?.length || 0} events</td><td><div className="inline-actions"><input aria-label={`Revision terms ${contract.id}`} placeholder="Updated payment terms" value={revisionTerms[contract.id] || ""} onChange={(event) => setRevisionTerms({ ...revisionTerms, [contract.id]: event.target.value })} /><Button variant="secondary" disabled={!revisionTerms[contract.id]} onClick={() => act(async () => { await send(`/agency/client-contracts/${contract.id}/revision`, { payment_terms: revisionTerms[contract.id] }); setRevisionTerms({ ...revisionTerms, [contract.id]: "" }); contracts.reload(); }, "Contract revision submitted")}>Submit revision</Button></div></td></tr>)}</tbody></table></div> : <Empty title="No client contracts" text="Approved company relationships will appear here." />}
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Candidate sourcing" subtitle="Track prospects separately from company submissions and request explicit representation consent.">
+      {(tab === "overview" || tab === "applications") && (<Panel title="Candidate sourcing" subtitle="Track prospects separately from company submissions and request explicit representation consent.">
         <div className="form-grid compact-grid">
           <Field label="Candidate account ID"><input placeholder="Candidate user ID" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} /></Field>
           <Field label="Source"><input value={candidateSource} onChange={(event) => setCandidateSource(event.target.value)} /></Field>
@@ -155,30 +153,32 @@ export function AgencyDashboard() {
           <Field label="Candidate role ID"><input placeholder="Candidate role ID" value={consentRoleId} onChange={(event) => setConsentRoleId(event.target.value)} /></Field>
           <Button disabled={!consentCandidateId || !consentJobId || !consentRoleId} busy={busy} onClick={() => act(async () => { await send(`/agency/candidates/${consentCandidateId}/consent-requests`, { job_id: consentJobId, role_id: consentRoleId, requested_message: "Please review the agency representation request." }); consentRequests.reload(); candidates.reload(); }, "Consent request sent")}>Request consent</Button>
         </div>
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Consent requests" subtitle="Candidates decide what the agency may store, represent, share, and coordinate.">
+      <AgencySubmissionPanel requests={consentRequests.data?.items || []} submissions={submissions.data?.items || []} onRefresh={() => { jobs.reload(); consentRequests.reload(); submissions.reload(); candidates.reload(); applications.reload(); }} />
+      {(tab === "overview" || tab === "applications") && (<Panel title="Consent requests" subtitle="Candidates decide what the agency may store, represent, share, and coordinate.">
         {consentRequests.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Requested</th><th>Status</th></tr></thead><tbody>{consentRequests.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td>{item.job?.title}</td><td>{item.created_at ? new Date(item.created_at).toLocaleString() : "—"}</td><td><Badge>{item.status}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No consent requests" text="Pending candidate decisions will appear here." />}
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">
+      {(tab === "overview" || tab === "jobs") && (<Panel title="Your job postings" subtitle="Only jobs belonging to your authorized agency are shown.">
         <LoadState loading={jobs.loading} error={jobs.error} retry={jobs.reload}>
-          {jobs.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Title</th><th>Company</th><th>Status</th></tr></thead><tbody>{jobs.data.items.map((job) => <tr key={job.id}><td>{job.title}</td><td>{job.company}</td><td><Badge>{job.lifecycle_status || job.approval_status}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No postings yet" text="Create your first verified job posting to begin recruiting." />}
+          {jobs.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Title</th><th>Company</th><th>Status</th><th>Actions</th></tr></thead><tbody>{jobs.data.items.map((job) => <tr key={job.id}><td>{job.title}</td><td>{job.company}</td><td><Badge>{job.lifecycle_status || job.approval_status}</Badge></td><td><AgencyJobActions job={job} onRefresh={jobs.reload} /></td></tr>)}</tbody></table></div> : <Empty title="No postings yet" text="Create your first verified job posting to begin recruiting." />}
         </LoadState>
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Applicant review" subtitle="AI matching is advisory only; review the candidate evidence before making a decision.">
+      {(tab === "overview" || tab === "applications") && (<Panel title="Applicant review" subtitle="AI matching is advisory only; review the candidate evidence before making a decision.">
         <LoadState loading={applications.loading} error={applications.error} retry={applications.reload}>
           {applications.data?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Status</th><th>Match</th><th>Interview</th><th>Missing requirements</th><th>Decision</th></tr></thead><tbody>{applications.data.map((application) => {
             const explanation = application.match?.explanation || {};
+            const companyControlled = application.job?.posting_type === "COMPANY";
             return <tr key={application.id}>
               <td>{application.candidate?.name || application.candidate?.email || "Candidate"}</td>
               <td>{application.job?.title || "—"}</td>
               <td><Badge>{application.status}</Badge></td>
               <td>{application.match ? `${application.match.score}%` : "Not processed"}</td>
-              <td>{application.interview ? <><span>{`${application.interview.status} ${application.interview.report?.objective_summary || ""}`}</span>{application.interview.status === "SCHEDULED" && <div className="inline-actions"><a className="button ghost compact" href={`/api/agency/interviews/${application.interview.id}/calendar.ics`}>Calendar</a><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); applications.reload(); }, "Google Calendar event created")}>Google sync</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); applications.reload(); }, "Outlook Calendar event created")}>Outlook sync</Button></div>}</> : "Not started"}</td>
+              <td>{application.interview ? <><span>{`${application.interview.status} ${application.interview.report?.objective_summary || ""}`}</span>{!companyControlled && <AgencyInterviewSchedule interview={application.interview} onRefresh={applications.reload} />}{!companyControlled && application.interview.status === "SCHEDULED" && <div className="inline-actions"><a className="button ghost compact" href={`/api/agency/interviews/${application.interview.id}/calendar.ics`}>Calendar</a><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "google_calendar" }, "POST"); applications.reload(); }, "Google Calendar event created")}>Google sync</Button><Button variant="ghost" busy={busy} onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/calendar-sync`, { provider: "outlook_calendar" }, "POST"); applications.reload(); }, "Outlook Calendar event created")}>Outlook sync</Button></div>}</> : "Not started"}</td>
               <td>{explanation.mandatory_missing?.join(", ") || "None recorded"}</td>
-              <td>{application.interview?.status === "AWAITING_REVIEW" ? (() => {
+              <td>{companyControlled ? <span>Company controls decisions and offers</span> : application.interview?.status === "AWAITING_REVIEW" ? (() => {
                 const draft = reviewDrafts[application.interview.id] || { score: "", feedback: "", scorecard: {} };
                 const updateDraft = (next: Partial<typeof draft>) => setReviewDrafts((current) => ({ ...current, [application.interview.id]: { ...draft, ...next } }));
                 const scorecardKeys = Array.isArray(application.interview.round?.config?.scorecard) ? application.interview.round.config.scorecard.map(String) : [];
@@ -186,7 +186,7 @@ export function AgencyDashboard() {
                   <input aria-label={`Score for ${application.candidate?.name || "candidate"}`} type="number" min="0" max="100" placeholder="Score /100" value={draft.score} onChange={(event) => updateDraft({ score: event.target.value })} />
                   {scorecardKeys.map((key: string) => <input key={key} aria-label={`Scorecard ${key}`} placeholder={key} value={draft.scorecard[key] || ""} onChange={(event) => updateDraft({ scorecard: { ...draft.scorecard, [key]: event.target.value } })} />)}
                   <textarea aria-label={`Feedback for ${application.candidate?.name || "candidate"}`} rows={2} placeholder="Evidence-based feedback" value={draft.feedback} onChange={(event) => updateDraft({ feedback: event.target.value })} />
-                  <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "PASS", reason: draft.feedback || "Approved after recruiter review", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Interview advanced")}>Advance</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "RETRY", reason: draft.feedback || "Additional evidence required", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Retry requested")}>Retry</Button></div>
+                  <div className="inline-actions"><Button onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "PASS", reason: draft.feedback || "Approved after recruiter review", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Interview advanced")}>Advance</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "RETRY", reason: draft.feedback || "Additional evidence required", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Retry requested")}>Retry</Button><Button variant="secondary" onClick={() => act(async () => { await send(`/agency/interviews/${application.interview.id}/review`, { decision: "FAIL", reason: draft.feedback || "Did not meet the interview criteria", feedback: draft.feedback, score: draft.score === "" ? null : Number(draft.score), scorecard: draft.scorecard }); applications.reload(); }, "Interview rejection recorded")}>Fail round</Button></div>
                 </div>;
               })() : application.status === "INTERVIEW_APPROVED" && !application.offer ? (() => {
                 const draft = offerDrafts[application.id] || { title: application.job?.title || "Offer", salary: "", terms: "" };
@@ -198,7 +198,7 @@ export function AgencyDashboard() {
                   <Button onClick={() => act(async () => { await send(`/agency/applications/${application.id}/offer`, { title: draft.title, salary: draft.salary === "" ? null : Number(draft.salary), currency: "INR", terms: draft.terms }); applications.reload(); }, "Offer issued")}>Issue offer</Button>
                 </div>;
               })() : application.offer ? <Badge>{application.offer.status}</Badge> : "—"}
-                {!["REJECTED", "WITHDRAWN", "HIRED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED"].includes(application.status) && <div className="inline-actions application-decisions">
+                {!companyControlled && !["REJECTED", "WITHDRAWN", "HIRED", "OFFER", "OFFER_ACCEPTED", "OFFER_DECLINED"].includes(application.status) && <div className="inline-actions application-decisions">
                   {application.status !== "SHORTLISTED" && <Button variant="secondary" busy={busy} onClick={() => decideApplication(application, "SHORTLISTED", "Shortlisted after recruiter review.")}>Shortlist</Button>}
                   {application.status !== "ON_HOLD" && <Button variant="secondary" busy={busy} onClick={() => decideApplication(application, "ON_HOLD", "Held for additional recruiter review.")}>Hold</Button>}
                   {application.status !== "INTERVIEW_APPROVED" && <Button busy={busy} onClick={() => decideApplication(application, "INTERVIEW_APPROVED", "Approved for configured interview workflow.")}>Advance</Button>}
@@ -208,11 +208,11 @@ export function AgencyDashboard() {
             </tr>;
           })}</tbody></table></div> : <Empty title="No applicants yet" text="Published jobs and candidate applications will appear here." />}
         </LoadState>
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Recruitment pipeline" subtitle="Move candidates between configured stages; final hiring decisions remain human-controlled.">
+      {(tab === "overview" || tab === "applications") && (<Panel title="Recruitment pipeline" subtitle="Move candidates between configured stages; final hiring decisions remain human-controlled.">
         <div className="form-grid compact-grid">
-          <Field label="Job"><select aria-label="Pipeline job" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)}><option value="">Select a job</option>{jobs.data?.items?.map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}</select></Field>
+          <Field label="Job"><select aria-label="Pipeline job" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)}><option value="">Select a job</option>{jobs.data?.items?.filter((job) => job.posting_type === "AGENCY").map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}</select></Field>
         </div>
         <LoadState loading={pipeline.loading} error={pipeline.error} retry={pipeline.reload}>
           {pipeline.data?.workflow?.length ? <div className="pipeline--board" aria-label="Recruitment pipeline">
@@ -235,63 +235,22 @@ export function AgencyDashboard() {
             })}
           </div> : <Empty title="No recruitment workflow configured" text="Configure stages for a job to start managing its candidate pipeline." />}
         </LoadState>
-      </Panel>
+      </Panel>)}
 
-      <Panel title="Submissions and placements" subtitle="Company-owned jobs remain company-controlled through offer, joining, handover, and fee confirmation.">
-        <div className="inline-actions"><Button variant="secondary" onClick={() => act(async () => { await send("/agency/placements/reconcile-replacements", undefined, "POST"); placements.reload(); }, "Replacement periods reconciled")}>Reconcile expired replacements</Button></div>
+      {(tab === "overview" || tab === "applications") && (<Panel title="Submissions and placements" subtitle="Company-owned jobs remain company-controlled through offer, joining, handover, and fee confirmation.">
         {submissions.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Submission</th><th>Handover</th></tr></thead><tbody>{submissions.data.items.map((item) => <tr key={item.id}><td>{item.candidate?.name || item.candidate?.email}</td><td>{item.job?.title}</td><td><Badge>{item.status}</Badge></td><td><Badge>{item.handover_state}</Badge></td></tr>)}</tbody></table></div> : <Empty title="No formal submissions" text="Consent-backed submissions will be recorded here." />}
-        {placements.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Placement</th><th>Status</th><th>Fee</th><th>Invoice</th><th>Replacement</th></tr></thead><tbody>{placements.data.items.map((item) => <tr key={item.id}><td>{item.submission?.candidate?.name || item.candidate_user_id}</td><td><Badge>{item.status}</Badge></td><td>{item.fee_amount == null ? "Pending" : `${item.fee_currency} ${item.fee_amount}`}</td><td>{item.invoice_status === "NOT_INVOICED" && item.fee_amount != null ? <Button variant="ghost" onClick={() => act(async () => { await send(`/agency/placements/${item.id}/update`, { action: "MARK_INVOICE_READY" }); placements.reload(); }, "Invoice marked ready")}>Mark ready</Button> : <Badge>{item.invoice_status}</Badge>}</td><td>{item.replacement_period_end ? new Date(item.replacement_period_end).toLocaleDateString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No placements yet" text="Company placement confirmations and replacement periods will appear here." />}
-      </Panel>
+        {placements.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Placement</th><th>Status</th><th>Fee</th><th>Invoice</th><th>Replacement</th></tr></thead><tbody>{placements.data.items.map((item) => <tr key={item.id}><td>{item.submission?.candidate?.name || item.candidate_user_id}</td><td><Badge>{item.status}</Badge></td><td>{item.fee_amount == null ? "Pending" : `${item.fee_currency} ${item.fee_amount}`}</td><td><Badge>{item.invoice_status}</Badge></td><td>{item.replacement_period_end ? new Date(item.replacement_period_end).toLocaleDateString() : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No placements yet" text="Company placement confirmations and replacement periods will appear here." />}
+      </Panel>)}
 
-      <Panel title="Commercial reporting" subtitle="Placement quality, response time, fees, invoices, and client SLA targets for the last 30 days.">
+      {(tab === "overview" || tab === "applications") && <LoadState loading={placements.loading} error={placements.error} retry={placements.reload}><AgencyPlacementAdministration placements={placements.data?.items || []} membershipRole={membershipRole} onRefresh={() => { placements.reload(); invoices.reload(); submissions.reload(); }} /></LoadState>}
+      {tab === "overview" && canManageFinance && (<Panel title="Commercial reporting" subtitle="Placement quality, response time, fees, invoices, and client SLA targets for the last 30 days.">
         <div className="metric-grid"><article className="metric-card"><span>Placement rate</span><strong>{metrics.data?.placement_rate ?? "—"}%</strong><small>{metrics.data?.placements ?? 0} placements / {metrics.data?.submissions ?? 0} submissions</small></article><article className="metric-card"><span>Quality score</span><strong>{metrics.data?.quality_score ?? "—"}</strong><small>Company scorecards</small></article><article className="metric-card"><span>Avg. response</span><strong>{metrics.data?.average_response_hours ?? "—"}</strong><small>Hours</small></article><article className="metric-card"><span>Fees</span><strong>{metrics.data?.fees ?? "—"}</strong><small>Contract currency</small></article></div>
-        {invoices.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Invoice</th><th>Total</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.data.items.map((invoice) => <tr key={invoice.id}><td>{invoice.invoice_number}</td><td>{invoice.currency} {invoice.total_amount}</td><td><Badge>{invoice.status}</Badge></td><td>{["DRAFT", "READY"].includes(invoice.status) ? <Button variant="secondary" onClick={() => act(async () => { await send(`/agency/invoices/${invoice.id}/action`, { action: "SEND" }); invoices.reload(); }, "Invoice sent")}>Send</Button> : "—"}</td></tr>)}</tbody></table></div> : <Empty title="No invoices" text="Eligible placement fees become invoices after finance review." />}
-      </Panel>
+        {invoices.data?.items?.length ? <div className="table-wrap"><table><thead><tr><th>Invoice</th><th>Total</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.data.items.map((invoice) => <tr key={invoice.id}><td>{invoice.invoice_number}</td><td>{invoice.currency} {invoice.total_amount}</td><td><Badge>{invoice.status}</Badge></td><td><CompanyAgencyInvoiceActions invoice={invoice} onRefresh={() => { invoices.reload(); placements.reload(); }} /></td></tr>)}</tbody></table></div> : <Empty title="No invoices" text="Eligible placement fees become invoices after finance review." />}
+      </Panel>)}
 
-      <Panel title="Configure recruitment workflow" subtitle="Define any number of stages for the selected job. Existing candidates are assigned to the first active stage when saved.">
-        <div className="form-grid compact-grid">
-          <Field label="Job"><select aria-label="Workflow job" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)}><option value="">Select a job</option>{jobs.data?.items?.map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}</select></Field>
-        </div>
-        <div className="workflow-editor">
-          {workflowDraft.map((stage, index) => <div className="workflow-editor-row" key={`${stage.key}-${index}`}>
-            <span className="workflow-position">{index + 1}</span>
-            <input aria-label={`Stage ${index + 1} key`} placeholder="stage-key" value={stage.key} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item))} />
-            <input aria-label={`Stage ${index + 1} name`} placeholder="Stage name" value={stage.name} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} />
-            <select aria-label={`Stage ${index + 1} type`} value={stage.stage_type} onChange={(event) => setWorkflowDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, stage_type: event.target.value } : item))}>
-              {(["SCREENING", "ASSESSMENT", "INTERVIEW", "OFFER", "DECISION", "CUSTOM"] as const).map((type) => <option key={type} value={type}>{type}</option>)}
-            </select>
-            <Button variant="secondary" aria-label={`Remove stage ${index + 1}`} onClick={() => setWorkflowDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Remove</Button>
-          </div>)}
-          <div className="inline-actions">
-            <Button variant="secondary" onClick={() => setWorkflowDraft((current) => [...current, { key: `stage-${current.length + 1}`, name: `Stage ${current.length + 1}`, stage_type: "CUSTOM" }])}>Add stage</Button>
-            <Button busy={busy} disabled={!selectedJobId || workflowDraft.length === 0} onClick={() => act(async () => {
-              await send(`/agency/jobs/${selectedJobId}/recruitment-workflow`, { stages: workflowDraft.map((stage, index) => ({ ...stage, position: index + 1, config: {} })) }, "PUT");
-              pipeline.reload();
-            }, "Recruitment workflow saved")}>Save workflow</Button>
-          </div>
-        </div>
-      </Panel>
-      <Panel title="Interview panel policy" subtitle="Assign independent reviewers, choose the decision rule, and require structured scorecard fields before a panel can close a round.">
-        <div className="form-grid compact-grid">
-          <Field label="Reviewers" hint="Comma-separated active agency member IDs"><input value={panelReviewerIds} onChange={(event) => setPanelReviewerIds(event.target.value)} placeholder="user-id-1, user-id-2" /></Field>
-          <Field label="Decision rule"><select value={panelDecisionRule} onChange={(event) => setPanelDecisionRule(event.target.value)}><option value="UNANIMOUS_PASS">Unanimous pass</option><option value="MAJORITY_PASS">Majority pass</option></select></Field>
-          <Field label="Scorecard fields" hint="Comma-separated criteria"><input value={panelScorecard} onChange={(event) => setPanelScorecard(event.target.value)} placeholder="communication, technical_depth" /></Field>
-          <Button busy={busy} disabled={!selectedJobId} onClick={() => act(async () => {
-            const current = interviewWorkflow.data?.rounds || [];
-            const rounds = current.length ? current : [{ position: 1, name: "Round 1", interview_type: "HUMAN_INTERVIEW", config: {} }];
-            await send(`/agency/jobs/${selectedJobId}/interview-workflow`, {
-              rounds: rounds.map((round, index) => ({
-                name: round.name || `Round ${index + 1}`,
-                position: round.position || index + 1,
-                interview_type: round.interview_type || "HUMAN_INTERVIEW",
-                config: { ...(round.config || {}), reviewer_user_ids: panelReviewerIds.split(",").map((value) => value.trim()).filter(Boolean), decision_rule: panelDecisionRule, scorecard: panelScorecard.split(",").map((value) => value.trim()).filter(Boolean) },
-              })),
-            }, "PUT");
-            interviewWorkflow.reload();
-            applications.reload();
-          }, "Interview panel policy saved")}>Save panel policy</Button>
-        </div>
-      </Panel>
+      {(tab === "overview" || tab === "jobs") && <CompanyJobEditor jobs={jobs.data?.items || []} scope="agency" onRefresh={jobs.reload} />}
+      {(tab === "overview" || tab === "jobs") && <CompanyWorkflowEditors jobs={jobs.data?.items || []} scope="agency" onRefresh={() => { pipeline.reload(); applications.reload(); }} />}
+
     </div>
   );
 }

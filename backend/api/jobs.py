@@ -707,7 +707,7 @@ def application_interviews(application_id: str, user=Depends(company_user), db=D
         result.append(
             {
                 **public(session),
-                "round": public(db.get(m.InterviewRound, session.round_id)),
+                "round": _candidate_round(db.get(m.InterviewRound, session.round_id)),
                 "report": public(report) if report else None,
                 "reviews": [
                     {
@@ -839,6 +839,8 @@ def sync_interview_calendar(
         )
     except Exception:
         raise HTTPException(502, "Calendar provider could not accept this event") from None
+    if not isinstance(result, dict) or not result.get("id"):
+        raise HTTPException(502, "Calendar provider did not confirm an event identifier")
     session.evidence = {
         **session.evidence,
         "calendar_sync": {"provider": data.provider, "event_id": result.get("id", "")},
@@ -846,6 +848,26 @@ def sync_interview_calendar(
     add_event(db, session, "CALENDAR_SYNCED", user.id, {"provider": data.provider, "event_id": result.get("id", "")})
     db.commit()
     return {"synced": True, "provider": data.provider, "event_id": result.get("id", "")}
+
+
+def _candidate_round(round_row):
+    """Expose interview instructions without private question banks or keys."""
+    payload = public(round_row)
+    allowed = {
+        "difficulty", "experience_level", "question_count", "duration_minutes", "subjects", "sections",
+        "human_review", "proctoring", "camera", "microphone", "screen_share", "instructions",
+    }
+    payload["config"] = {key: value for key, value in (round_row.config or {}).items() if key in allowed}
+    return payload
+
+
+def _require_unexpired_interview(db, session, user):
+    if session.expires_at and session.expires_at <= m.utcnow():
+        session.status = "EXPIRED"
+        close_proctoring(db, session)
+        add_event(db, session, "EXPIRED", user.id, {"reason": "Session duration elapsed"})
+        db.commit()
+        raise HTTPException(409, "This interview session has expired")
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/start")
@@ -859,6 +881,7 @@ def start_interview(
     session, _, round_row = candidate_session(db, application_id, user.id, session_id)
     if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
         raise HTTPException(409, "This interview session is not available")
+    _require_unexpired_interview(db, session, user)
     proctoring_policy = round_row.config.get("proctoring") or {}
     requires_media = bool(
         round_row.config.get("camera")
@@ -930,7 +953,7 @@ def start_interview(
         },
     )
     db.commit()
-    return public(session) | {"round": public(round_row), "tasks": round_row.config.get("tasks", []), **assessment_payload}
+    return public(session) | {**assessment_payload, "round": _candidate_round(round_row), "tasks": round_row.config.get("tasks", [])}
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/progress")
@@ -967,9 +990,12 @@ def get_interview_assessment(
     """Return the candidate-safe question set for an active interview."""
 
     session, application, round_row = candidate_session(db, application_id, user.id, session_id)
-    if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
-        raise HTTPException(409, "This interview assessment is not available")
-    return assessment_session_payload(db, session, application, round_row)
+    if session.status != "IN_PROGRESS":
+        raise HTTPException(409, "Start the interview before accessing assessment questions")
+    _require_unexpired_interview(db, session, user)
+    payload = assessment_session_payload(db, session, application, round_row)
+    db.commit()
+    return payload
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/questions/{question_id}/response")
@@ -1065,7 +1091,7 @@ def complete_interview(
         raise HTTPException(422, "Explicit completion evidence is required for this interview type")
     assessment_result = score_session(db, session, application, round_row)
     close_proctoring(db, session)
-    session.status = "AWAITING_REVIEW" if round_row.config.get("human_review", True) else "COMPLETED"
+    session.status = "AWAITING_REVIEW" if round_row.config.get("human_review", True) or assessment_result["requires_review"] else "COMPLETED"
     session.completed_at = m.utcnow()
     session.evidence = {**session.evidence, **data.evidence}
     session.result = {**assessment_result, "submitted_result": data.result}

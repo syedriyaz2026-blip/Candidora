@@ -767,6 +767,7 @@ class ProfileInput(Input):
     expected_salary: float | None = Field(default=None, ge=0)
     currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     notice_days: int = Field(default=30, ge=0, le=365)
+    work_authorization: str = Field(default="", max_length=120)
     education: str = Field(default="", max_length=5000)
     certifications: list[str] = Field(default_factory=list, max_length=100)
     portfolio: str = Field(default="", max_length=500)
@@ -1835,7 +1836,7 @@ class AdminUserCreate(Input):
     name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=10, max_length=128)
     role: str = Field(
-        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
+        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
     )
     organization_id: str | None = None
     agency_id: str | None = None
@@ -1849,7 +1850,7 @@ class AdminUserUpdate(Input):
     organization_id: str | None = None
     role: str | None = Field(
         default=None,
-        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
+        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
     )
 
 
@@ -1859,7 +1860,7 @@ class AdminPasswordReset(Input):
 
 class AdminUserRoleAssign(Input):
     role: str = Field(
-        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
+        pattern=r"^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$"
     )
     scope_type: str | None = Field(default=None, pattern=r"^(organization|agency)$")
     scope_id: str | None = None

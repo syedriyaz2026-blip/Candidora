@@ -1,12 +1,17 @@
-import { useState } from "react";
 import { send } from "../api";
-import { Button, Panel, useAction } from "../ui";
+import { Button, Panel, useAction, useQuery } from "../ui";
 
 export function SelfServiceClockPanel({ visible }: { visible: boolean }) {
-  const [clockedIn, setClockedIn] = useState(false);
+  const duty = useQuery<{ clocked_in: boolean }>(visible ? "/people/self-service/duty-overview" : "");
   const { act, busy } = useAction();
   if (!visible) return null;
-  return <Panel title="Duty clock" subtitle="Record your local clock-in or clock-out event for the workday.">
-    <div className="list-row"><span>Current status</span><strong>{clockedIn ? "Clocked in" : "Clocked out"}</strong><Button busy={busy} onClick={() => act(async () => { const result = await send<{ clocked_in: boolean }>("/people/self-service/attendance/clock", {}); setClockedIn(result.clocked_in); }, clockedIn ? "Clocked out" : "Clocked in")}>{clockedIn ? "Clock out" : "Clock in"}</Button></div>
+  return <Panel title="Duty clock" subtitle="Record your local clock event. Submit daily attendance separately for review.">
+    {duty.error ? <p role="alert">{duty.error} <Button onClick={duty.reload}>Retry clock status</Button></p> :
+      <div className="list-row"><span>Current status</span><strong>{duty.loading ? "Loading…" : duty.data?.clocked_in ? "Clocked in" : "Clocked out"}</strong>
+        <Button busy={busy} disabled={duty.loading || !duty.data} onClick={() => act(async () => {
+          await send("/people/self-service/attendance/clock", {});
+          duty.reload();
+        }, "Clock event recorded")}>{duty.data?.clocked_in ? "Clock out" : "Clock in"}</Button>
+      </div>}
   </Panel>;
 }

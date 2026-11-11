@@ -25,7 +25,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { date, list, money, send } from "../api";
+import { date, dateTimeLocalToIso, list, money, send } from "../api";
 import type { Row } from "../api";
 import { checkBrowserReadiness, requestInterviewPermissions, stopInterviewStreams } from "../interviews/browserAdapter";
 import {
@@ -42,6 +42,15 @@ import {
   useQuery,
 } from "../ui";
 import { AIResumeAnalyzer, AIJobMatchAnalyzer } from "../components/AIResumeAnalyzer";
+
+function CandidateInterviewSchedule({ applicationId, sessionId, onSaved }: { applicationId: string; sessionId: string; onSaved: () => void }) {
+  const [scheduledFor, setScheduledFor] = useState("");
+  const { act, busy } = useAction();
+  return <form className="inline-actions" onSubmit={(event) => {
+    event.preventDefault();
+    act(async () => { await send(`/applications/${applicationId}/interviews/${sessionId}/schedule`, { scheduled_for: dateTimeLocalToIso(scheduledFor) }); onSaved(); }, "Interview scheduled");
+  }}><Field label="Interview date and time (your local time)"><input type="datetime-local" required value={scheduledFor} onChange={(event) => setScheduledFor(event.target.value)} /></Field><Button type="submit" variant="secondary" busy={busy}>Schedule interview</Button></form>;
+}
 
 function ImportJob({
   onClose,
@@ -1054,6 +1063,7 @@ export function ApplicationDetail() {
                   </div>
                 )}
                 {row.offer.response_note && <p className="muted">Response: {row.offer.response_note}</p>}
+                {row.offer.status === "ACCEPTED" && <Link className="text-link" to="/candidate/onboarding">Continue to onboarding <ArrowRight size={14} /></Link>}
               </Panel>
             )}
             {interviews.data && interviews.data.length > 0 && (
@@ -1071,17 +1081,23 @@ export function ApplicationDetail() {
                       </div>
                       {session.status === "AUTHORIZED" || session.status === "SCHEDULED" ? (
                         <div className="stack">
+                          {session.status === "AUTHORIZED" && <CandidateInterviewSchedule applicationId={String(id)} sessionId={session.id} onSaved={interviews.reload} />}
+                          {session.scheduled_for && <p>Scheduled: {date(session.scheduled_for, true)}</p>}
                           {(session.round?.interview_type === "AI" || session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share || session.round?.config?.proctoring?.required) && <label className="checkbox-row"><input type="checkbox" checked={interviewConsent} onChange={(event) => setInterviewConsent(event.target.checked)} /> I understand the interview instructions, device permissions, proctoring policy, and how session evidence will be used{session.round?.interview_type === "AI" ? "; I also consent to AI-assisted screening with human review available." : "."}</label>}
                           <Button busy={busy} disabled={Boolean((session.round?.interview_type === "AI" || session.round?.config?.camera || session.round?.config?.microphone || session.round?.config?.screen_share || session.round?.config?.proctoring?.required) && !interviewConsent)} onClick={() => act(async () => {
                             try {
                               setInterviewError("");
                               const readiness = await checkBrowserReadiness(session.round?.config || {});
                               const { readiness: confirmed, streams } = await requestInterviewPermissions(session.round?.config || {}, readiness);
-                              await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, ai_disclosure_consent: session.round?.interview_type === "AI" ? interviewConsent : true, readiness: confirmed }, "POST");
-                              stopInterviewStreams(streams);
+                              try {
+                                await send(`/applications/${id}/interviews/${session.id}/start`, { consent: interviewConsent, ai_disclosure_consent: session.round?.interview_type === "AI" ? interviewConsent : true, readiness: confirmed }, "POST");
+                              } finally {
+                                stopInterviewStreams(streams);
+                              }
                               interviews.reload();
                             } catch (error) {
                               setInterviewError(error instanceof Error ? error.message : "Device permissions or browser readiness failed. You can retry or reschedule.");
+                              throw error;
                             }
                           }, "Interview session started")}>Start session</Button>
                           {interviewError && <p className="warning-note">{interviewError}</p>}

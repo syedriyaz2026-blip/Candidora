@@ -2,6 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { api, date, send } from "../api";
 import { Badge, Button, Empty, Field, PageHeader, Panel } from "../ui";
 import { ItDeclarationSelfServicePanel } from "../components/ItDeclarationSelfServicePanel";
+import { SelfServiceClockPanel } from "../components/SelfServiceClockPanel";
+import { SelfServiceWorkforcePanel } from "../components/SelfServiceWorkforcePanel";
+import { SelfServiceDocumentCatalogPanel } from "../components/SelfServiceDocumentCatalogPanel";
+import { SelfServicePayslipHistory } from "../components/SelfServicePayslipHistory";
+import { SelfServiceExitRequest } from "../components/SelfServiceExitRequest";
+import { SelfServiceTeamOverviewPanel } from "../components/SelfServiceTeamOverviewPanel";
+import { SelfServiceTimeTrackerPanel } from "../components/SelfServiceTimeTrackerPanel";
+import { SelfServiceHrFormsPanel } from "../components/SelfServiceHrFormsPanel";
+import { ConfirmationLetterSelfServicePanel } from "../components/ConfirmationLetterSelfServicePanel";
 
 type SelfServiceData = {
   employee: {
@@ -39,6 +48,7 @@ export function EmployeeSelfService() {
   const [documentType, setDocumentType] = useState("IDENTITY");
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [activityRevision, setActivityRevision] = useState(0);
   const [leave, setLeave] = useState({
     policy_id: "",
     start_date: "",
@@ -79,6 +89,7 @@ export function EmployeeSelfService() {
     try {
       await work();
       await reload();
+      setActivityRevision(value => value + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -112,6 +123,7 @@ export function EmployeeSelfService() {
   return (
     <>
       <PageHeader eyebrow="AFTER JOINING" title="My employee workspace" description="Manage your own attendance, leave, profile details, documents, and payroll history." />
+      <SelfServiceClockPanel visible />
       {onboarding && <OnboardingPanel data={onboarding} busy={busy} onSave={(values) => action(async () => {
         await send("/people/self-service/onboarding", values, "PUT");
       })} />}
@@ -288,6 +300,17 @@ export function EmployeeSelfService() {
           </div>
         )}
       </Panel>
+      <SelfServiceWorkforcePanel visible key={activityRevision} onSaved={() => { void reload().catch(() => undefined); }} />
+      <SelfServiceTimeTrackerPanel visible />
+      <SelfServiceTeamOverviewPanel visible />
+      <SelfServiceDocumentCatalogPanel visible />
+      <SelfServicePayslipHistory visible />
+      <ConfirmationLetterSelfServicePanel visible />
+      <SelfServiceHrFormsPanel visible />
+      {!["EXITED", "EXIT_PENDING"].includes(data.employee.status) && <SelfServiceExitRequest visible onSaved={() => {
+        setActivityRevision(value => value + 1);
+        void reload().catch(() => undefined);
+      }} />}
     </>
   );
 }
@@ -295,12 +318,27 @@ export function EmployeeSelfService() {
 function SelfServiceProfileCards({ busy, onSave }: { busy: boolean; onSave: (section: string, values: Record<string, unknown>) => Promise<void> }) {
   const [section, setSection] = useState("personal");
   const [raw, setRaw] = useState("{}");
-  useEffect(() => { void api<{ data: Record<string, unknown> }>(`/people/self-service/profile-sections/${section}`).then((result) => setRaw(JSON.stringify(result.data || {}, null, 2))).catch(() => setRaw("{}")); }, [section]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setError(""); setLoading(true);
+    void api<{ data: Record<string, unknown> }>(`/people/self-service/profile-sections/${section}`)
+      .then(result => { if (active) setRaw(JSON.stringify(result.data || {}, null, 2)); })
+      .catch(loadError => { if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load profile section"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [section]);
   return <Panel title="Personal profile sections" subtitle="Maintain family, nomination, bank, address, education, and identity details for HR records.">
-    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); try { void onSave(section, JSON.parse(raw)); } catch { setRaw("Invalid JSON — enter an object such as {\"name\":\"...\"}"); } }}>
+    {error && <p role="alert">{error}</p>}
+    <form className="inline-actions" onSubmit={(event) => { event.preventDefault(); try {
+      const values = JSON.parse(raw);
+      if (!values || Array.isArray(values) || typeof values !== "object") throw new Error("Enter a JSON object for profile details");
+      setError(""); void onSave(section, values);
+    } catch (parseError) { setError(parseError instanceof Error ? parseError.message : "Invalid JSON"); } }}>
       <Field label="Section"><select value={section} onChange={(event) => setSection(event.target.value)}>{["personal", "address", "family", "nomination", "bank", "education", "passport", "language", "career"].map((item) => <option key={item}>{item}</option>)}</select></Field>
       <Field label="Details (JSON)" full><textarea rows={4} aria-label="Personal profile section details" value={raw} onChange={(event) => setRaw(event.target.value)} /></Field>
-      <Button busy={busy} type="submit">Save {section} details</Button>
+      <Button busy={busy} disabled={loading} type="submit">Save {section} details</Button>
     </form>
   </Panel>;
 }

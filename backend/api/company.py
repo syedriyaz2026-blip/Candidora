@@ -260,6 +260,9 @@ def company_agency_invoice_action(
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     audit(db, user.id, "company.agency_invoice.updated", invoice.id, invoice_action=data.action)
+    placement = db.get(m.AgencyPlacement, invoice.placement_id)
+    if placement:
+        placement.invoice_status = invoice.status
     db.commit()
     return public(invoice)
 
@@ -622,6 +625,11 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
     ).all()
     result = []
     for row in rows:
+        candidate = db.get(m.User, row.user_id)
+        job = db.get(m.Job, row.job_id)
+        submission = db.scalar(select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == row.id))
+        placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission.id)) if submission else None
+        employee = db.scalar(select(m.Employee).where(m.Employee.organization_id == user.organization_id, m.Employee.user_id == row.user_id))
         offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
         interview = db.scalar(
             select(m.InterviewSession)
@@ -649,6 +657,15 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
                 "id": row.id,
                 "job_id": row.job_id,
                 "candidate_user_id": row.user_id,
+                "candidate_name": candidate.name if candidate else None,
+                "job_title": job.title if job else None,
+                "submission": {
+                    "id": submission.id,
+                    "status": submission.status,
+                    "handover_state": submission.handover_state,
+                } if submission else None,
+                "placement": public(placement) if placement else None,
+                "employee_id": employee.id if employee else None,
                 "status": row.status,
                 "applied_at": row.applied_at,
                 "source_type": row.source_type,
@@ -1027,6 +1044,24 @@ def company_application_placement(
         "status": placement.status,
         "fee_status": placement.fee_status,
     }
+
+
+@router.get("/jobs/{job_id}/recruitment-workflow")
+def company_recruitment_workflow(job_id: str, user=Depends(company_user), db=Depends(get_db)):
+    """Read the full owned workflow, including internal stages, for its editor."""
+    organization = current_company(db, user)
+    job = db.scalar(select(m.Job).where(
+        m.Job.id == job_id,
+        m.Job.organization_id == organization.id,
+        m.Job.posting_type == "COMPANY",
+        job_scope_predicate(db, user),
+    ))
+    if not job:
+        raise HTTPException(404, "Job not found")
+    stages = db.scalars(select(m.RecruitmentStage).where(
+        m.RecruitmentStage.job_id == job.id, m.RecruitmentStage.active.is_(True),
+    ).order_by(m.RecruitmentStage.position)).all()
+    return {"job_id": job.id, "stages": [public(stage) for stage in stages]}
 
 
 @router.put("/jobs/{job_id}/recruitment-workflow")

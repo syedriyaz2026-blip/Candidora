@@ -167,16 +167,23 @@ def apply_invoice_action(invoice, action, actor_user_id, *, amount=None, provide
             raise ValueError("Only sent or overdue invoices can be marked paid")
         invoice.status = "PAID"
     elif action == "VOID":
-        if invoice.status == "PAID":
-            raise ValueError("Paid invoices cannot be voided")
+        if invoice.status not in {"DRAFT", "READY", "SENT", "OVERDUE"}:
+            raise ValueError("Only unpaid invoices can be voided")
         invoice.status = "VOID"
     elif action == "CREDIT":
+        if invoice.status not in {"SENT", "OVERDUE", "PAID", "PARTIALLY_CREDITED"}:
+            raise ValueError("Only issued invoices can be credited")
         credit = float(amount if amount is not None else invoice.total_amount)
         if credit <= 0 or credit > invoice.total_amount - invoice.credit_amount:
             raise ValueError("Credit amount exceeds the invoice balance")
         invoice.credit_amount = round(invoice.credit_amount + credit, 2)
         invoice.status = "CREDITED" if invoice.credit_amount >= invoice.total_amount else "PARTIALLY_CREDITED"
     elif action == "REFUND":
+        if invoice.status not in {"PAID", "PARTIALLY_REFUNDED", "CREDITED", "PARTIALLY_CREDITED"} or not (
+            invoice.status in {"PAID", "PARTIALLY_REFUNDED"}
+            or any(event.get("action") == "MARK_PAID" for event in (invoice.payment_events or []))
+        ):
+            raise ValueError("Only paid invoices can be refunded")
         refund = float(amount if amount is not None else invoice.total_amount)
         if refund <= 0 or refund > invoice.total_amount - invoice.refund_amount:
             raise ValueError("Refund amount exceeds the invoice balance")

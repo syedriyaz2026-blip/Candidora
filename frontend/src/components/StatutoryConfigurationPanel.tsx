@@ -2,6 +2,7 @@ import { useState } from "react";
 import { send } from "../api";
 import { Badge, Button, Empty, Panel, useAction, useQuery } from "../ui";
 import type { Row } from "../api";
+import { fileToBase64 } from "../hr/api";
 
 export function StatutoryConfigurationPanel({ visible }: { visible: boolean }) {
   const configurations = useQuery<{ items: Row[] }>(visible ? "/statutory/configurations" : "");
@@ -72,7 +73,7 @@ export function StatutoryConfigurationPanel({ visible }: { visible: boolean }) {
               "/statutory/upload-templates",
               {
                 ...template,
-                content_base64: btoa(template.content_base64),
+                content_base64: await fileToBase64(new Blob([template.content_base64], { type: "text/csv" })),
                 content_type: "text/csv",
               },
               "PUT",

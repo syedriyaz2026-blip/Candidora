@@ -43,6 +43,7 @@ def agency_job_has_active_contract(db, job, agency_id):
                     m.ClientContract.client_organization_id == job.organization_id,
                     m.ClientContract.agency_id == agency_id,
                     m.ClientContract.status == "ACTIVE",
+                    m.ClientContract.start_date <= m.utcnow(),
                     (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
                 )
             )
@@ -55,6 +56,7 @@ def agency_job_has_active_contract(db, job, agency_id):
                 m.ClientContract.client_organization_id == job.organization_id,
                 m.ClientContract.agency_id == agency_id,
                 m.ClientContract.status == "ACTIVE",
+                m.ClientContract.start_date <= m.utcnow(),
                 (m.ClientContract.end_date.is_(None) | (m.ClientContract.end_date > m.utcnow())),
             )
         )

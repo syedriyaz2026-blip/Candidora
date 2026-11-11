@@ -149,6 +149,13 @@ def _is_super(db, user) -> bool:
     return _has_role(db, user, "super_admin")
 
 
+def _require_global_maintenance(db, user):
+    # These services enumerate the whole platform; a domain permission or an
+    # AdminScope grant must never be interpreted as global authority.
+    if not _is_super(db, user):
+        raise HTTPException(403, "Super administrator required for platform-wide maintenance")
+
+
 def _org_ids(db, user) -> set[str]:
     result = {user.organization_id} if user.organization_id else set()
     result.update(scope.scope_id for scope in get_admin_scopes(db, user.id) if scope.scope_type == "organization")
@@ -165,6 +172,16 @@ def _agency_ids(db, user) -> set[str]:
     )
     result.update(scope.scope_id for scope in get_admin_scopes(db, user.id) if scope.scope_type == "agency")
     return {value for value in result if value}
+
+
+def _operation_jobs_query(db, user):
+    """Use the same organization ownership boundary for lists and mutations."""
+    query = select(m.Task)
+    if not _is_super(db, user):
+        query = query.where(m.Task.user_id.in_(
+            select(m.User.id).where(m.User.organization_id.in_(_org_ids(db, user)))
+        ))
+    return query
 
 
 def _target_user_access(db, actor, target) -> bool:
@@ -239,21 +256,24 @@ def platform_dashboard(user=Depends(require_any_permission(["operations.read", "
         user_query = user_query.where(
             or_(m.User.organization_id.in_(org_ids), m.User.id.in_(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id.in_(agency_ids))))
         )
-    task_query = select(m.Task.status, func.count()).group_by(m.Task.status)
-    if not _is_super(db, user):
-        task_query = task_query.where(m.Task.user_id.in_(select(m.User.id).where(m.User.organization_id.in_(org_ids))))
+    task_query = _operation_jobs_query(db, user).with_only_columns(m.Task.status, func.count()).group_by(m.Task.status)
     security_query = select(func.count()).select_from(m.SecurityEvent)
     if not _is_super(db, user):
         security_query = security_query.where(
             or_(m.SecurityEvent.organization_id.in_(org_ids), m.SecurityEvent.agency_id.in_(agency_ids), m.SecurityEvent.actor_user_id == user.id)
         )
+    audit_query = select(func.count()).select_from(m.Audit)
+    if not _is_super(db, user):
+        audit_query = audit_query.where(or_(
+            m.Audit.organization_id.in_(org_ids), m.Audit.agency_id.in_(agency_ids), m.Audit.user_id == user.id
+        ))
     return {
         "users": db.scalar(user_query) or 0,
         "organizations": db.scalar(select(func.count()).select_from(m.Organization).where(m.Organization.id.in_(org_ids))) if not _is_super(db, user) else db.scalar(select(func.count()).select_from(m.Organization)) or 0,
         "agencies": db.scalar(select(func.count()).select_from(m.Agency).where(m.Agency.id.in_(agency_ids))) if not _is_super(db, user) else db.scalar(select(func.count()).select_from(m.Agency)) or 0,
         "security_events": db.scalar(security_query) or 0,
         "tasks": {status: count for status, count in db.execute(task_query).all()},
-        "audit_events": db.scalar(select(func.count()).select_from(m.Audit)) or 0,
+        "audit_events": db.scalar(audit_query) or 0,
     }
 
 
@@ -560,11 +580,13 @@ def save_notification_preferences(user_id: str, data: NotificationPreferencesInp
 def list_retention_policies(organization_id: str | None = None, user=Depends(require_permission("retention.read")), db=Depends(get_db)):
     if organization_id:
         _require_org(db, user, organization_id)
-    elif not _is_super(db, user):
-        organization_id = user.organization_id
     query = select(m.RetentionPolicy).order_by(m.RetentionPolicy.data_category)
     if organization_id:
         query = query.where(or_(m.RetentionPolicy.organization_id == organization_id, m.RetentionPolicy.organization_id.is_(None)))
+    elif not _is_super(db, user):
+        query = query.where(or_(
+            m.RetentionPolicy.organization_id.in_(_org_ids(db, user)), m.RetentionPolicy.organization_id.is_(None)
+        ))
     return {"items": [public(row) for row in db.scalars(query).all()]}
 
 
@@ -624,6 +646,10 @@ def save_retention_policy(data_category: str, data: RetentionPolicyInput, user=D
     if data_category != data.data_category:
         raise HTTPException(422, "Path and body data category must match")
     organization_id = user.organization_id if not _is_super(db, user) else None
+    if not _is_super(db, user):
+        if not organization_id:
+            raise HTTPException(403, "An organization is required to manage a tenant retention policy")
+        _require_org(db, user, organization_id)
     existing = db.scalar(select(m.RetentionPolicy).where(m.RetentionPolicy.organization_id == organization_id, m.RetentionPolicy.data_category == data_category))
     if existing:
         for key, value in data.model_dump().items():
@@ -639,7 +665,8 @@ def save_retention_policy(data_category: str, data: RetentionPolicyInput, user=D
 
 @router.get("/privacy/retention-report")
 def retention_report(user=Depends(require_permission("retention.read")), db=Depends(get_db)):
-    """Return category-level retention eligibility without mutating data."""
+    """Return global eligibility only to operators authorized for global data."""
+    _require_global_maintenance(db, user)
     return retention.report(db)
 
 
@@ -650,6 +677,7 @@ def retention_sweep(
     db=Depends(get_db),
 ):
     """Preview or execute the complete local retention sweep."""
+    _require_global_maintenance(db, user)
     if dry_run:
         return {"dry_run": True, "eligible": retention.report(db)}
     result = retention.purge_expired_data(db)
@@ -660,9 +688,7 @@ def retention_sweep(
 
 @router.get("/operations/jobs")
 def list_operation_jobs(status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200), user=Depends(require_permission("operations.read")), db=Depends(get_db)):
-    query = select(m.Task)
-    if not _is_super(db, user):
-        query = query.where(m.Task.user_id.in_(select(m.User.id).where(m.User.organization_id.in_(_org_ids(db, user)))))
+    query = _operation_jobs_query(db, user)
     if status:
         query = query.where(m.Task.status == status.upper())
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -707,29 +733,39 @@ def review_workflow(
 
 @router.post("/operations/jobs/{job_id}/retry")
 def retry_operation_job(job_id: str, user=Depends(require_permission("operations.manage")), db=Depends(get_db)):
-    row = db.get(m.Task, job_id)
-    if not row or (not _is_super(db, user) and row.user_id not in {u.id for u in db.scalars(select(m.User).where(m.User.organization_id.in_(_org_ids(db, user))).limit(1000)).all()}):
+    query = _operation_jobs_query(db, user).where(m.Task.id == job_id)
+    row = db.scalar(query)
+    if not row:
         raise HTTPException(404, "Job not found")
-    if row.status not in {"FAILED", "DEAD", "RETRY"}:
+    # A worker may claim a RETRY task after the read. Do not overwrite its
+    # RUNNING state or revive a concurrently cancelled/completed job.
+    changed = db.execute(update(m.Task).where(
+        query.whereclause, m.Task.status.in_(["FAILED", "DEAD", "RETRY"])
+    ).values(status="RETRY", error=None, available_at=m.utcnow(), lease_until=None, completed_at=None))
+    if not changed.rowcount:
+        db.rollback()
         raise HTTPException(409, "Only failed or retryable jobs can be retried")
-    row.status, row.error, row.available_at = "RETRY", None, m.utcnow()
     audit(db, user.id, "admin.job.retried", row.id, new_value={"status": "RETRY"})
     db.commit()
+    db.refresh(row)
     return public(row)
 
 
 @router.post("/operations/jobs/{job_id}/cancel")
 def cancel_operation_job(job_id: str, user=Depends(require_permission("operations.manage")), db=Depends(get_db)):
-    row = db.get(m.Task, job_id)
+    query = _operation_jobs_query(db, user).where(m.Task.id == job_id)
+    row = db.scalar(query)
     if not row:
         raise HTTPException(404, "Job not found")
-    if not _is_super(db, user) and row.user_id not in {u.id for u in db.scalars(select(m.User).where(m.User.organization_id.in_(_org_ids(db, user))).limit(1000)).all()}:
-        raise HTTPException(404, "Job not found")
-    if row.status in {"COMPLETED", "CANCELLED"}:
+    changed = db.execute(update(m.Task).where(
+        query.whereclause, m.Task.status.not_in(["COMPLETED", "CANCELLED"])
+    ).values(status="CANCELLED"))
+    if not changed.rowcount:
+        db.rollback()
         raise HTTPException(409, "Job is already terminal")
-    row.status = "CANCELLED"
     audit(db, user.id, "admin.job.cancelled", row.id, new_value={"status": "CANCELLED"})
     db.commit()
+    db.refresh(row)
     return public(row)
 
 
@@ -738,7 +774,8 @@ def operations_health(user=Depends(require_permission("operations.read")), db=De
     now = m.utcnow()
     cutoff = now.timestamp() - 90
     heartbeats = {row.service: row for row in db.scalars(select(m.Heartbeat)).all()}
-    queue = {status: count for status, count in db.execute(select(m.Task.status, func.count()).group_by(m.Task.status)).all()}
+    queue_query = _operation_jobs_query(db, user).with_only_columns(m.Task.status, func.count()).group_by(m.Task.status)
+    queue = {status: count for status, count in db.execute(queue_query).all()}
     try:
         db.execute(text("SELECT 1"))
         database_status = "UP"
@@ -751,12 +788,16 @@ def operations_health(user=Depends(require_permission("operations.read")), db=De
         redis_status = "UP"
     except Exception:
         redis_status = "UNAVAILABLE"
-    webhook_failures = db.scalar(
-        select(func.count()).select_from(m.WebhookDelivery).where(m.WebhookDelivery.status.in_(["FAILED", "ABANDONED"]))
-    ) or 0
-    notification_failures = db.scalar(
-        select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")
-    ) or 0
+    webhook_query = select(func.count()).select_from(m.WebhookDelivery).where(m.WebhookDelivery.status.in_(["FAILED", "ABANDONED"]))
+    notification_query = select(func.count()).select_from(m.NotificationDelivery).where(m.NotificationDelivery.status == "FAILED")
+    if not _is_super(db, user):
+        org_ids, agency_ids = _org_ids(db, user), _agency_ids(db, user)
+        webhook_query = webhook_query.where(or_(m.WebhookDelivery.organization_id.in_(org_ids), m.WebhookDelivery.agency_id.in_(agency_ids)))
+        notification_query = notification_query.where(m.NotificationDelivery.notification_id.in_(
+            select(m.Notification.id).where(m.Notification.user_id.in_(select(m.User.id).where(m.User.organization_id.in_(org_ids))))
+        ))
+    webhook_failures = db.scalar(webhook_query) or 0
+    notification_failures = db.scalar(notification_query) or 0
     return {
         "api": "UP",
         "database": database_status,
@@ -777,11 +818,19 @@ def operations_health(user=Depends(require_permission("operations.read")), db=De
 
 @router.get("/operations/storage")
 def storage_operations(user=Depends(require_permission("storage.read")), db=Depends(get_db)):
-    cleanups = db.execute(select(m.StorageCleanup.status, func.count()).group_by(m.StorageCleanup.status)).all()
-    usage_bytes = 0
-    if settings().storage_backend == "local" and settings().storage_path.is_dir():
+    is_super = _is_super(db, user)
+    organization_ids = None if is_super else _org_ids(db, user)
+    cleanup_query = select(m.StorageCleanup.status, func.count()).group_by(m.StorageCleanup.status)
+    if not is_super:
+        # Cleanup rows have no tenant ID. Only attributed keys can safely be
+        # reported to tenant operators; unknown keys remain super-admin only.
+        cleanup_query = cleanup_query.where(m.StorageCleanup.storage_key.in_(
+            select(m.StorageManifest.storage_key).where(m.StorageManifest.organization_id.in_(organization_ids))
+        ))
+    cleanups = db.execute(cleanup_query).all()
+    usage_bytes = None
+    if is_super and settings().storage_backend == "local" and settings().storage_path.is_dir():
         usage_bytes = sum(path.stat().st_size for path in settings().storage_path.rglob("*") if path.is_file())
-    organization_ids = None if _is_super(db, user) else _org_ids(db, user)
     manifest = storage_manifest.usage(db, organization_ids)
     return {
         "backend": settings().storage_backend,
@@ -801,6 +850,7 @@ def reconcile_storage_manifests(
     db=Depends(get_db),
 ):
     """Preview or backfill ownership manifests for referenced storage objects."""
+    _require_global_maintenance(db, user)
     try:
         result = storage_manifest.reconcile(db, apply=not dry_run, limit=limit)
     except RuntimeError as error:

@@ -160,17 +160,23 @@ def update_lead(
             raise HTTPException(422, "Assigned user is not active")
     if data.status == "WON" and not data.converted_entity_id:
         raise HTTPException(422, "A converted entity id is required when marking a lead won")
+    conversion_type = (data.converted_entity_type or row.converted_entity_type or "").upper()
+    if data.status == "WON":
+        entity_models = {"ORGANIZATION": m.Organization, "AGENCY": m.Agency, "USER": m.User}
+        model = entity_models.get(conversion_type)
+        if model is None or db.get(model, data.converted_entity_id) is None:
+            raise HTTPException(422, "Select an existing ORGANIZATION, AGENCY, or USER for lead conversion")
     if data.status is not None:
         row.status = data.status
         if data.status == "WON":
             row.converted_at = m.utcnow()
-            row.converted_entity_type = data.converted_entity_type or row.converted_entity_type or "CUSTOMER"
+            row.converted_entity_type = conversion_type
             row.converted_entity_id = data.converted_entity_id
         elif data.status == "LOST":
             row.next_follow_up_at = None
-    if data.assigned_to_user_id is not None:
+    if "assigned_to_user_id" in data.model_fields_set:
         row.assigned_to_user_id = data.assigned_to_user_id
-    if data.next_follow_up_at is not None:
+    if "next_follow_up_at" in data.model_fields_set:
         row.next_follow_up_at = _utc_naive(data.next_follow_up_at)
     if data.note.strip():
         db.add(

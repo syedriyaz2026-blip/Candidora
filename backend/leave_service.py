@@ -50,3 +50,26 @@ def granted_leave_days(db, organization_id: str, employee_id: str, policy_id: st
         )
     )
     return float(total or 0)
+
+
+def employee_leave_balance(db, employee, policy, as_of: datetime) -> dict:
+    """Use the same year, accrual, proration and credits in HR and employee views."""
+    allowance = float(policy.annual_days)
+    if policy.grant_frequency == "MONTHLY":
+        allowance = round(policy.annual_days / 12 * as_of.month, 2)
+    if policy.prorate_enabled and employee.joined_at and employee.joined_at.year == as_of.year:
+        months = (max(0, as_of.month - employee.joined_at.month + 1)
+                  if policy.grant_frequency == "MONTHLY" else 12 - employee.joined_at.month + 1)
+        allowance = round(policy.annual_days * months / 12, 2)
+    allowance += granted_leave_days(db, employee.organization_id, employee.id, policy.id, as_of.year)
+    used = db.scalar(
+        select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
+            m.LeaveRequest.employee_id == employee.id,
+            m.LeaveRequest.policy_id == policy.id,
+            m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
+            m.LeaveRequest.start_date >= datetime(as_of.year, 1, 1),
+            m.LeaveRequest.start_date < datetime(as_of.year + 1, 1, 1),
+        )
+    ) or 0
+    return {"annual_days": allowance, "used_days": float(used),
+            "remaining_days": remaining_leave_days(allowance, used)}

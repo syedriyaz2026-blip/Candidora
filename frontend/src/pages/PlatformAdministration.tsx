@@ -26,13 +26,15 @@ export function PlatformAdministration() {
   const [events, setEvents] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const canSecurity = hasAnyPermission(user, ["security.read"]);
+  const canDashboard = hasAnyPermission(user, ["operations.read", "security.read", "billing.read"]);
+  const canOperations = hasAnyPermission(user, ["operations.read"]);
 
   const load = async () => {
     setBusy(true);
     try {
       const [nextDashboard, nextHealth, nextEvents] = await Promise.all([
-        adminApi.getPlatformDashboard(),
-        adminApi.getOperationsHealth(),
+        canDashboard ? adminApi.getPlatformDashboard() : Promise.resolve(null),
+        canOperations ? adminApi.getOperationsHealth() : Promise.resolve(null),
         canSecurity ? adminApi.listSecurityEvents({ page_size: 8 }) : Promise.resolve({ items: [] }),
       ]);
       setDashboard(nextDashboard);
@@ -45,7 +47,7 @@ export function PlatformAdministration() {
     }
   };
 
-  useEffect(() => { void load(); }, [canSecurity]);
+  useEffect(() => { void load(); }, [canSecurity, canDashboard, canOperations]);
 
   return (
     <div className="page-stack">

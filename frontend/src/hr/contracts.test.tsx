@@ -238,7 +238,8 @@ describe("HR frontend and backend contracts", () => {
     });
     render(<OneTimeStatutoryPanel visible />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Local license" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve projection" }));
 
     await waitFor(() =>
       expect(requests).toEqual(

@@ -23,8 +23,8 @@ from backend.config import settings
 from backend.db import get_db
 from backend.hr_access import employee_for, employee_scope_predicate, organization_id_for
 from backend.hr_approvals import queue_approval
-from backend.hr_lifecycle import validate_employee_status_transition
-from backend.leave_service import granted_leave_days, remaining_leave_days, validate_leave_request
+from backend.hr_lifecycle import validate_employee_status_transition, validate_reporting_line
+from backend.leave_service import employee_leave_balance, granted_leave_days, remaining_leave_days, validate_leave_request
 from backend.payroll_service import calculate_salary_components, evaluate_payroll_formula
 from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
@@ -938,7 +938,8 @@ def update_exit_checklist(
     )
     if not case:
         raise HTTPException(404, "Exit case not found")
-    case.checklist = data
+    previous_status = (case.checklist or {}).get("previous_employee_status")
+    case.checklist = {**data, **({"previous_employee_status": previous_status} if previous_status else {})}
     audit(
         db,
         user.id,
@@ -1066,6 +1067,7 @@ def convert_offer_to_employee(
         select(m.Position).where(m.Position.id == data.position_id, m.Position.organization_id == org_id(user))
     ):
         raise HTTPException(422, "Employee position does not belong to this organization")
+    validate_reporting_line(db, org_id(user), None, data.manager_id)
     profile = {
         **data.profile,
         "source_offer_id": offer.id,
@@ -1563,9 +1565,10 @@ def review_candidate_onboarding_item(
         reviewer_user_id=user.id,
     )
     db.add(review)
-    if data.status in {"REJECTED", "RESUBMISSION_REQUIRED"}:
+    if any((row.item_status or {}).get(item) in {"REJECTED", "RESUBMISSION_REQUIRED"}
+           for item in (row.required_items or [])):
         row.status = "RESUBMISSION_REQUIRED"
-    elif row.status in {"INVITED", "IN_PROGRESS", "UNDER_REVIEW", "RESUBMISSION_REQUIRED"}:
+    else:
         row.status = "APPROVED" if onboarding_review_complete(row) else "UNDER_REVIEW"
     row.reviewed_at = m.utcnow()
     row.reviewed_by = user.id
@@ -1633,6 +1636,7 @@ def create_employee(
         select(m.Employee).where(m.Employee.id == data.manager_id, m.Employee.organization_id == org_id(user))
     ):
         raise HTTPException(422, "Employee manager does not belong to this organization")
+    validate_reporting_line(db, org_id(user), None, data.manager_id)
     row = m.Employee(organization_id=org_id(user), status="ONBOARDING", **data.model_dump())
     if accepted_offer:
         offer, application, _job = accepted_offer
@@ -1645,10 +1649,12 @@ def create_employee(
             "offer_title": offer.title,
         }
     db.add(row)
+    db.flush()
+    linked_user.employee_status = "ONBOARDING"
     if accepted_offer:
         accepted_offer[0].status = "ACCEPTED"
         case.employee_id = row.id
-        case.status = "IN_PROGRESS"
+        case.status = "APPROVED"
     audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number)
     db.commit()
     db.refresh(row)
@@ -2061,6 +2067,11 @@ def issue_employee_asset(
     employee_for(db, user, employee_id)
     if data.employee_id != employee_id:
         raise HTTPException(422, "Employee id does not match asset path")
+    if db.scalar(select(m.EmployeeAsset.id).where(
+        m.EmployeeAsset.organization_id == org_id(user), m.EmployeeAsset.asset_code == data.asset_code,
+        m.EmployeeAsset.status == "ISSUED",
+    )):
+        raise HTTPException(409, "This asset is already issued; return it before issuing it again")
     row = m.EmployeeAsset(organization_id=org_id(user), **data.model_dump())
     db.add(row)
     audit(db, user.id, "employee.asset.issued", row.id, employee_id=employee_id, asset_code=data.asset_code)
@@ -2786,6 +2797,8 @@ def update_employee(
         select(m.Employee).where(m.Employee.id == values["manager_id"], m.Employee.organization_id == org_id(user))
     ):
         raise HTTPException(422, "Employee manager does not belong to this organization")
+    if "manager_id" in values:
+        validate_reporting_line(db, org_id(user), row.id, values["manager_id"])
     for key, value in values.items():
         setattr(row, key, value)
     audit(db, user.id, "employee.profile.updated", row.id, before=before, after=values)
@@ -5061,6 +5074,22 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
         .order_by(m.PerformanceReview.created_at.desc())
         .limit(20)
     ).all()
+    assets = db.scalars(select(m.EmployeeAsset).where(
+        m.EmployeeAsset.employee_id == employee.id, m.EmployeeAsset.organization_id == org_id(user)
+    )).all()
+    shifts = db.execute(
+        select(m.EmployeeShiftAssignment, m.WorkShift)
+        .join(m.WorkShift, m.WorkShift.id == m.EmployeeShiftAssignment.shift_id)
+        .where(m.EmployeeShiftAssignment.employee_id == employee.id,
+               m.EmployeeShiftAssignment.organization_id == org_id(user),
+               m.WorkShift.organization_id == org_id(user),
+               m.EmployeeShiftAssignment.active.is_(True), m.WorkShift.active.is_(True))
+        .order_by(m.EmployeeShiftAssignment.effective_from.desc())
+    ).all()
+    regularizations = db.scalars(select(m.AttendanceRegularization).where(
+        m.AttendanceRegularization.employee_id == employee.id,
+        m.AttendanceRegularization.organization_id == org_id(user),
+    ).order_by(m.AttendanceRegularization.created_at.desc())).all()
     exit_cases = db.scalars(
         select(m.ExitCase).where(m.ExitCase.employee_id == employee.id).order_by(m.ExitCase.created_at.desc()).limit(10)
     ).all()
@@ -5073,24 +5102,12 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
     ).all()
     policy_balances = []
     for policy in policies:
-        used = (
-            db.scalar(
-                select(func.coalesce(func.sum(m.LeaveRequest.days), 0)).where(
-                    m.LeaveRequest.employee_id == employee.id,
-                    m.LeaveRequest.policy_id == policy.id,
-                    m.LeaveRequest.status.in_(["PENDING", "APPROVED"]),
-                )
-            )
-            or 0
-        )
         policy_balances.append(
             {
                 "id": policy.id,
                 "name": policy.name,
                 "leave_type": policy.leave_type,
-                "annual_days": policy.annual_days,
-                "used_days": float(used),
-                "remaining_days": max(0.0, float(policy.annual_days) - float(used)),
+                **employee_leave_balance(db, employee, policy, m.utcnow()),
             }
         )
     return {
@@ -5101,6 +5118,17 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
             "profile": employee.profile,
         },
         "leave_policies": policy_balances,
+        "assets": [{"id": row.id, "asset_code": row.asset_code, "asset_type": row.asset_type,
+                    "status": row.status} for row in assets],
+        "shifts": [{"id": assignment.id, "name": shift.name, "start_time": shift.start_time,
+                    "end_time": shift.end_time, "effective_from": assignment.effective_from.isoformat(),
+                    "effective_to": assignment.effective_to.isoformat() if assignment.effective_to else None}
+                   for assignment, shift in shifts],
+        "attendance_regularizations": [{"id": row.id, "attendance_id": row.attendance_id,
+                                        "status": row.status, "reason": row.reason,
+                                        "requested_status": row.requested_status,
+                                        "requested_hours": row.requested_hours,
+                                        "decision_note": row.decision_note} for row in regularizations],
         "leave_requests": [
             {
                 "id": x.id,
@@ -6009,6 +6037,8 @@ def release_workflow_assign(data: dict, user=Depends(require_permission("employe
     if manager.id in {row.id for row in rows}:
         raise HTTPException(422, "An employee cannot manage themself")
     for row in rows:
+        validate_reporting_line(db, organization_id, row.id, manager.id)
+    for row in rows:
         previous_manager = row.manager_id
         row.manager_id = manager.id
         audit(
@@ -6330,8 +6360,11 @@ def self_service_exit(data: s.ExitCaseInput, user=Depends(current_user), db=Depe
         raise HTTPException(404, "No employee profile is linked to this account")
     if employee.status in {"EXITED", "EXIT_PENDING"}:
         raise HTTPException(409, "An exit request is already active for this employee")
-    case = m.ExitCase(employee_id=employee.id, requested_at=m.utcnow(), **data.model_dump())
+    values = data.model_dump()
+    values["checklist"] = {**values["checklist"], "previous_employee_status": employee.status}
+    case = m.ExitCase(employee_id=employee.id, requested_at=m.utcnow(), **values)
     employee.status = "EXIT_PENDING"
+    user.employee_status = "EXIT_PENDING"
     db.add(case)
     db.flush()
     queue_approval(
@@ -6365,6 +6398,12 @@ def create_review(
     cycle = db.get(m.PerformanceCycle, cycle_id)
     if not cycle or cycle.organization_id != org_id(user):
         raise HTTPException(404, "Performance cycle not found")
+    if db.scalar(select(m.PerformanceReview.id).where(
+        m.PerformanceReview.employee_id == employee_id, m.PerformanceReview.cycle_id == cycle_id
+    )):
+        raise HTTPException(409, "An employee review already exists for this cycle")
+    if data.status == "ACKNOWLEDGED" and data.rating is None:
+        raise HTTPException(422, "A rating is required before acknowledging a review")
     review = m.PerformanceReview(employee_id=employee_id, cycle_id=cycle_id, reviewer_id=user.id, **data.model_dump())
     db.add(review)
     audit(db, user.id, "performance.review.created", review.id, employee_id=employee_id)
@@ -6555,9 +6594,11 @@ def submit_self_service_performance(
     employee = db.scalar(
         select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
     )
+    if not employee:
+        raise HTTPException(404, "Performance review not found")
     review = db.scalar(
         select(m.PerformanceReview).where(
-            m.PerformanceReview.id == review_id, m.PerformanceReview.employee_id == employee.id if employee else ""
+            m.PerformanceReview.id == review_id, m.PerformanceReview.employee_id == employee.id
         )
     )
     if not employee or not review:
@@ -6619,10 +6660,15 @@ def open_exit(
     employee_id: str, data: s.ExitCaseInput, user=Depends(require_permission("exit.manage")), db=Depends(get_db)
 ):
     employee = employee_for(db, user, employee_id)
-    if employee.status == "EXITED":
-        raise HTTPException(409, "Employee has already exited")
-    case = m.ExitCase(employee_id=employee_id, requested_at=m.utcnow(), **data.model_dump())
+    if employee.status in {"EXITED", "EXIT_PENDING"}:
+        raise HTTPException(409, "Employee has exited or already has an active exit request")
+    values = data.model_dump()
+    values["checklist"] = {**values["checklist"], "previous_employee_status": employee.status}
+    case = m.ExitCase(employee_id=employee_id, requested_at=m.utcnow(), **values)
     employee.status = "EXIT_PENDING"
+    linked_user = db.get(m.User, employee.user_id)
+    if linked_user:
+        linked_user.employee_status = employee.status
     db.add(case)
     db.flush()
     queue_approval(
@@ -6796,7 +6842,11 @@ def withdraw_exit_case(case_id: str, user=Depends(current_user), db=Depends(get_
     if case.status not in {"REQUESTED", "PENDING"}:
         raise HTTPException(409, "Only an open exit case can be withdrawn")
     case.status = "WITHDRAWN"
-    employee.status = "ACTIVE"
+    employee.status = "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+    linked_user = db.get(m.User, employee.user_id)
+    if linked_user:
+        linked_user.employee_status = employee.status
+    cancel_pending_approvals(db, "EXIT_CASE", case.id, user.id, "Exit withdrawn")
     case.checklist = {**(case.checklist or {}), "withdrawn_by": user.id, "withdrawn_at": m.utcnow().isoformat()}
     audit(db, user.id, "employee.exit.withdrawn", case.id, employee_id=employee.id)
     db.commit()
@@ -7889,7 +7939,7 @@ def decide_exit(
         raise HTTPException(422, "Invalid exit decision")
     if data.decision == "CANCELLED" and not data.note.strip():
         raise HTTPException(422, "A cancellation reason is required")
-    if case.status in {"COMPLETED", "CANCELLED"}:
+    if case.status in {"COMPLETED", "CANCELLED", "WITHDRAWN"}:
         raise HTTPException(409, "Exit case is already closed")
     if data.decision == "COMPLETED" and case.status != "SETTLEMENT_READY":
         raise HTTPException(409, "Exit settlement must be calculated before completion")
@@ -7906,7 +7956,11 @@ def decide_exit(
     if data.decision == "COMPLETED":
         employee.status = "EXITED"
     elif data.decision == "CANCELLED":
-        employee.status = "ACTIVE"
+        employee.status = "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+        cancel_pending_approvals(db, "EXIT_CASE", case.id, user.id, data.note)
+    linked_user = db.get(m.User, employee.user_id)
+    if linked_user:
+        linked_user.employee_status = employee.status
     audit(
         db, user.id, "employee.exit.decided", case.id, decision=data.decision, employee_id=employee.id, note=data.note
     )

@@ -3,12 +3,15 @@ import binascii
 import copy
 import csv
 import io
+import json
+import math
 import zipfile
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from backend import models as m
@@ -24,6 +27,7 @@ from backend.statutory_service import (
     calculate_pf_challan,
     calculate_pf_values,
     calculate_pf_working_totals,
+    nonnegative_amount,
     validate_pf_rows,
 )
 from backend.upload_security import scan_upload
@@ -104,10 +108,10 @@ def calculate_hra(data: s.HraCalculationInput, user=Depends(require_permission("
 def calculate_income_tax_endpoint(data: dict, user=Depends(require_permission("payroll.read"))):
     try:
         result = calculate_income_tax(
-            float(data.get("annual_income", 0)), float(data.get("deductions", 0)), data.get("slabs")
+            data.get("annual_income", 0), data.get("deductions", 0), data.get("slabs")
         )
-    except (TypeError, ValueError, KeyError):
-        raise HTTPException(422, "annual_income, deductions, and slab values must be numeric") from None
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from None
     return result
 
 
@@ -176,15 +180,24 @@ def calculate_pf_contribution(data: s.PfContributionInput, user=Depends(require_
 @router.post("/pf/validate-input")
 def validate_pf_input(data: s.PfMonthlyValidationInput, user=Depends(require_permission("payroll.read"))):
     """Validate monthly PF upload rows and return reviewable row-level errors."""
-    return validate_pf_rows(data.rows, data.wage_ceiling, data.use_ceiling, data.employee_rate, data.employer_rate)
+    if not math.isfinite(data.wage_ceiling):
+        raise HTTPException(422, "wage_ceiling must be finite")
+    if any(
+        value is not None and not math.isfinite(value)
+        for row in data.rows for value in (row.gross_basic_monthly, row.employee_pf, row.employer_pf)
+    ):
+        raise HTTPException(422, "PF wages and contributions must be finite")
+    return validate_pf_rows(
+        data.rows, data.wage_ceiling, data.use_ceiling, data.employee_rate, data.employer_rate, data.eps_rate
+    )
 
 
 @router.get("/pf/upload-template")
 def pf_upload_template(user=Depends(require_permission("payroll.read"))):
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["employee_number", "uan", "gross_basic_monthly", "days_worked", "eligible"])
-    writer.writerow(["EMP-001", "100000000000", "15000", "26", "true"])
+    writer.writerow(["employee_number", "uan", "gross_basic_monthly", "working_days"])
+    writer.writerow(["EMP-001", "100000000000", "15000", "26"])
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
@@ -214,7 +227,7 @@ def convert_client_pf_input(
     if not reader.fieldnames:
         raise HTTPException(422, "CSV must contain a header row")
     mapping = data.column_mapping or {}
-    standard = ["employee_number", "uan", "gross_basic_monthly", "days_worked", "eligible"]
+    standard = ["employee_number", "uan", "gross_basic_monthly", "working_days"]
     missing = [
         key for key in ("employee_number", "gross_basic_monthly") if mapping.get(key, key) not in reader.fieldnames
     ]
@@ -225,7 +238,8 @@ def convert_client_pf_input(
     writer.writeheader()
     count = 0
     for row in reader:
-        writer.writerow({key: row.get(mapping.get(key, key), "") or "" for key in standard})
+        writer.writerow({key: row.get(mapping.get(key, key), "") or ("26" if key == "working_days" else "")
+                         for key in standard})
         count += 1
     audit(db, user.id, "statutory.pf.client_input.converted", data.file_name, rows=count)
     return {
@@ -311,7 +325,19 @@ def import_statutory_attendance(data: dict, user=Depends(require_permission("pay
         except (TypeError, ValueError):
             errors.append({"row": index + 1, "error": "work_date must be ISO-8601"})
             continue
-        prepared.append((employee, work_date, status, float(item.get("hours") or 0), str(item.get("note") or "")))
+        try:
+            hours = nonnegative_amount(item.get("hours", 0), "hours")
+            if hours > 24:
+                raise ValueError("hours cannot exceed 24")
+        except ValueError as exc:
+            errors.append({"row": index + 1, "error": str(exc)})
+            continue
+        # Attendance is keyed by calendar day, not the supplied clock time.
+        work_date = work_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        if any(existing.id == employee.id and day == work_date for existing, day, *_ in prepared):
+            errors.append({"row": index + 1, "error": "Duplicate employee and work date"})
+            continue
+        prepared.append((employee, work_date, status, hours, str(item.get("note") or "")))
     if errors or bool(data.get("dry_run", True)):
         return {
             "valid": len(prepared),
@@ -425,39 +451,31 @@ def statutory_import(data: dict, user=Depends(require_permission("payroll.manage
         raise HTTPException(422, "rows must be a non-empty list")
     if len(rows) > 5000:
         raise HTTPException(422, "rows cannot exceed 5000 records")
-    errors = []
-    required = (
-        ["employee_number", "gross_basic_monthly"]
-        if import_type == "PF_MONTHLY"
-        else ["employee_id", "work_date", "status"]
-    )
-    for index, row in enumerate(rows):
-        if not isinstance(row, dict):
-            errors.append({"row": index + 1, "error": "Each row must be an object"})
-            continue
-        missing = [field for field in required if row.get(field) in (None, "")]
-        if missing:
-            errors.append({"row": index + 1, "error": f"Missing fields: {', '.join(missing)}"})
     dry_run = bool(data.get("dry_run", True))
-    if errors or dry_run:
-        return {
-            "import_type": import_type,
-            "valid": len(rows) - len(errors),
-            "invalid": len(errors),
-            "errors": errors,
-            "committed": False,
-            "local_only": True,
-        }
-    audit(db, user.id, "statutory.import.committed", import_type, rows=len(rows))
-    db.commit()
-    return {
-        "import_type": import_type,
-        "valid": len(rows),
-        "invalid": 0,
-        "errors": [],
-        "committed": True,
-        "local_only": True,
-    }
+    if import_type == "ATTENDANCE":
+        employees = {employee.id: employee.employee_number for employee in db.scalars(
+            select(m.Employee).where(m.Employee.organization_id == organization_id_for(user))
+        ).all()}
+        normalized = [
+            {**row, "employee_number": row.get("employee_number") or employees.get(row.get("employee_id"), "")}
+            if isinstance(row, dict) else row for row in rows
+        ]
+        return {"import_type": import_type, **import_statutory_attendance(
+            {"rows": normalized, "dry_run": dry_run}, user=user, db=db
+        )}
+    payload = {key: data[key] for key in s.PfMonthlyBatchInput.model_fields if key in data}
+    try:
+        validated = s.PfMonthlyValidationInput.model_validate({
+            key: value for key, value in payload.items() if key not in {"period_year", "period_month"}
+        })
+        validation = validate_pf_input(validated, user)
+        if validation["invalid"] or dry_run:
+            return {"import_type": import_type, **validation, "committed": False, "local_only": True}
+        batch_input = s.PfMonthlyBatchInput.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(422, str(exc)) from None
+    batch = upload_pf_batch(batch_input, user=user, db=db)
+    return {"import_type": import_type, **batch, "errors": [], "committed": True, "local_only": True}
 
 
 @router.post("/pf/validation-error-report")
@@ -497,6 +515,10 @@ def upload_pf_batch(
         status="UPLOADED" if not validation["errors"] else "VALIDATION_FAILED",
         rows=validation["rows"],
         errors=validation["errors"],
+        totals={
+            "rules": data.model_dump(exclude={"rows", "period_year", "period_month"}),
+            "input_rows": [row.model_dump() for row in data.rows],
+        },
     )
     db.add(batch)
     audit(
@@ -532,11 +554,46 @@ def generate_pf_working(batch_id: str, user=Depends(require_permission("payroll.
         raise HTTPException(409, "Only a validated uploaded batch can generate PF working")
     rows = batch.rows or []
     totals = calculate_pf_working_totals(rows)
-    batch.totals = totals
+    batch.totals = {**(batch.totals or {}), **totals}
     batch.status = "WORKING_GENERATED"
     audit(db, user.id, "statutory.pf.working.generated", batch.id, **totals)
     db.commit()
     return {"id": batch.id, "status": batch.status, "totals": totals}
+
+
+@router.get("/pf/monthly-batches/{batch_id}")
+def pf_batch_details(batch_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
+    batch = db.scalar(select(m.PfMonthlyBatch).where(
+        m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
+    ))
+    if not batch:
+        raise HTTPException(404, "PF batch not found")
+    return {"id": batch.id, "period_year": batch.period_year, "period_month": batch.period_month,
+            "status": batch.status, "rows": batch.rows or [], "errors": batch.errors or [],
+            "totals": batch.totals or {},
+            "input_rows": (batch.totals or {}).get("input_rows", batch.rows or []), "local_only": True}
+
+
+@router.put("/pf/monthly-batches/{batch_id}")
+def correct_pf_batch(
+    batch_id: str, data: s.PfMonthlyValidationInput,
+    user=Depends(require_permission("payroll.manage")), db=Depends(get_db),
+):
+    batch = db.scalar(select(m.PfMonthlyBatch).where(
+        m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
+    ).with_for_update())
+    if not batch:
+        raise HTTPException(404, "PF batch not found")
+    if batch.status not in {"UPLOADED", "VALIDATION_FAILED"}:
+        raise HTTPException(409, "Generated PF working cannot be replaced")
+    validation = validate_pf_input(data, user)
+    batch.rows, batch.errors = validation["rows"], validation["errors"]
+    batch.totals = {"rules": data.model_dump(exclude={"rows"}),
+                    "input_rows": [row.model_dump() for row in data.rows]}
+    batch.status = "VALIDATION_FAILED" if validation["invalid"] else "UPLOADED"
+    audit(db, user.id, "statutory.pf.batch.corrected", batch.id, invalid=validation["invalid"])
+    db.commit()
+    return {"id": batch.id, "status": batch.status, **validation, "local_only": True}
 
 
 @router.get("/pf/monthly-batches")
@@ -593,7 +650,7 @@ def download_pf_ecr(batch_id: str, user=Depends(require_permission("payroll.read
     )
     if not batch:
         raise HTTPException(404, "PF batch not found")
-    if batch.status != "WORKING_GENERATED":
+    if batch.status not in {"WORKING_GENERATED", "CHALLAN_READY", "PORTAL_SUBMISSION_READY"}:
         raise HTTPException(409, "PF working must be generated before ECR export")
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -680,7 +737,7 @@ def download_pf_activity_files(batch_id: str, user=Depends(require_permission("p
         bundle.writestr(f"pf-ecr-{batch.period_year}-{batch.period_month:02d}.csv", ecr.getvalue())
         bundle.writestr(
             f"pf-challan-{batch.period_year}-{batch.period_month:02d}.json",
-            str((batch.totals or {}).get("challan", {})),
+            json.dumps((batch.totals or {}).get("challan", {}), sort_keys=True),
         )
     return Response(
         content=archive.getvalue(),
@@ -1837,6 +1894,13 @@ def _one_time_rows(db, user):
     return org, metadata, copy.deepcopy(metadata.get("statutory_one_time") or [])
 
 
+def _statutory_amount(data):
+    try:
+        return nonnegative_amount(data.get("amount", 0), "amount")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
 @router.get("/one-time/projections")
 def one_time_projections(user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
     _, _, rows = _one_time_rows(db, user)
@@ -1864,8 +1928,8 @@ def create_one_time_projection(data: dict, user=Depends(require_permission("payr
         "id": str(uuid4()),
         "name": name,
         "description": str(data.get("description") or name),
-        "state": str(data.get("state") or "DRAFT").upper(),
-        "amount": float(data.get("amount") or 0),
+        "state": "DRAFT",
+        "amount": _statutory_amount(data),
         "fees": [],
         "documents": [],
         "assignees": [],
@@ -1889,6 +1953,10 @@ def approve_one_time_projection(
     decision = str(data.get("decision") or "").upper()
     if decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(422, "decision must be APPROVED or REJECTED")
+    if row.get("state") != "DRAFT":
+        raise HTTPException(409, "Only draft projections can be decided")
+    if decision == "REJECTED" and not str(data.get("note") or "").strip():
+        raise HTTPException(422, "A rejection reason is required")
     row["state"] = decision
     row["approval_note"] = str(data.get("note") or "")
     row["approved_by"] = user.id
@@ -1909,7 +1977,7 @@ def add_one_time_fee(
     fee = {
         "id": str(uuid4()),
         "fee_type": str(data.get("fee_type") or "GOVERNMENT"),
-        "amount": float(data.get("amount") or 0),
+        "amount": _statutory_amount(data),
         "reference": str(data.get("reference") or ""),
     }
     row.setdefault("fees", []).append(fee)
@@ -1927,11 +1995,17 @@ def reconcile_one_time_invoice(
     row = next((item for item in rows if item.get("id") == projection_id), None)
     if not org or not row:
         raise HTTPException(404, "One-time projection not found")
+    reconciliation = str(data.get("reconciliation") or "PENDING").upper()
+    if reconciliation not in {"PENDING", "RECONCILED", "DISPUTED"}:
+        raise HTTPException(422, "reconciliation must be PENDING, RECONCILED, or DISPUTED")
+    number = str(data.get("number") or "").strip()
+    if reconciliation == "RECONCILED" and not number:
+        raise HTTPException(422, "An invoice number is required for reconciliation")
     row["invoice"] = {
-        "number": str(data.get("number") or ""),
+        "number": number,
         "date": data.get("date"),
-        "amount": float(data.get("amount") or 0),
-        "reconciliation": str(data.get("reconciliation") or "PENDING").upper(),
+        "amount": _statutory_amount(data),
+        "reconciliation": reconciliation,
         "remarks": str(data.get("remarks") or ""),
     }
     org.org_metadata = {**metadata, "statutory_one_time": rows}
