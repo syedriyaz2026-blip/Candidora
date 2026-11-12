@@ -69,6 +69,7 @@ def update_onboarding_data(case: m.OnboardingCase, values: dict) -> None:
     case.candidate_data = {**current, **values}
     case.item_status = statuses
 
+
 APPLICATION_STATUS_MAP = {
     "ACTION_REQUIRED": "MANUAL_ACTION_REQUIRED",
     "READY_TO_APPLY": "READY_TO_SUBMIT",
@@ -116,6 +117,10 @@ def record_candidate_status(
         metadata_json=metadata or {},
     )
     db.add(event)
+    if status in {"ONBOARDING", "EMPLOYEE"}:
+        from backend.lifecycle_relationships import record_onboarding_relationships
+
+        record_onboarding_relationships(db, event)
     return event
 
 
@@ -126,12 +131,21 @@ def profile_completeness(profile: dict | None) -> dict:
         ("Professional headline", bool(data.get("headline") or data.get("designation"))),
         ("About or summary", bool(data.get("summary") or data.get("about"))),
         ("Skills", bool(data.get("skills"))),
-        ("Work experience", bool(data.get("experience") or data.get("employment_history") or data.get("experience_years"))),
+        (
+            "Work experience",
+            bool(data.get("experience") or data.get("employment_history") or data.get("experience_years")),
+        ),
         ("Education", bool(data.get("education"))),
         ("Location preferences", bool(data.get("preferred_locations") or data.get("location"))),
-        ("Work preferences", bool(data.get("preferred_work_mode") or (data.get("work_mode") and data.get("work_mode") != "Any"))),
+        (
+            "Work preferences",
+            bool(data.get("preferred_work_mode") or (data.get("work_mode") and data.get("work_mode") != "Any")),
+        ),
         ("Salary expectations", data.get("expected_salary") is not None),
-        ("Availability", bool(data.get("notice_period") or data.get("notice_days") is not None or data.get("availability"))),
+        (
+            "Availability",
+            bool(data.get("notice_period") or data.get("notice_days") is not None or data.get("availability")),
+        ),
         ("Employment eligibility", bool(data.get("work_authorization") or data.get("employment_eligibility"))),
         ("Portfolio link", bool(data.get("portfolio") or data.get("portfolio_links"))),
     ]
@@ -184,7 +198,9 @@ def onboarding_progress(case: m.OnboardingCase) -> dict:
             declarations = candidate_data.get("declarations")
             return isinstance(declarations, dict) and declarations.get("accepted") is True
         keys = ONBOARDING_DATA_FIELDS.get(item, ())
-        return bool(keys) and any(has_value(candidate_data.get(key)) for key in keys if key != "same_as_permanent_address")
+        return bool(keys) and any(
+            has_value(candidate_data.get(key)) for key in keys if key != "same_as_permanent_address"
+        )
 
     completed = sum(1 for item in required if complete(item))
     return {

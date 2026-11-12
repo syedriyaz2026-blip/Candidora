@@ -33,6 +33,11 @@ def _as_list(value):
     return value if isinstance(value, list) else []
 
 
+def _prompt_identity(value):
+    # Preserve non-English letters; catalogue normalization is ASCII-only.
+    return re.sub(r"[\W_]+", " ", str(value or "").casefold()).strip()
+
+
 def validate_round_config(config: dict | None, interview_type: str) -> dict:
     """Normalize and validate configurable interview controls.
 
@@ -153,7 +158,9 @@ def _legacy_question(question, sequence, section_key="technical"):
         payload = {}
     elif isinstance(question, dict):
         prompt = str(question.get("prompt") or question.get("question") or "")
-        payload = {key: value for key, value in question.items() if key not in {"answer", "reference_answer", "solution"}}
+        payload = {
+            key: value for key, value in question.items() if key not in {"answer", "reference_answer", "solution"}
+        }
     else:
         prompt, payload = "", {}
     return {
@@ -191,7 +198,9 @@ def ensure_assessment_questions(db, session, application, round_row):
     """Assign a private, non-repeating question set once per session."""
 
     existing = db.scalars(
-        select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id).order_by(m.InterviewQuestion.sequence)
+        select(m.InterviewQuestion)
+        .where(m.InterviewQuestion.session_id == session.id)
+        .order_by(m.InterviewQuestion.sequence)
     ).all()
     if existing:
         return existing
@@ -199,6 +208,20 @@ def ensure_assessment_questions(db, session, application, round_row):
     job = db.get(m.Job, application.job_id)
     role = attach_universal_role(db, job) if job else None
     assigned = []
+    # Use immutable snapshots as well as bank IDs: legacy questions and a
+    # replacement bank row with the same prompt must not repeat on a retry.
+    previous_questions = db.scalars(
+        select(m.InterviewQuestion)
+        .join(m.InterviewSession)
+        .join(m.Application)
+        .where(
+            m.Application.user_id == application.user_id,
+            m.InterviewSession.application_id == application.id,
+            m.InterviewSession.round_id == round_row.id,
+            m.InterviewSession.attempt < session.attempt,
+        )
+    ).all()
+    used_prompts = {_prompt_identity(item.prompt_snapshot) for item in previous_questions}
     if role:
         subjects = _subject_candidates(db, role, config)
         experience_code = _experience_code(db, config.get("experience_level"))
@@ -210,6 +233,7 @@ def ensure_assessment_questions(db, session, application, round_row):
                 )
             ).all()
         )
+        used_ids.update(item.question_id for item in previous_questions if item.question_id)
         candidates = []
         for subject, mapping in subjects:
             query = select(m.QuestionBank).where(
@@ -220,12 +244,24 @@ def ensure_assessment_questions(db, session, application, round_row):
             )
             exact = db.scalars(query.where(m.QuestionBank.experience_level_code == experience_code)).all()
             fallback = db.scalars(query).all() if not exact else exact
-            candidates.extend((row, subject, mapping) for row in fallback if row.id not in used_ids)
+            candidates.extend(
+                (row, subject, mapping)
+                for row in fallback
+                if row.id not in used_ids and _prompt_identity(row.prompt) not in used_prompts
+            )
         # System randomness prevents predictable sequences.  The database
         # rotation history remains the source of truth for repeat avoidance.
         secrets.SystemRandom().shuffle(candidates)
-        for sequence, (question, subject, mapping) in enumerate(candidates[: config["question_count"]], start=1):
-            section_key = (config["sections"][(sequence - 1) % len(config["sections"])] if config["sections"] else "technical")
+        for question, subject, mapping in candidates:
+            if len(assigned) >= config["question_count"]:
+                break
+            if _prompt_identity(question.prompt) in used_prompts:
+                continue
+            sequence = len(assigned) + 1
+            used_prompts.add(_prompt_identity(question.prompt))
+            section_key = (
+                config["sections"][(sequence - 1) % len(config["sections"])] if config["sections"] else "technical"
+            )
             assignment = m.InterviewQuestion(
                 session_id=session.id,
                 question_id=question.id,
@@ -256,8 +292,15 @@ def ensure_assessment_questions(db, session, application, round_row):
         # loaded a validated bank.  The payload reports an empty question set
         # and the HR review path remains available; silently fabricating
         # assessment content would be unsafe and would falsify coverage.
-        for sequence, question in enumerate(legacy_questions[: config["question_count"]], start=1):
+        for question in legacy_questions:
+            if len(assigned) >= config["question_count"]:
+                break
+            sequence = len(assigned) + 1
             payload = _legacy_question(question, sequence, config["sections"][0] if config["sections"] else "technical")
+            prompt_key = _prompt_identity(payload["prompt"])
+            if not prompt_key or prompt_key in used_prompts:
+                continue
+            used_prompts.add(prompt_key)
             assignment = m.InterviewQuestion(
                 session_id=session.id,
                 sequence=sequence,
@@ -269,13 +312,27 @@ def ensure_assessment_questions(db, session, application, round_row):
             db.add(assignment)
             db.flush()
             assigned.append(assignment)
+    if (
+        session.attempt > 1
+        and len(assigned) != config["question_count"]
+        and round_row.interview_type != "HUMAN_INTERVIEW"
+    ):
+        raise HTTPException(
+            409,
+            (
+                f"Only {len(assigned)} unused questions are available; this retry requires {config['question_count']}. "
+                "Contact the hiring team to replenish the question bank before starting."
+            ),
+        )
     session.evidence = {
         **_as_dict(session.evidence),
         "assessment": {
             "difficulty": config["difficulty"],
             "experience_level": config["experience_level"],
             "question_count": len(assigned),
-            "question_source": "validated_question_bank" if any(item.question_id for item in assigned) else "legacy_config",
+            "question_source": "validated_question_bank"
+            if any(item.question_id for item in assigned)
+            else "legacy_config",
         },
     }
     db.flush()
@@ -349,7 +406,10 @@ def record_proctoring_incident(db, session, incident, candidate_explanation="", 
         metadata_json=_as_dict(metadata or incident.get("metadata")),
     )
     db.add(row)
-    record.summary = {**_as_dict(record.summary), "incident_count": int(_as_dict(record.summary).get("incident_count", 0)) + 1}
+    record.summary = {
+        **_as_dict(record.summary),
+        "incident_count": int(_as_dict(record.summary).get("incident_count", 0)) + 1,
+    }
     db.flush()
     return row
 
@@ -366,7 +426,10 @@ def _evaluate_answer(question, answer_text, answer_payload):
         return 0.0, {"method": "empty", "matched_keywords": []}
     if expected:
         matched = [keyword for keyword in expected if keyword in text]
-        return round(min(100.0, len(matched) / len(expected) * 100), 2), {"method": "keyword_overlap", "matched_keywords": matched}
+        return round(min(100.0, len(matched) / len(expected) * 100), 2), {
+            "method": "keyword_overlap",
+            "matched_keywords": matched,
+        }
     if question and question.reference_answer:
         reference = normalize(question.reference_answer)
         if text == reference:
@@ -383,11 +446,16 @@ def record_response(db, session, application, question_id, answer_text, answer_p
     if not assignment or assignment.session_id != session.id:
         raise HTTPException(404, "Assessment question not found")
     if assignment.status in {"RESPONDED", "LOCKED"}:
-        existing = db.scalar(select(m.CandidateResponse).where(m.CandidateResponse.interview_question_id == assignment.id))
+        existing = db.scalar(
+            select(m.CandidateResponse).where(m.CandidateResponse.interview_question_id == assignment.id)
+        )
         return existing, assignment
     question = db.get(m.QuestionBank, assignment.question_id) if assignment.question_id else None
     score, evaluation = _evaluate_answer(question, answer_text, answer_payload)
-    auto_scored = bool(question and (question.reference_answer or question.expected_keywords)) and evaluation["method"] != "pending_human_or_provider_evaluation"
+    auto_scored = (
+        bool(question and (question.reference_answer or question.expected_keywords))
+        and evaluation["method"] != "pending_human_or_provider_evaluation"
+    )
     response = db.scalar(select(m.CandidateResponse).where(m.CandidateResponse.interview_question_id == assignment.id))
     if not response:
         response = m.CandidateResponse(
@@ -413,7 +481,9 @@ def score_session(db, session, application, round_row):
         row.interview_question_id: row
         for row in db.scalars(select(m.CandidateResponse).where(m.CandidateResponse.session_id == session.id)).all()
     }
-    by_section = defaultdict(lambda: {"score": 0.0, "max": 0.0, "answered": 0, "pending": 0, "total": 0, "subject_id": None})
+    by_section = defaultdict(
+        lambda: {"score": 0.0, "max": 0.0, "answered": 0, "pending": 0, "total": 0, "subject_id": None}
+    )
     for assignment in assignments:
         question = db.get(m.QuestionBank, assignment.question_id) if assignment.question_id else None
         bucket = by_section[assignment.section_key or "technical"]
@@ -449,7 +519,9 @@ def score_session(db, session, application, round_row):
         section_percentage = round(item["score"] / (item["max"] or 1) * 100, 2)
         result["sections"][section_key] = {
             "score": None if item["pending"] else section_percentage,
-            "answered": item["answered"], "total": item["total"], "pending": item["pending"],
+            "answered": item["answered"],
+            "total": item["total"],
+            "pending": item["pending"],
         }
         existing = db.scalar(
             select(m.CandidateScore).where(
@@ -488,7 +560,9 @@ def assessment_session_payload(db, session, application, round_row):
         "session_id": session.id,
         "status": session.status,
         "round": {"id": round_row.id, "name": round_row.name, "interview_type": round_row.interview_type},
-        "instructions": _as_dict(round_row.config).get("instructions", "Read each question carefully and submit your own response."),
+        "instructions": _as_dict(round_row.config).get(
+            "instructions", "Read each question carefully and submit your own response."
+        ),
         "questions": [_question_payload(db, item) for item in assignments],
         "proctoring": {
             "required": bool(proctoring and proctoring.policy.get("required")),

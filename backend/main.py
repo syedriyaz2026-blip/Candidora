@@ -43,6 +43,7 @@ from backend.api import (
     resources,
     service_catalogue,
     statutory,
+    support,
     universal,
     vendor_audit,
     webhooks,
@@ -121,6 +122,7 @@ for router in (
     universal.router,
     assessment.router,
     service_catalogue.router,
+    support.router,
     forms.router,
     vendor_audit.router,
     public.router,
@@ -188,13 +190,12 @@ def sitemap_xml():
     origin = settings().frontend_origin.rstrip("/")
     urls = [f"{origin}{path}" for path in PUBLIC_MARKETING_PATHS]
     with SessionLocal() as db:
-        rows = db.scalars(
-            select(m.Job).where(*public_job_predicate(m.utcnow()))
-        ).all()
+        rows = db.scalars(select(m.Job).where(*public_job_predicate(m.utcnow()))).all()
         urls.extend(f"{origin}{public_job_path(job)}" for job in rows)
     entries = "".join(f"<url><loc>{escape(url)}</loc></url>" for url in urls)
     content = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
     return Response(content=content, media_type="application/xml")
+
 
 logger = logging.getLogger("jobagent.api")
 

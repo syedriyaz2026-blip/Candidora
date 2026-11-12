@@ -17,8 +17,8 @@ from backend.assessment_engine import (
 )
 from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
 from backend.db import get_db
-from backend.interviews import add_event, build_report, candidate_session, completion_is_valid
-from backend.rbac import user_has_role
+from backend.interviews import add_event, build_report, candidate_session, completion_is_valid, require_latest_attempt
+from backend.rbac import can_access_agency, can_access_organization, user_has_role
 from backend.recruiting_views import agency_job_view
 from backend.recruitment_policy import PUBLIC_JOB_STATES
 from backend.security import agency_membership, audit, current_user, owned, public
@@ -346,6 +346,37 @@ def application_view(db, row, detailed=False):
     return result
 
 
+def _admin_application_access(db, user, job):
+    """An admin role is not a platform-wide application-data grant."""
+    if not job:
+        return False
+    grants = db.scalars(
+        select(m.UserRole)
+        .join(m.SystemRole, m.SystemRole.id == m.UserRole.role_id)
+        .join(m.RolePermission, m.RolePermission.role_id == m.UserRole.role_id)
+        .join(m.Permission, m.Permission.id == m.RolePermission.permission_id)
+        .where(m.UserRole.user_id == user.id, m.SystemRole.name == "admin", m.Permission.name == "applications.read")
+    ).all()
+    resource_scopes = {("job", job.id), ("assigned_job", job.id)}
+    if job.organization_id:
+        resource_scopes.add(("organization", job.organization_id))
+    if job.agency_id:
+        resource_scopes.add(("agency", job.agency_id))
+    for grant in grants:
+        if (grant.scope_type, grant.scope_id) in resource_scopes:
+            return True
+        if (
+            grant.scope_type is None
+            and grant.scope_id is None
+            and (
+                (job.organization_id and can_access_organization(db, user.id, job.organization_id))
+                or (job.agency_id and can_access_agency(db, user.id, job.agency_id))
+            )
+        ):
+            return True
+    return False
+
+
 def accessible_application(db, application_id, user):
     row = db.get(m.Application, application_id)
     if not row:
@@ -353,8 +384,12 @@ def accessible_application(db, application_id, user):
     if row.user_id == user.id:
         return row
     job = db.get(m.Job, row.job_id)
-    if user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin"):
+    if user_has_role(db, user.id, "super_admin"):
         return row
+    if user_has_role(db, user.id, "admin"):
+        if _admin_application_access(db, user, job):
+            return row
+        raise HTTPException(404, "Application not found")
     if job and user.account_type == "agency" and job.agency_id:
         agency_membership(db, user, job.agency_id)
         if job.organization_id and not db.scalar(
@@ -694,7 +729,7 @@ def application_interviews(application_id: str, user=Depends(company_user), db=D
     sessions = db.scalars(
         select(m.InterviewSession)
         .where(m.InterviewSession.application_id == row.id)
-        .order_by(m.InterviewSession.created_at)
+        .order_by(m.InterviewSession.created_at, m.InterviewSession.attempt)
     ).all()
     result = []
     for session in sessions:
@@ -707,6 +742,9 @@ def application_interviews(application_id: str, user=Depends(company_user), db=D
         result.append(
             {
                 **public(session),
+                "is_latest_attempt": not any(
+                    other.round_id == session.round_id and other.attempt > session.attempt for other in sessions
+                ),
                 "round": _candidate_round(db.get(m.InterviewRound, session.round_id)),
                 "report": public(report) if report else None,
                 "reviews": [
@@ -854,8 +892,18 @@ def _candidate_round(round_row):
     """Expose interview instructions without private question banks or keys."""
     payload = public(round_row)
     allowed = {
-        "difficulty", "experience_level", "question_count", "duration_minutes", "subjects", "sections",
-        "human_review", "proctoring", "camera", "microphone", "screen_share", "instructions",
+        "difficulty",
+        "experience_level",
+        "question_count",
+        "duration_minutes",
+        "subjects",
+        "sections",
+        "human_review",
+        "proctoring",
+        "camera",
+        "microphone",
+        "screen_share",
+        "instructions",
     }
     payload["config"] = {key: value for key, value in (round_row.config or {}).items() if key in allowed}
     return payload
@@ -931,9 +979,15 @@ def start_interview(
     for consent_type, granted in {
         "INTERVIEW": data.consent,
         "AI_DISCLOSURE": data.ai_disclosure_consent,
-        "CAMERA": bool(data.readiness.get("camera")) if "camera" in data.readiness else bool(media_policy.get("camera")),
-        "MICROPHONE": bool(data.readiness.get("microphone")) if "microphone" in data.readiness else bool(media_policy.get("microphone")),
-        "SCREEN_SHARE": bool(data.readiness.get("screen_share")) if "screen_share" in data.readiness else bool(media_policy.get("screen_share")),
+        "CAMERA": bool(data.readiness.get("camera"))
+        if "camera" in data.readiness
+        else bool(media_policy.get("camera")),
+        "MICROPHONE": bool(data.readiness.get("microphone"))
+        if "microphone" in data.readiness
+        else bool(media_policy.get("microphone")),
+        "SCREEN_SHARE": bool(data.readiness.get("screen_share"))
+        if "screen_share" in data.readiness
+        else bool(media_policy.get("screen_share")),
     }.items():
         record_consent(db, session, db.get(m.Application, application_id), consent_type, granted, data.readiness)
     start_proctoring(db, session, db.get(m.Application, application_id), config, data.consent)
@@ -953,7 +1007,11 @@ def start_interview(
         },
     )
     db.commit()
-    return public(session) | {**assessment_payload, "round": _candidate_round(round_row), "tasks": round_row.config.get("tasks", [])}
+    return public(session) | {
+        **assessment_payload,
+        "round": _candidate_round(round_row),
+        "tasks": round_row.config.get("tasks", []),
+    }
 
 
 @router.post("/applications/{application_id}/interviews/{session_id}/progress")
@@ -969,7 +1027,10 @@ def update_interview_progress(
         db.commit()
         raise HTTPException(409, "This interview session has expired")
     session.evidence = {**session.evidence, "completed_tasks": data.completed_tasks, "responses": data.responses}
-    assignments = {item.id: item for item in db.scalars(select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id)).all()}
+    assignments = {
+        item.id: item
+        for item in db.scalars(select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id)).all()
+    }
     for question_id, answer in data.responses.items():
         assignment = assignments.get(str(question_id))
         if assignment:
@@ -984,9 +1045,7 @@ def update_interview_progress(
 
 
 @router.get("/applications/{application_id}/interviews/{session_id}/assessment")
-def get_interview_assessment(
-    application_id: str, session_id: str, user=Depends(company_user), db=Depends(get_db)
-):
+def get_interview_assessment(application_id: str, session_id: str, user=Depends(company_user), db=Depends(get_db)):
     """Return the candidate-safe question set for an active interview."""
 
     session, application, round_row = candidate_session(db, application_id, user.id, session_id)
@@ -1091,7 +1150,11 @@ def complete_interview(
         raise HTTPException(422, "Explicit completion evidence is required for this interview type")
     assessment_result = score_session(db, session, application, round_row)
     close_proctoring(db, session)
-    session.status = "AWAITING_REVIEW" if round_row.config.get("human_review", True) or assessment_result["requires_review"] else "COMPLETED"
+    session.status = (
+        "AWAITING_REVIEW"
+        if round_row.config.get("human_review", True) or assessment_result["requires_review"]
+        else "COMPLETED"
+    )
     session.completed_at = m.utcnow()
     session.evidence = {**session.evidence, **data.evidence}
     session.result = {**assessment_result, "submitted_result": data.result}
@@ -1115,7 +1178,8 @@ def complete_interview(
 @router.post("/applications/{application_id}/interviews/{session_id}/cancel")
 def cancel_interview(application_id: str, session_id: str, user=Depends(company_user), db=Depends(get_db)):
     session, _, _ = candidate_session(db, application_id, user.id, session_id)
-    if session.status in {"COMPLETED", "AWAITING_REVIEW", "CANCELLED"}:
+    require_latest_attempt(db, session)
+    if session.status not in {"AUTHORIZED", "SCHEDULED", "IN_PROGRESS"}:
         raise HTTPException(409, "This interview cannot be cancelled")
     session.status = "CANCELLED"
     add_event(db, session, "CANCELLED", user.id)
@@ -1128,7 +1192,8 @@ def request_interview_human_review(
     application_id: str, session_id: str, data: s.ManualReviewRequest, user=Depends(company_user), db=Depends(get_db)
 ):
     """Let a candidate challenge an AI screening outcome for human review."""
-    session, application, round_row = candidate_session(db, application_id, user.id, session_id)
+    session, application, round_row = candidate_session(db, application_id, user.id, session_id, lock=True)
+    require_latest_attempt(db, session)
     if round_row.interview_type != "AI":
         raise HTTPException(409, "Human-review requests are only available for AI screening sessions")
     if session.status not in {"FAILED", "COMPLETED", "AWAITING_REVIEW"}:

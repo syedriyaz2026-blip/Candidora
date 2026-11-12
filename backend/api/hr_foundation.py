@@ -14,7 +14,7 @@ from backend.rbac import (
     remove_role_from_user,
     user_has_role,
 )
-from backend.security import audit, require_organization_permission, require_permission
+from backend.security import audit, require_organization_permission
 from backend.services import notify
 
 router = APIRouter(prefix="/api/hr", tags=["HR foundation"])
@@ -43,7 +43,8 @@ def access_matrix(user=Depends(require_organization_permission("organization.man
                 "resources": sorted({PERMISSIONS[item]["module"] for item in permissions if item in PERMISSIONS}),
             }
             for role, permissions in ROLE_PERMISSIONS.items()
-            if role in {"company_user", "company_admin", "hr_admin", "manager", "employee", "agency_admin", "agency_recruiter"}
+            if role
+            in {"company_user", "company_admin", "hr_admin", "manager", "employee", "agency_admin", "agency_recruiter"}
         },
         "current_user": {"id": user.id, "organization_id": user.organization_id},
     }
@@ -204,7 +205,9 @@ def company_tabs(user=Depends(require_organization_permission("organizations.rea
 
 
 @router.put("/company/tabs")
-def update_company_tabs(data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
+def update_company_tabs(
+    data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
+):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -242,7 +245,9 @@ def company_connection_test(user=Depends(require_organization_permission("organi
 
 
 @router.get("/company/ess-log-history")
-def company_ess_log_history(limit: int = 100, user=Depends(require_organization_permission("audit.read")), db=Depends(get_db)):
+def company_ess_log_history(
+    limit: int = 100, user=Depends(require_organization_permission("audit.read")), db=Depends(get_db)
+):
     organization_id = organization_for(user)
     rows = db.execute(
         select(m.Audit, m.User.email)
@@ -275,7 +280,9 @@ def company_head_office(user=Depends(require_organization_permission("organizati
 
 
 @router.put("/company/head-office")
-def update_company_head_office(data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
+def update_company_head_office(
+    data: dict, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
+):
     org = db.get(m.Organization, organization_for(user))
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -345,7 +352,9 @@ def lookup_values(
 
 @router.post("/units", status_code=201)
 def create_unit(
-    data: s.OrganizationUnitInput, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
+    data: s.OrganizationUnitInput,
+    user=Depends(require_organization_permission("organization.manage")),
+    db=Depends(get_db),
 ):
     org_id = organization_for(user)
     if data.parent_id and not db.scalar(
@@ -380,7 +389,9 @@ def create_unit(
 
 
 @router.post("/positions", status_code=201)
-def create_position(data: s.PositionInput, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)):
+def create_position(
+    data: s.PositionInput, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
+):
     org_id = organization_for(user)
     if data.unit_id and not db.scalar(
         select(m.OrganizationUnit.id).where(
@@ -443,7 +454,10 @@ def assign_member_role(
 
 @router.delete("/members/{member_id}/role/{role_name}")
 def remove_member_role(
-    member_id: str, role_name: str, user=Depends(require_organization_permission("organization.manage")), db=Depends(get_db)
+    member_id: str,
+    role_name: str,
+    user=Depends(require_organization_permission("organization.manage")),
+    db=Depends(get_db),
 ):
     org_id = organization_for(user)
     target = db.get(m.User, member_id)
@@ -463,7 +477,7 @@ def remove_member_role(
 
 
 @router.get("/approvals")
-def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(get_db)):
+def approvals(user=Depends(require_organization_permission("approvals.manage")), db=Depends(get_db)):
     org_id = organization_for(user)
     rows = db.scalars(
         select(m.ApprovalRequest)
@@ -491,7 +505,7 @@ def approvals(user=Depends(require_permission("approvals.manage")), db=Depends(g
 def decide_approval(
     approval_id: str,
     data: s.ApprovalDecisionInput,
-    user=Depends(require_permission("approvals.manage")),
+    user=Depends(require_organization_permission("approvals.manage")),
     db=Depends(get_db),
 ):
     row = db.get(m.ApprovalRequest, approval_id)
@@ -577,7 +591,7 @@ def decide_approval(
         row.id,
         decision=data.decision,
         target_type=row.target_type,
-        target_id=row.target_id,
+        resource_id=row.target_id,
     )
     notify(
         db,

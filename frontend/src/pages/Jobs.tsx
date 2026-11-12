@@ -1,3 +1,4 @@
+import { InterviewAttemptLabel } from "../components/InterviewRetry";
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
@@ -1073,7 +1074,7 @@ export function ApplicationDetail() {
                     <div className="info-strip compact" key={session.id}>
                       <div>
                         <strong>Round {session.round?.position}: {session.round?.name}</strong>
-                        <p className="muted">{session.round?.interview_type} · {session.status}</p>
+                        <p className="muted">{session.round?.interview_type} · {session.status} · <InterviewAttemptLabel attempt={session.attempt} historical={session.is_latest_attempt === false} /></p>
                         {session.reviews?.map((review: Row) => <div className="interview-feedback" key={review.created_at}>
                           <Badge>{review.decision}</Badge>{review.score != null && <strong>{review.score}/100</strong>}
                           {review.feedback && <p>{review.feedback}</p>}
@@ -1105,7 +1106,7 @@ export function ApplicationDetail() {
                         </div>
                       ) : session.status === "IN_PROGRESS" ? (
                         <AssessmentRunner applicationId={String(id)} session={session} artifactId={artifactId} setArtifactId={setArtifactId} busy={busy} act={act} onRefresh={interviews.reload} />
-                      ) : session.round?.interview_type === "AI" && ["FAILED", "COMPLETED", "AWAITING_REVIEW"].includes(session.status) && !session.evidence?.candidate_human_review_requested ? (
+                      ) : session.is_latest_attempt !== false && session.round?.interview_type === "AI" && ["FAILED", "COMPLETED", "AWAITING_REVIEW"].includes(session.status) && !session.evidence?.candidate_human_review_requested ? (
                         <Button variant="secondary" busy={busy} onClick={() => act(async () => { await send(`/applications/${id}/interviews/${session.id}/human-review`, { reason: "I am requesting human review of this AI screening outcome." }, "POST"); interviews.reload(); }, "Human review requested")}>Request human review</Button>
                       ) : null}
                     </div>

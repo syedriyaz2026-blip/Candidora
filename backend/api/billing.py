@@ -8,6 +8,7 @@ from backend import schemas as s
 from backend.db import SessionLocal, get_db
 from backend.rbac import can_access_agency, can_access_organization, get_admin_scopes, user_has_role
 from backend.security import current_user, public, require_permission, super_admin_user
+from backend.subscriber_resolver import resolve_subscriber
 from backend.subscription_service import PaymentProviderUnavailable, SubscriptionService
 
 router = APIRouter(prefix="/api/billing", tags=["Billing & Subscriptions"])
@@ -18,13 +19,18 @@ def _raise_subscription_error(error: ValueError):
     raise HTTPException(status, str(error)) from error
 
 
+def _owns_agency_subscriber(user, db, agency_id: str) -> bool:
+    """Authorize the recorded owner for this agency without changing RBAC."""
+    return db.scalar(select(m.Agency.id).where(m.Agency.id == agency_id, m.Agency.owner_user_id == user.id)) is not None
+
+
 def _can_access_subscriber(user, db, subscriber_type: str, subscriber_id: str) -> bool:
     if user_has_role(db, user.id, "super_admin"):
         return True
     if subscriber_type == "organization":
         return can_access_organization(db, user.id, subscriber_id)
     if subscriber_type == "agency":
-        return can_access_agency(db, user.id, subscriber_id)
+        return _owns_agency_subscriber(user, db, subscriber_id) or can_access_agency(db, user.id, subscriber_id)
     return subscriber_type == "user" and subscriber_id == user.id
 
 
@@ -38,7 +44,8 @@ def _require_subscription_management(user, db, subscriber_type: str, subscriber_
     ):
         raise HTTPException(403, "Company administrator access is required to manage billing")
     if subscriber_type == "agency" and not (
-        user_has_role(db, user.id, "agency_admin")
+        _owns_agency_subscriber(user, db, subscriber_id)
+        or user_has_role(db, user.id, "agency_admin")
         or user_has_role(db, user.id, "admin")
         or user_has_role(db, user.id, "super_admin")
     ):
@@ -123,9 +130,7 @@ def _get_subscriber_info(user, db):
     Organisation context is retained even when suspended; validity and billing
     management authorization remain the responsibility of their existing gates.
     """
-    from backend.api.service_catalogue import _subscriber_for_user
-
-    return _subscriber_for_user(db, user)
+    return resolve_subscriber(db, user)
 
 
 @router.get("/subscription")
@@ -307,10 +312,12 @@ def get_usage(
         )
         return {"usage": {}, "limits": free_plan.limits if free_plan else {}}
 
-    usage = db.scalars(select(m.UsageRecord).where(
-        m.UsageRecord.subscription_id == subscription.id,
-        m.UsageRecord.period == m.utcnow().strftime("%Y-%m"),
-    )).all()
+    usage = db.scalars(
+        select(m.UsageRecord).where(
+            m.UsageRecord.subscription_id == subscription.id,
+            m.UsageRecord.period == m.utcnow().strftime("%Y-%m"),
+        )
+    ).all()
 
     return {
         "usage": {u.metric: {"used": u.used, "limit": u.limit} for u in usage},
@@ -341,6 +348,7 @@ def admin_list_subscriptions(
             ).all()
         )
         agency_ids.update(scope.scope_id for scope in scopes if scope.scope_type == "agency")
+        agency_ids.update(db.scalars(select(m.Agency.id).where(m.Agency.owner_user_id == user.id)))
         query = query.where(
             or_(
                 (m.Subscription.subscriber_type == "organization") & m.Subscription.subscriber_id.in_(organization_ids),
@@ -425,7 +433,9 @@ def admin_consume_allotment(
         if not result["ok"]:
             raise HTTPException(400, "Insufficient allotment or subscriber not found")
         return result
-    success = SubscriptionService.consume_allotment(db, data.subscriber_type, data.subscriber_id, data.metric, data.amount)
+    success = SubscriptionService.consume_allotment(
+        db, data.subscriber_type, data.subscriber_id, data.metric, data.amount
+    )
     if not success:
         raise HTTPException(400, "Insufficient allotment or subscriber not found")
     return {"ok": True, "consumed": data.amount}

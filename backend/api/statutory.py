@@ -37,6 +37,18 @@ legacy_compliance_router = APIRouter(prefix="/api/Compliance", tags=["Legacy sta
 legacy_configuration_router = APIRouter(prefix="/api/StatutoryConfiguration", tags=["Legacy statutory compatibility"])
 
 
+def _pf_verification_state():
+    # These APIs prepare local artifacts only. Neither credentials, an ECR,
+    # an invoice nor a generic document upload verifies a government filing.
+    return {
+        "local_only": True,
+        "filing_status": "UNVERIFIED",
+        "payment_status": "UNVERIFIED",
+        "government_filing_verified": False,
+        "provider_payment_verified": False,
+    }
+
+
 @router.get("/locations")
 def statutory_locations(user=Depends(require_permission("organization.manage")), db=Depends(get_db)):
     rows = db.scalars(
@@ -107,9 +119,7 @@ def calculate_hra(data: s.HraCalculationInput, user=Depends(require_permission("
 @router.post("/it/income-tax-calculate")
 def calculate_income_tax_endpoint(data: dict, user=Depends(require_permission("payroll.read"))):
     try:
-        result = calculate_income_tax(
-            data.get("annual_income", 0), data.get("deductions", 0), data.get("slabs")
-        )
+        result = calculate_income_tax(data.get("annual_income", 0), data.get("deductions", 0), data.get("slabs"))
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from None
     return result
@@ -184,7 +194,8 @@ def validate_pf_input(data: s.PfMonthlyValidationInput, user=Depends(require_per
         raise HTTPException(422, "wage_ceiling must be finite")
     if any(
         value is not None and not math.isfinite(value)
-        for row in data.rows for value in (row.gross_basic_monthly, row.employee_pf, row.employer_pf)
+        for row in data.rows
+        for value in (row.gross_basic_monthly, row.employee_pf, row.employer_pf)
     ):
         raise HTTPException(422, "PF wages and contributions must be finite")
     return validate_pf_rows(
@@ -238,8 +249,9 @@ def convert_client_pf_input(
     writer.writeheader()
     count = 0
     for row in reader:
-        writer.writerow({key: row.get(mapping.get(key, key), "") or ("26" if key == "working_days" else "")
-                         for key in standard})
+        writer.writerow(
+            {key: row.get(mapping.get(key, key), "") or ("26" if key == "working_days" else "") for key in standard}
+        )
         count += 1
     audit(db, user.id, "statutory.pf.client_input.converted", data.file_name, rows=count)
     return {
@@ -447,27 +459,47 @@ def statutory_import(data: dict, user=Depends(require_permission("payroll.manage
     rows = data.get("rows")
     if import_type not in {"PF_MONTHLY", "ATTENDANCE"}:
         raise HTTPException(422, "import_type must be PF_MONTHLY or ATTENDANCE")
+    if import_type == "PF_MONTHLY" and set(data).intersection(
+        {
+            "status",
+            "filing_status",
+            "payment_status",
+            "government_filing_verified",
+            "provider_payment_verified",
+            "acknowledgement_id",
+            "acknowledgement",
+        }
+    ):
+        raise HTTPException(
+            422, "PF import prepares local records; filing, payment and acknowledgement claims are not accepted"
+        )
     if not isinstance(rows, list) or not rows:
         raise HTTPException(422, "rows must be a non-empty list")
     if len(rows) > 5000:
         raise HTTPException(422, "rows cannot exceed 5000 records")
     dry_run = bool(data.get("dry_run", True))
     if import_type == "ATTENDANCE":
-        employees = {employee.id: employee.employee_number for employee in db.scalars(
-            select(m.Employee).where(m.Employee.organization_id == organization_id_for(user))
-        ).all()}
+        employees = {
+            employee.id: employee.employee_number
+            for employee in db.scalars(
+                select(m.Employee).where(m.Employee.organization_id == organization_id_for(user))
+            ).all()
+        }
         normalized = [
             {**row, "employee_number": row.get("employee_number") or employees.get(row.get("employee_id"), "")}
-            if isinstance(row, dict) else row for row in rows
+            if isinstance(row, dict)
+            else row
+            for row in rows
         ]
-        return {"import_type": import_type, **import_statutory_attendance(
-            {"rows": normalized, "dry_run": dry_run}, user=user, db=db
-        )}
+        return {
+            "import_type": import_type,
+            **import_statutory_attendance({"rows": normalized, "dry_run": dry_run}, user=user, db=db),
+        }
     payload = {key: data[key] for key in s.PfMonthlyBatchInput.model_fields if key in data}
     try:
-        validated = s.PfMonthlyValidationInput.model_validate({
-            key: value for key, value in payload.items() if key not in {"period_year", "period_month"}
-        })
+        validated = s.PfMonthlyValidationInput.model_validate(
+            {key: value for key, value in payload.items() if key not in {"period_year", "period_month"}}
+        )
         validation = validate_pf_input(validated, user)
         if validation["invalid"] or dry_run:
             return {"import_type": import_type, **validation, "committed": False, "local_only": True}
@@ -542,7 +574,12 @@ def upload_pf_batch(
 
 
 @router.post("/pf/monthly-batches/{batch_id}/generate-working")
-def generate_pf_working(batch_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def generate_pf_working(
+    batch_id: str,
+    data: s.Input | None = None,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
     batch = db.scalar(
         select(m.PfMonthlyBatch).where(
             m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
@@ -558,38 +595,50 @@ def generate_pf_working(batch_id: str, user=Depends(require_permission("payroll.
     batch.status = "WORKING_GENERATED"
     audit(db, user.id, "statutory.pf.working.generated", batch.id, **totals)
     db.commit()
-    return {"id": batch.id, "status": batch.status, "totals": totals}
+    return {"id": batch.id, "status": batch.status, "totals": totals, **_pf_verification_state()}
 
 
 @router.get("/pf/monthly-batches/{batch_id}")
 def pf_batch_details(batch_id: str, user=Depends(require_permission("payroll.read")), db=Depends(get_db)):
-    batch = db.scalar(select(m.PfMonthlyBatch).where(
-        m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
-    ))
+    batch = db.scalar(
+        select(m.PfMonthlyBatch).where(
+            m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
+        )
+    )
     if not batch:
         raise HTTPException(404, "PF batch not found")
-    return {"id": batch.id, "period_year": batch.period_year, "period_month": batch.period_month,
-            "status": batch.status, "rows": batch.rows or [], "errors": batch.errors or [],
-            "totals": batch.totals or {},
-            "input_rows": (batch.totals or {}).get("input_rows", batch.rows or []), "local_only": True}
+    return {
+        "id": batch.id,
+        "period_year": batch.period_year,
+        "period_month": batch.period_month,
+        "status": batch.status,
+        "rows": batch.rows or [],
+        "errors": batch.errors or [],
+        "totals": batch.totals or {},
+        "input_rows": (batch.totals or {}).get("input_rows", batch.rows or []),
+        **_pf_verification_state(),
+    }
 
 
 @router.put("/pf/monthly-batches/{batch_id}")
 def correct_pf_batch(
-    batch_id: str, data: s.PfMonthlyValidationInput,
-    user=Depends(require_permission("payroll.manage")), db=Depends(get_db),
+    batch_id: str,
+    data: s.PfMonthlyValidationInput,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
 ):
-    batch = db.scalar(select(m.PfMonthlyBatch).where(
-        m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
-    ).with_for_update())
+    batch = db.scalar(
+        select(m.PfMonthlyBatch)
+        .where(m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user))
+        .with_for_update()
+    )
     if not batch:
         raise HTTPException(404, "PF batch not found")
     if batch.status not in {"UPLOADED", "VALIDATION_FAILED"}:
         raise HTTPException(409, "Generated PF working cannot be replaced")
     validation = validate_pf_input(data, user)
     batch.rows, batch.errors = validation["rows"], validation["errors"]
-    batch.totals = {"rules": data.model_dump(exclude={"rows"}),
-                    "input_rows": [row.model_dump() for row in data.rows]}
+    batch.totals = {"rules": data.model_dump(exclude={"rows"}), "input_rows": [row.model_dump() for row in data.rows]}
     batch.status = "VALIDATION_FAILED" if validation["invalid"] else "UPLOADED"
     audit(db, user.id, "statutory.pf.batch.corrected", batch.id, invalid=validation["invalid"])
     db.commit()
@@ -612,6 +661,7 @@ def pf_batches(user=Depends(require_permission("payroll.read")), db=Depends(get_
                 "status": row.status,
                 "errors": len(row.errors or []),
                 "totals": row.totals,
+                **_pf_verification_state(),
             }
             for row in rows
         ]
@@ -635,6 +685,7 @@ def pf_monthly_activities(user=Depends(require_permission("payroll.read")), db=D
                 "errors": len(row.errors or []),
                 "working_ready": row.status in {"WORKING_GENERATED", "CHALLAN_READY", "PORTAL_SUBMISSION_READY"},
                 "challan_ready": row.status in {"CHALLAN_READY", "PORTAL_SUBMISSION_READY"},
+                **_pf_verification_state(),
             }
             for row in rows
         ]
@@ -674,7 +725,12 @@ def download_pf_ecr(batch_id: str, user=Depends(require_permission("payroll.read
 
 
 @router.post("/pf/monthly-batches/{batch_id}/challan")
-def prepare_pf_challan(batch_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)):
+def prepare_pf_challan(
+    batch_id: str,
+    data: s.Input | None = None,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
+):
     batch = db.scalar(
         select(m.PfMonthlyBatch).where(
             m.PfMonthlyBatch.id == batch_id, m.PfMonthlyBatch.organization_id == organization_id_for(user)
@@ -690,7 +746,7 @@ def prepare_pf_challan(batch_id: str, user=Depends(require_permission("payroll.m
     batch.status = "CHALLAN_READY"
     audit(db, user.id, "statutory.pf.challan.prepared", batch.id, total_payable=challan["total_payable"])
     db.commit()
-    return {"id": batch.id, "status": batch.status, "challan": challan}
+    return {"id": batch.id, "status": batch.status, "challan": challan, **_pf_verification_state()}
 
 
 @router.get("/pf/monthly-batches/{batch_id}/challan")
@@ -705,7 +761,13 @@ def get_pf_challan(batch_id: str, user=Depends(require_permission("payroll.read"
     challan = (batch.totals or {}).get("challan")
     if not challan:
         raise HTTPException(409, "Prepare the challan before retrieving output")
-    return {"id": batch.id, "period_year": batch.period_year, "period_month": batch.period_month, "challan": challan}
+    return {
+        "id": batch.id,
+        "period_year": batch.period_year,
+        "period_month": batch.period_month,
+        "challan": challan,
+        **_pf_verification_state(),
+    }
 
 
 @router.get("/pf/monthly-batches/{batch_id}/activity-files")
@@ -750,7 +812,10 @@ def download_pf_activity_files(batch_id: str, user=Depends(require_permission("p
 
 @router.post("/pf/monthly-batches/{batch_id}/portal-submission-ready")
 def mark_pf_portal_submission_ready(
-    batch_id: str, user=Depends(require_permission("payroll.manage")), db=Depends(get_db)
+    batch_id: str,
+    data: s.Input | None = None,
+    user=Depends(require_permission("payroll.manage")),
+    db=Depends(get_db),
 ):
     """Mark a locally prepared batch ready for a separately controlled portal operator."""
     batch = db.scalar(
@@ -765,7 +830,7 @@ def mark_pf_portal_submission_ready(
     batch.status = "PORTAL_SUBMISSION_READY"
     audit(db, user.id, "statutory.pf.portal_submission_ready", batch.id, local_only=True)
     db.commit()
-    return {"id": batch.id, "status": batch.status, "local_only": True}
+    return {"id": batch.id, "status": batch.status, **_pf_verification_state()}
 
 
 @router.put("/pf/portal-credentials")
@@ -1741,7 +1806,15 @@ def statutory_todo(user=Depends(require_permission("documents.read")), db=Depend
         select(m.PfMonthlyBatch)
         .where(
             m.PfMonthlyBatch.organization_id == organization_id,
-            m.PfMonthlyBatch.status.in_(["UPLOADED", "WORKING_GENERATED", "CHALLAN_READY"]),
+            m.PfMonthlyBatch.status.in_(
+                [
+                    "VALIDATION_FAILED",
+                    "UPLOADED",
+                    "WORKING_GENERATED",
+                    "CHALLAN_READY",
+                    "PORTAL_SUBMISSION_READY",
+                ]
+            ),
         )
         .order_by(m.PfMonthlyBatch.period_year, m.PfMonthlyBatch.period_month)
     ).all()
@@ -1762,6 +1835,7 @@ def statutory_todo(user=Depends(require_permission("documents.read")), db=Depend
             "title": f"PF {row.period_year}-{row.period_month:02d}",
             "status": row.status,
             "errors": row.errors or [],
+            **_pf_verification_state(),
         }
         for row in batches
     )
@@ -2320,6 +2394,7 @@ def legacy_statutory_configuration(
     payloads = data if isinstance(data, list) else [data]
     normalized = operation.replace("_", "-").lower()
     if "uploadtemplate" in normalized:
+        require_permission("documents.read" if normalized.startswith("get") else "documents.manage")(user=user, db=db)
         if normalized.startswith("get") and payloads and payloads[0].get("id"):
             return upload_template_document(str(payloads[0]["id"]), user=user, db=db)
         if normalized.startswith("get"):
@@ -2332,6 +2407,8 @@ def legacy_statutory_configuration(
             }
         return save_upload_template_document(payloads[0], user=user, db=db)
     if "registerconfiguration" in normalized or "registerreportconfiguration" in normalized:
+        if normalized.startswith("preview"):
+            require_permission("reports.read")(user=user, db=db)
         if normalized.startswith("get"):
             return register_configurations(user=user, db=db)
         if normalized.startswith("save"):
@@ -2530,6 +2607,67 @@ def legacy_statutory_configuration(
     }
 
 
+_LEGACY_CENTRAL_PERMISSIONS = {
+    operation: permission
+    for permission, operations in {
+        "organization.manage": (
+            "insertupdatelocation",
+            "importlocationdataasync",
+            "uploadlocationfromexcel",
+            "getdeputedcompanylocationmappings",
+            "getexcludedpayrolllocation",
+            "importcompanyconfigdata",
+            "createorupdateholidaylist",
+            "deleteholidaylist",
+            "marklocationsasexcludedforpayrolls",
+            "saveorupdatestatutorycentral",
+            "getcompanywiselawdetailscompanywiseconfiguration",
+            "createfinancialyear",
+            "getlocationswithdetailsstatutorycentral",
+            "getlocationmasterdataasync",
+            "getstatutorycentral",
+            "getstatutorycentrallawdetails",
+        ),
+        "payroll.manage": (
+            "handledynamicattendanceprocessing",
+            "uploadmanualstatutoryattendancefromexcel",
+            "uploadmanualstatutoryattendancefromexcelv2",
+            "uploadstatutorycentralfromexcel",
+            "importfromexcel",
+            "importfromexcelv2",
+        ),
+        "documents.manage": (
+            "processtodoactivities",
+            "processtodolistactivities",
+            "runtodoactivitylist",
+            "deletecompliancedocument",
+            "uploadstatutorydocuments",
+        ),
+        "documents.read": (
+            "downloadtododocumentszip",
+            "getpendingtodolist",
+            "fetchtodolist",
+            "getpendingactivity",
+            "getpendingactivitytodolist",
+            "getholidaylist",
+        ),
+        "reports.read": ("exportemployeedetails",),
+        "organizations.read": ("generateimporttemplate",),
+        "payroll.read": (
+            "fetchpayrollmigrationdetails",
+            "getimporttype",
+            "getimporttypes",
+            "getpayrollfinyear",
+            "financialyearlist",
+            "getpayrollmonths",
+            "getpayrollmigrationdto",
+            "getmanualattendancetemplate",
+        ),
+    }.items()
+    for operation in operations
+}
+
+
 @router.post("/legacy-central/{operation}")
 def legacy_statutory_central(
     operation: str,
@@ -2539,6 +2677,12 @@ def legacy_statutory_central(
 ):
     """Local compatibility for the remaining central statutory workflows."""
     normalized = operation.replace("_", "").replace("-", "").lower()
+    permission = _LEGACY_CENTRAL_PERMISSIONS.get(normalized)
+    if not permission:
+        raise HTTPException(404, "Unsupported statutory central operation")
+    # Calling a route function directly does not execute its Depends guard.
+    # All aliases must enforce the same permission as their canonical target.
+    require_permission(permission)(user=user, db=db)
     payload = data if isinstance(data, dict) else {}
     payload_rows = (
         data if isinstance(data, list) else payload.get("rows", []) if isinstance(payload.get("rows"), list) else []

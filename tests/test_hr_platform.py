@@ -1171,8 +1171,11 @@ def test_pf_monthly_batch_upload_and_working_generation(client, db):
     working = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/generate-working")
     assert working.status_code == 200, working.text
     assert working.json()["totals"] == {
-        "employees": 1, "employee_pf": 1800.0, "employer_pf": 1800.0,
-        "employer_eps": 1249.5, "employer_epf": 550.5,
+        "employees": 1,
+        "employee_pf": 1800.0,
+        "employer_pf": 1800.0,
+        "employer_eps": 1249.5,
+        "employer_epf": 550.5,
     }
     listed = client.get("/api/statutory/pf/monthly-batches")
     assert listed.status_code == 200
@@ -1188,7 +1191,15 @@ def test_pf_monthly_batch_upload_and_working_generation(client, db):
     assert challan.json()["challan"]["total_payable"] == 3600.0
     portal_ready = client.post(f"/api/statutory/pf/monthly-batches/{batch_id}/portal-submission-ready")
     assert portal_ready.status_code == 200, portal_ready.text
-    assert portal_ready.json() == {"id": batch_id, "status": "PORTAL_SUBMISSION_READY", "local_only": True}
+    assert portal_ready.json() == {
+        "id": batch_id,
+        "status": "PORTAL_SUBMISSION_READY",
+        "local_only": True,
+        "filing_status": "UNVERIFIED",
+        "payment_status": "UNVERIFIED",
+        "government_filing_verified": False,
+        "provider_payment_verified": False,
+    }
     years = client.get("/api/statutory/payroll-financial-years")
     assert years.status_code == 200 and years.json()["items"][0]["label"] == "2026-27"
     months = client.get("/api/statutory/payroll-months?financial_year=2026")
@@ -1690,7 +1701,19 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     register_company(client, db)
     response = client.get("/api/people/reports/catalog")
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()["items"]} >= {"WORKFORCE", "ATTENDANCE", "LEAVE_BALANCE", "REIMBURSEMENTS", "NEW_JOINEES", "HEADCOUNT", "SALARY_REVISIONS", "LOANS", "ADVANCES", "CONFIRMATION", "ATTENDANCE_REGULARIZATIONS"}
+    assert {item["id"] for item in response.json()["items"]} >= {
+        "WORKFORCE",
+        "ATTENDANCE",
+        "LEAVE_BALANCE",
+        "REIMBURSEMENTS",
+        "NEW_JOINEES",
+        "HEADCOUNT",
+        "SALARY_REVISIONS",
+        "LOANS",
+        "ADVANCES",
+        "CONFIRMATION",
+        "ATTENDANCE_REGULARIZATIONS",
+    }
     modules = client.post("/api/people/reports/modules", json=[])
     assert modules.status_code == 200
     columns = client.post("/api/people/reports/columns", json={"report_id": "ATTENDANCE"})
@@ -1707,13 +1730,9 @@ def test_report_catalog_exposes_local_hr_reports(client, db):
     assert "attachment" in exported.headers.get("content-disposition", "")
     reimbursement_report = client.get("/api/people/reports/data/REIMBURSEMENTS")
     assert reimbursement_report.status_code == 200 and reimbursement_report.json()["items"] == []
-    filtered_attendance = client.get(
-        "/api/people/reports/data/ATTENDANCE?from_date=2026-01-01&to_date=2026-01-31"
-    )
+    filtered_attendance = client.get("/api/people/reports/data/ATTENDANCE?from_date=2026-01-01&to_date=2026-01-31")
     assert filtered_attendance.status_code == 200
-    filtered_export = client.get(
-        "/api/people/reports/data/ATTENDANCE/export?from_date=2026-01-01&to_date=2026-01-31"
-    )
+    filtered_export = client.get("/api/people/reports/data/ATTENDANCE/export?from_date=2026-01-01&to_date=2026-01-31")
     assert filtered_export.status_code == 200
     new_joinees = client.get("/api/people/reports/data/NEW_JOINEES?from_date=2026-01-01&to_date=2026-01-31")
     assert new_joinees.status_code == 200 and new_joinees.json()["items"] == []
@@ -1753,7 +1772,9 @@ def test_vendor_audit_activity_and_comment_workflow_is_local(client, db):
     assert completed.status_code == 200 and completed.json()["status"] == "COMPLETED"
     activities = client.get(f"/api/vendor-audits/vendors/{vendor_id}/activities")
     assert activities.status_code == 200 and activities.json()["pending"] == 0
-    assert client.post(f"/api/vendor-audits/vendors/{vendor_id}/review", json={"decision": "APPROVED"}).status_code == 200
+    assert (
+        client.post(f"/api/vendor-audits/vendors/{vendor_id}/review", json={"decision": "APPROVED"}).status_code == 200
+    )
     assert client.post(f"/api/vendor-audits/vendors/{vendor_id}/finalize").status_code == 200
 
 

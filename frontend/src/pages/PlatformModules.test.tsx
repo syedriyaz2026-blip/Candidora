@@ -487,7 +487,9 @@ describe("governed retention", () => {
     expect(
       screen.getByRole("button", { name: "Execute sweep" }),
     ).toBeDisabled();
-    expect(requests().filter(([path]) => path === reportPath)).toHaveLength(2);
+    await waitFor(() =>
+      expect(requests().filter(([path]) => path === reportPath)).toHaveLength(2),
+    );
     expect(screen.getByText("View processed records")).toBeInTheDocument();
   });
 

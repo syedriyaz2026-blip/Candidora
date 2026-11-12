@@ -24,7 +24,13 @@ from backend.db import get_db
 from backend.hr_access import employee_for, employee_scope_predicate, organization_id_for
 from backend.hr_approvals import queue_approval
 from backend.hr_lifecycle import validate_employee_status_transition, validate_reporting_line
-from backend.leave_service import employee_leave_balance, granted_leave_days, remaining_leave_days, validate_leave_request
+from backend.leave_service import (
+    employee_leave_balance,
+    granted_leave_days,
+    remaining_leave_days,
+    validate_leave_request,
+)
+from backend.lifecycle_relationships import record_employee_relationships
 from backend.payroll_service import calculate_salary_components, evaluate_payroll_formula
 from backend.performance_service import validate_performance_cycle
 from backend.rbac import assign_role_to_user, user_has_permission, user_has_role
@@ -41,7 +47,17 @@ LAUNCH_CONTROL_KEYS = {
     "external_penetration_test",
     "backup_restore_rehearsal",
 }
-PROFILE_CARD_SECTIONS = {"bank", "education", "passport", "personal", "family", "address", "language", "nomination", "career"}
+PROFILE_CARD_SECTIONS = {
+    "bank",
+    "education",
+    "passport",
+    "personal",
+    "family",
+    "address",
+    "language",
+    "nomination",
+    "career",
+}
 
 
 org_id = organization_id_for
@@ -528,7 +544,15 @@ def report_columns_compat(data: dict, user=Depends(require_permission("reports.r
         "LOANS": ["employee_number", "principal", "installments", "interest_rate", "outstanding", "status", "note"],
         "ADVANCES": ["employee_number", "amount", "installments", "outstanding", "status", "note"],
         "CONFIRMATION": ["total_employees", "decisions", "letters_released"],
-        "ATTENDANCE_REGULARIZATIONS": ["employee_id", "attendance_id", "requested_status", "requested_hours", "reason", "status", "decision_note"],
+        "ATTENDANCE_REGULARIZATIONS": [
+            "employee_id",
+            "attendance_id",
+            "requested_status",
+            "requested_hours",
+            "reason",
+            "status",
+            "decision_note",
+        ],
     }
     report_id = str(data.get("report_id") or data.get("module") or "").upper()
     if report_id not in columns:
@@ -799,14 +823,23 @@ def dynamic_report_export(
     payload = dynamic_report_data(report_id, from_date, to_date, user, db)
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
-        items = [{"report_id": report_id.upper(), **payload}] if isinstance(payload, dict) else [{"report_id": report_id.upper(), "value": payload}]
+        items = (
+            [{"report_id": report_id.upper(), **payload}]
+            if isinstance(payload, dict)
+            else [{"report_id": report_id.upper(), "value": payload}]
+        )
     rows = [item for item in items if isinstance(item, dict)]
     fields = list(dict.fromkeys(key for row in rows for key in row))
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=fields or ["report_id"], extrasaction="ignore")
     writer.writeheader()
     for row in rows:
-        writer.writerow({key: value if isinstance(value, (str, int, float, type(None))) else json.dumps(value) for key, value in row.items()})
+        writer.writerow(
+            {
+                key: value if isinstance(value, (str, int, float, type(None))) else json.dumps(value)
+                for key, value in row.items()
+            }
+        )
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
@@ -1098,7 +1131,7 @@ def convert_offer_to_employee(
     candidate = db.get(m.User, data.user_id)
     if candidate:
         candidate.employee_status = "ONBOARDING"
-        if candidate.candidate_status != "ONBOARDING":
+        if candidate.candidate_status not in {"ONBOARDING", "EMPLOYEE"}:
             record_candidate_status(
                 db,
                 candidate,
@@ -1109,6 +1142,7 @@ def convert_offer_to_employee(
                 offer_id=offer.id,
                 validate=False,
             )
+    record_employee_relationships(db, employee, user)
     # A candidate keeps the same account, but the accepted company offer makes
     # the employee self-service portal the primary workspace for this login.
     # The original candidate role remains attached as history/eligibility data
@@ -1477,7 +1511,9 @@ def candidate_onboarding_queue(
 
 
 @router.get("/candidate-onboarding/{case_id}")
-def candidate_onboarding_review_case(case_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)):
+def candidate_onboarding_review_case(
+    case_id: str, user=Depends(require_permission("employees.read")), db=Depends(get_db)
+):
     row = db.scalar(
         select(m.OnboardingCase).where(
             m.OnboardingCase.id == case_id,
@@ -1565,8 +1601,10 @@ def review_candidate_onboarding_item(
         reviewer_user_id=user.id,
     )
     db.add(review)
-    if any((row.item_status or {}).get(item) in {"REJECTED", "RESUBMISSION_REQUIRED"}
-           for item in (row.required_items or [])):
+    if any(
+        (row.item_status or {}).get(item) in {"REJECTED", "RESUBMISSION_REQUIRED"}
+        for item in (row.required_items or [])
+    ):
         row.status = "RESUBMISSION_REQUIRED"
     else:
         row.status = "APPROVED" if onboarding_review_complete(row) else "UNDER_REVIEW"
@@ -1580,9 +1618,23 @@ def review_candidate_onboarding_item(
         "/candidate/onboarding",
         "onboarding",
     )
-    audit(db, user.id, "candidate.onboarding.item_reviewed", review.id, case_id=row.id, item_key=normalized_item, status=data.status)
+    audit(
+        db,
+        user.id,
+        "candidate.onboarding.item_reviewed",
+        review.id,
+        case_id=row.id,
+        item_key=normalized_item,
+        status=data.status,
+    )
     db.commit()
-    return {"id": review.id, "case_id": row.id, "item_key": normalized_item, "status": data.status, "case_status": row.status}
+    return {
+        "id": review.id,
+        "case_id": row.id,
+        "item_key": normalized_item,
+        "status": data.status,
+        "case_status": row.status,
+    }
 
 
 @router.post("/employees", status_code=201)
@@ -1609,7 +1661,9 @@ def create_employee(
         offer, application, job = accepted_offer
         case = db.scalar(select(m.OnboardingCase).where(m.OnboardingCase.offer_id == offer.id))
         if not case or case.status not in {"APPROVED", "COMPLETED"} or not onboarding_review_complete(case):
-            raise HTTPException(409, "Accepted offers must complete the approved onboarding case before employee creation")
+            raise HTTPException(
+                409, "Accepted offers must complete the approved onboarding case before employee creation"
+            )
         if case.employee_id:
             raise HTTPException(409, "The approved onboarding case is already linked to an employee")
     if db.scalar(
@@ -1655,6 +1709,7 @@ def create_employee(
         accepted_offer[0].status = "ACCEPTED"
         case.employee_id = row.id
         case.status = "APPROVED"
+        record_employee_relationships(db, row, user)
     audit(db, user.id, "employee.created", row.id, employee_number=row.employee_number)
     db.commit()
     db.refresh(row)
@@ -2067,10 +2122,13 @@ def issue_employee_asset(
     employee_for(db, user, employee_id)
     if data.employee_id != employee_id:
         raise HTTPException(422, "Employee id does not match asset path")
-    if db.scalar(select(m.EmployeeAsset.id).where(
-        m.EmployeeAsset.organization_id == org_id(user), m.EmployeeAsset.asset_code == data.asset_code,
-        m.EmployeeAsset.status == "ISSUED",
-    )):
+    if db.scalar(
+        select(m.EmployeeAsset.id).where(
+            m.EmployeeAsset.organization_id == org_id(user),
+            m.EmployeeAsset.asset_code == data.asset_code,
+            m.EmployeeAsset.status == "ISSUED",
+        )
+    ):
         raise HTTPException(409, "This asset is already issued; return it before issuing it again")
     row = m.EmployeeAsset(organization_id=org_id(user), **data.model_dump())
     db.add(row)
@@ -2848,6 +2906,7 @@ def complete_onboarding(
         case.completed_at = m.utcnow()
         case.reviewed_at = m.utcnow()
         case.reviewed_by = user.id
+        record_employee_relationships(db, row, user)
     audit(db, user.id, "employee.onboarding.completed", row.id, checklist=data.checklist)
     db.commit()
     return {"id": row.id, "status": row.status, "profile": row.profile}
@@ -4715,10 +4774,14 @@ def salary_card_employees(
 ):
     """Return the local employee list used by salary-card consumers."""
     organization_id = org_id(user)
-    query = select(m.Employee).where(
-        m.Employee.organization_id == organization_id,
-        employee_scope_predicate(db, user),
-    ).order_by(m.Employee.employee_number)
+    query = (
+        select(m.Employee)
+        .where(
+            m.Employee.organization_id == organization_id,
+            employee_scope_predicate(db, user),
+        )
+        .order_by(m.Employee.employee_number)
+    )
     requested = (data or {}).get("employee_ids") or []
     if requested:
         query = query.where(m.Employee.id.in_(requested))
@@ -5074,22 +5137,31 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
         .order_by(m.PerformanceReview.created_at.desc())
         .limit(20)
     ).all()
-    assets = db.scalars(select(m.EmployeeAsset).where(
-        m.EmployeeAsset.employee_id == employee.id, m.EmployeeAsset.organization_id == org_id(user)
-    )).all()
+    assets = db.scalars(
+        select(m.EmployeeAsset).where(
+            m.EmployeeAsset.employee_id == employee.id, m.EmployeeAsset.organization_id == org_id(user)
+        )
+    ).all()
     shifts = db.execute(
         select(m.EmployeeShiftAssignment, m.WorkShift)
         .join(m.WorkShift, m.WorkShift.id == m.EmployeeShiftAssignment.shift_id)
-        .where(m.EmployeeShiftAssignment.employee_id == employee.id,
-               m.EmployeeShiftAssignment.organization_id == org_id(user),
-               m.WorkShift.organization_id == org_id(user),
-               m.EmployeeShiftAssignment.active.is_(True), m.WorkShift.active.is_(True))
+        .where(
+            m.EmployeeShiftAssignment.employee_id == employee.id,
+            m.EmployeeShiftAssignment.organization_id == org_id(user),
+            m.WorkShift.organization_id == org_id(user),
+            m.EmployeeShiftAssignment.active.is_(True),
+            m.WorkShift.active.is_(True),
+        )
         .order_by(m.EmployeeShiftAssignment.effective_from.desc())
     ).all()
-    regularizations = db.scalars(select(m.AttendanceRegularization).where(
-        m.AttendanceRegularization.employee_id == employee.id,
-        m.AttendanceRegularization.organization_id == org_id(user),
-    ).order_by(m.AttendanceRegularization.created_at.desc())).all()
+    regularizations = db.scalars(
+        select(m.AttendanceRegularization)
+        .where(
+            m.AttendanceRegularization.employee_id == employee.id,
+            m.AttendanceRegularization.organization_id == org_id(user),
+        )
+        .order_by(m.AttendanceRegularization.created_at.desc())
+    ).all()
     exit_cases = db.scalars(
         select(m.ExitCase).where(m.ExitCase.employee_id == employee.id).order_by(m.ExitCase.created_at.desc()).limit(10)
     ).all()
@@ -5118,17 +5190,33 @@ def self_service(user=Depends(current_user), db=Depends(get_db)):
             "profile": employee.profile,
         },
         "leave_policies": policy_balances,
-        "assets": [{"id": row.id, "asset_code": row.asset_code, "asset_type": row.asset_type,
-                    "status": row.status} for row in assets],
-        "shifts": [{"id": assignment.id, "name": shift.name, "start_time": shift.start_time,
-                    "end_time": shift.end_time, "effective_from": assignment.effective_from.isoformat(),
-                    "effective_to": assignment.effective_to.isoformat() if assignment.effective_to else None}
-                   for assignment, shift in shifts],
-        "attendance_regularizations": [{"id": row.id, "attendance_id": row.attendance_id,
-                                        "status": row.status, "reason": row.reason,
-                                        "requested_status": row.requested_status,
-                                        "requested_hours": row.requested_hours,
-                                        "decision_note": row.decision_note} for row in regularizations],
+        "assets": [
+            {"id": row.id, "asset_code": row.asset_code, "asset_type": row.asset_type, "status": row.status}
+            for row in assets
+        ],
+        "shifts": [
+            {
+                "id": assignment.id,
+                "name": shift.name,
+                "start_time": shift.start_time,
+                "end_time": shift.end_time,
+                "effective_from": assignment.effective_from.isoformat(),
+                "effective_to": assignment.effective_to.isoformat() if assignment.effective_to else None,
+            }
+            for assignment, shift in shifts
+        ],
+        "attendance_regularizations": [
+            {
+                "id": row.id,
+                "attendance_id": row.attendance_id,
+                "status": row.status,
+                "reason": row.reason,
+                "requested_status": row.requested_status,
+                "requested_hours": row.requested_hours,
+                "decision_note": row.decision_note,
+            }
+            for row in regularizations
+        ],
         "leave_requests": [
             {
                 "id": x.id,
@@ -5211,9 +5299,7 @@ def self_service_onboarding(user=Depends(current_user), db=Depends(get_db)):
 
 
 @router.put("/self-service/onboarding")
-def save_self_service_onboarding(
-    data: s.OnboardingReviewInput, user=Depends(current_user), db=Depends(get_db)
-):
+def save_self_service_onboarding(data: s.OnboardingReviewInput, user=Depends(current_user), db=Depends(get_db)):
     """Save candidate-provided pre-onboarding data without changing HR status."""
     employee = db.scalar(
         select(m.Employee).where(m.Employee.user_id == user.id, m.Employee.organization_id == org_id(user))
@@ -5298,9 +5384,7 @@ def self_service_profile_section(section: str, user=Depends(current_user), db=De
 
 
 @router.put("/self-service/profile-sections/{section}")
-def save_self_service_profile_section(
-    section: str, data: dict, user=Depends(current_user), db=Depends(get_db)
-):
+def save_self_service_profile_section(section: str, data: dict, user=Depends(current_user), db=Depends(get_db)):
     if section not in PROFILE_CARD_SECTIONS:
         raise HTTPException(404, "Profile section not found")
     if not isinstance(data, dict):
@@ -6398,9 +6482,11 @@ def create_review(
     cycle = db.get(m.PerformanceCycle, cycle_id)
     if not cycle or cycle.organization_id != org_id(user):
         raise HTTPException(404, "Performance cycle not found")
-    if db.scalar(select(m.PerformanceReview.id).where(
-        m.PerformanceReview.employee_id == employee_id, m.PerformanceReview.cycle_id == cycle_id
-    )):
+    if db.scalar(
+        select(m.PerformanceReview.id).where(
+            m.PerformanceReview.employee_id == employee_id, m.PerformanceReview.cycle_id == cycle_id
+        )
+    ):
         raise HTTPException(409, "An employee review already exists for this cycle")
     if data.status == "ACKNOWLEDGED" and data.rating is None:
         raise HTTPException(422, "A rating is required before acknowledging a review")
@@ -6842,7 +6928,9 @@ def withdraw_exit_case(case_id: str, user=Depends(current_user), db=Depends(get_
     if case.status not in {"REQUESTED", "PENDING"}:
         raise HTTPException(409, "Only an open exit case can be withdrawn")
     case.status = "WITHDRAWN"
-    employee.status = "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+    employee.status = (
+        "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+    )
     linked_user = db.get(m.User, employee.user_id)
     if linked_user:
         linked_user.employee_status = employee.status
@@ -7198,7 +7286,13 @@ def verify_document(
         if case and item_key and item_key in (case.required_items or []):
             item_status = "ACCEPTED" if data.decision == "APPROVED" else "RESUBMISSION_REQUIRED"
             case.item_status = {**(case.item_status or {}), item_key: item_status}
-            case.status = "RESUBMISSION_REQUIRED" if item_status == "RESUBMISSION_REQUIRED" else "APPROVED" if onboarding_review_complete(case) else "UNDER_REVIEW"
+            case.status = (
+                "RESUBMISSION_REQUIRED"
+                if item_status == "RESUBMISSION_REQUIRED"
+                else "APPROVED"
+                if onboarding_review_complete(case)
+                else "UNDER_REVIEW"
+            )
             case.reviewed_at = m.utcnow()
             case.reviewed_by = user.id
             db.add(
@@ -7956,7 +8050,9 @@ def decide_exit(
     if data.decision == "COMPLETED":
         employee.status = "EXITED"
     elif data.decision == "CANCELLED":
-        employee.status = "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+        employee.status = (
+            "ONBOARDING" if (case.checklist or {}).get("previous_employee_status") == "ONBOARDING" else "ACTIVE"
+        )
         cancel_pending_approvals(db, "EXIT_CASE", case.id, user.id, data.note)
     linked_user = db.get(m.User, employee.user_id)
     if linked_user:

@@ -48,11 +48,21 @@ def mysql_backup(database_url: str, destination: Path, dump_command: str) -> Non
     environment = os.environ.copy()
     if parsed.password:
         environment["MYSQL_PWD"] = unquote(parsed.password)
-    with destination.open("wb") as output:
-        try:
+    created = False
+    try:
+        with destination.open("xb") as output:
+            created = True
             result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE, env=environment, timeout=300)
-        except FileNotFoundError as exc:
-            raise SystemExit(f"Backup command not found: {dump_command}") from exc
+    except FileExistsError as exc:
+        raise SystemExit(f"Refusing to overwrite existing backup: {destination}") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # A failed launch or interrupted dump is not a usable backup. Remove
+        # only this invocation's incomplete artifact after its handle closes.
+        if created:
+            destination.unlink(missing_ok=True)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise SystemExit("mysqldump timed out; incomplete backup removed") from exc
+        raise SystemExit(f"Backup command could not run: {dump_command}") from exc
     if result.returncode:
         destination.unlink(missing_ok=True)
         raise SystemExit(

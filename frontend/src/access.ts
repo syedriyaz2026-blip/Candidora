@@ -15,6 +15,7 @@ export function workspacePath(user: User) {
 }
 
 export const workspacePermissions: Record<string, string[]> = {
+  "/admin/support": ["support.manage"],
   "/admin/users": ["users.read"],
   "/admin/organizations": ["organizations.read"],
   "/admin/agencies": ["agencies.read"],

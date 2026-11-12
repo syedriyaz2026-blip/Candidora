@@ -1,0 +1,220 @@
+"""Internal ledger projections of authorized, canonical lifecycle records.
+
+These helpers do not authorize business actions or accept arbitrary graph
+endpoints. Callers keep their existing authorization and transaction. Only IDs
+and scope proved by the domain records are recorded; no consent, access grants,
+or candidate profile data are copied. Agency representation remains separate.
+"""
+
+import hashlib
+import json
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from backend import models as m
+from backend.rbac import user_has_permission
+
+
+def _record(
+    db,
+    *,
+    source_type,
+    source_id,
+    subject_type,
+    subject_id,
+    relationship_type,
+    target_type,
+    target_id,
+    scope_type,
+    scope_id,
+    organization_id,
+    actor_id,
+    metadata,
+):
+    # A source-specific key cannot collide with the manual graph writer's key.
+    # Source identity, not the append-only lifecycle event ID, defines replay.
+    identity = dict(
+        source_type=source_type,
+        source_id=source_id,
+        subject_type=subject_type,
+        subject_id=subject_id,
+        relationship_type=relationship_type,
+        target_type=target_type,
+        target_id=target_id,
+        scope_type=scope_type,
+        scope_id=scope_id,
+    )
+    # Keep the namespace inside the digest: the persisted key must fit even a
+    # VARCHAR(64) deployment, independently of a wider local model declaration.
+    key = hashlib.sha256(json.dumps({"namespace": "lifecycle", **identity}, sort_keys=True).encode()).hexdigest()
+    statement = select(m.EntityRelationship).where(
+        *(getattr(m.EntityRelationship, name) == value for name, value in identity.items())
+    )
+    # Revocation clears dedupe_key in the graph engine. A replay must not
+    # recreate or reactivate that historical source relationship.
+    existing = db.scalar(statement)
+    if existing:
+        return existing
+    row = m.EntityRelationship(
+        **identity,
+        organization_id=organization_id,
+        agency_id=None,
+        created_by_user_id=actor_id,
+        dedupe_key=key,
+        metadata_json=metadata,
+        reason="Recorded from the canonical lifecycle transaction.",
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError:
+        # A competing emitter may win the unique key. Do not swallow other
+        # constraint failures or roll back the caller's business transaction.
+        existing = db.scalar(statement)
+        if existing:
+            return existing
+        raise
+    return row
+
+
+def record_direct_application(db, application: m.Application):
+    """Record creation, never claim that a prepared application was submitted."""
+    if not application.id or application.source_type != "DIRECT":
+        return None
+    canonical = db.scalar(select(m.Application).where(m.Application.id == application.id))
+    if canonical is None:
+        return None
+    job = db.get(m.Job, canonical.job_id)
+    role = db.get(m.Role, canonical.role_id)
+    candidate = db.get(m.User, canonical.user_id)
+    if not job or not role or role.user_id != canonical.user_id or not candidate or not candidate.active:
+        return None
+    return _record(
+        db,
+        source_type="DIRECT_APPLICATION",
+        source_id=canonical.id,
+        subject_type="CANDIDATE",
+        subject_id=canonical.user_id,
+        relationship_type="CREATED",
+        target_type="APPLICATION",
+        target_id=canonical.id,
+        scope_type="JOB",
+        scope_id=job.id,
+        organization_id=job.organization_id,
+        actor_id=canonical.user_id,
+        metadata={"application_id": canonical.id, "job_id": job.id},
+    )
+
+
+def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
+    """Project an existing employee bridge; a candidate status alone is insufficient."""
+    return _record_onboarding_bridge(
+        db,
+        candidate_id=event.user_id,
+        application_id=event.application_id,
+        offer_id=event.offer_id,
+        actor_id=event.actor_user_id,
+        phase=event.status,
+    )
+
+
+def record_employee_relationships(db, employee: m.Employee, actor: m.User):
+    """Project this exact canonical employee without manufacturing a lifecycle event."""
+    if not employee.id:
+        return []
+    return _record_onboarding_bridge(
+        db,
+        candidate_id=employee.user_id,
+        application_id=employee.source_application_id,
+        offer_id=employee.source_offer_id,
+        actor_id=actor.id,
+        phase={"ONBOARDING": "ONBOARDING", "ACTIVE": "EMPLOYEE"}.get(employee.status),
+        employee_id=employee.id,
+        require_hr_actor=True,
+    )
+
+
+def _record_onboarding_bridge(
+    db, *, candidate_id, application_id, offer_id, actor_id, phase, employee_id=None, require_hr_actor=False
+):
+    if phase not in {"ONBOARDING", "EMPLOYEE"} or not application_id or not offer_id:
+        return []
+    # Queries autoflush the employee/case changes already made by the authorized
+    # workflow. Every join is canonical: never infer an employee by email/name,
+    # arbitrary metadata, or the candidate's current organization membership.
+    statement = (
+        select(m.OnboardingCase, m.Application, m.Job, m.Employee)
+        .join(m.Application, m.Application.id == m.OnboardingCase.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .join(m.Offer, m.Offer.id == m.OnboardingCase.offer_id)
+        .join(m.Employee, m.Employee.id == m.OnboardingCase.employee_id)
+        .where(
+            m.OnboardingCase.candidate_user_id == candidate_id,
+            m.Application.user_id == candidate_id,
+            m.Employee.user_id == candidate_id,
+            m.Application.id == application_id,
+            m.Offer.id == offer_id,
+            m.Offer.application_id == m.Application.id,
+            m.Offer.status == "ACCEPTED",
+            m.Application.status.in_(["OFFER_ACCEPTED", "HIRED"]),
+            m.OnboardingCase.organization_id == m.Job.organization_id,
+            m.Employee.organization_id == m.OnboardingCase.organization_id,
+            m.Employee.source_application_id == m.Application.id,
+            m.Employee.source_offer_id == m.Offer.id,
+            m.Employee.status == ("ACTIVE" if phase == "EMPLOYEE" else "ONBOARDING"),
+        )
+    )
+    if employee_id is not None:
+        statement = statement.where(m.Employee.id == employee_id)
+    row = db.execute(statement).first()
+    if not row:
+        return []
+    case, application, job, employee = row
+    if case.status not in {"IN_PROGRESS", "UNDER_REVIEW", "RESUBMISSION_REQUIRED", "APPROVED", "COMPLETED"}:
+        return []
+    if phase == "EMPLOYEE":
+        from backend.candidate_lifecycle import onboarding_review_complete
+
+        if case.status not in {"APPROVED", "COMPLETED"} or not onboarding_review_complete(case):
+            return []
+    actor = db.get(m.User, actor_id)
+    if not actor or not actor.active:
+        return []
+    if require_hr_actor or phase == "EMPLOYEE" or actor.id != candidate_id:
+        if actor.organization_id != case.organization_id or not user_has_permission(db, actor.id, "employees.manage"):
+            return []
+    metadata = {
+        "application_id": application.id,
+        "job_id": job.id,
+        "offer_id": case.offer_id,
+        "onboarding_case_id": case.id,
+        "employee_id": employee.id,
+    }
+    edges = [
+        ("CANDIDATE", application.user_id, "SCOPED_TO", "EMPLOYEE", employee.id),
+        ("APPLICATION", application.id, "SCOPED_TO", "EMPLOYEE", employee.id),
+    ]
+    # ONBOARDING is not active employment. Emit this fact only after the HR
+    # workflow has changed the same employee to ACTIVE and approved the case.
+    if phase == "EMPLOYEE":
+        edges.append(("EMPLOYEE", employee.id, "EMPLOYED_BY", "ORGANIZATION", case.organization_id))
+    return [
+        _record(
+            db,
+            source_type="ONBOARDING_CASE",
+            source_id=case.id,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            relationship_type=relationship_type,
+            target_type=target_type,
+            target_id=target_id,
+            scope_type="ORGANIZATION",
+            scope_id=case.organization_id,
+            organization_id=case.organization_id,
+            actor_id=actor.id,
+            metadata=metadata,
+        )
+        for subject_type, subject_id, relationship_type, target_type, target_id in edges
+    ]

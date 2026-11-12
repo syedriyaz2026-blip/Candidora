@@ -50,13 +50,9 @@ jobs:
       - name: API, worker, security and MySQL tests
         run: uv run pytest --junitxml=.runtime/ci-results.xml
       - name: Migration upgrade, downgrade, and drift
-        run: |
-          uv run python -m alembic stamp base --purge
-          uv run python -c "from backend.db import Base, engine; from backend import models; Base.metadata.drop_all(engine)"
-          uv run alembic upgrade head
-          uv run alembic check
-          uv run alembic downgrade base
-          uv run alembic upgrade head
+        env:
+          MIGRATION_ROLLBACK_CHECK: 'true'
+        run: uv run python scripts/check-migrations.py
       - name: Frontend typecheck, unit tests and build
         working-directory: frontend
         run: |

@@ -54,10 +54,6 @@ def upgrade():
 
 
 def downgrade():
-    for name in (
-        "ix_service_module_relationships_type",
-        "ix_service_module_relationships_target",
-        "ix_service_module_relationships_source",
-    ):
-        op.drop_index(name, table_name="service_module_relationships")
+    # Dropping the table removes its indexes and constraints together. MySQL
+    # rejects removing an index that still supports a live foreign key.
     op.drop_table("service_module_relationships")

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from backend import models as m
 from backend.assessment_engine import attach_universal_role
 from backend.config import settings
+from backend.lifecycle_relationships import record_direct_application
 from backend.matching import ENGINE_VERSION, analyze_job_description, estimate
 from backend.recruitment_policy import score_decision
 from backend.resume_parser import contains
@@ -391,6 +392,10 @@ def create_application(db, user_id, job_id, role_id, *, allow_agency_only=False)
             else ""
         ),
     )
+    # Consent preparation uses this same factory before switching the source to
+    # AGENCY. It is not a direct application creation event.
+    if not allow_agency_only:
+        record_direct_application(db, application)
     from backend.workflow_engine import trigger_workflows
 
     trigger_workflows(

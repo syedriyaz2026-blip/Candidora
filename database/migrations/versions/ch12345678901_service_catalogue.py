@@ -82,25 +82,6 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_index("ix_service_entitlements_subscriber_status", table_name="service_entitlements")
-    for name in (
-        "ix_service_entitlements_expires_at",
-        "ix_service_entitlements_activated_by_user_id",
-        "ix_service_entitlements_status",
-        "ix_service_entitlements_service_id",
-        "ix_service_entitlements_subscriber_id",
-        "ix_service_entitlements_subscriber_type",
-    ):
-        op.drop_index(name, table_name="service_entitlements")
+    # MySQL requires FK-supporting indexes until their table is removed.
     op.drop_table("service_entitlements")
-    op.drop_index("ix_service_catalogue_module_public", table_name="service_catalogue_items")
-    for name in (
-        "ix_service_catalogue_items_is_public",
-        "ix_service_catalogue_items_status",
-        "ix_service_catalogue_items_module_code",
-        "ix_service_catalogue_items_node_type",
-        "ix_service_catalogue_parent_status",
-        "ix_service_catalogue_items_parent_id",
-    ):
-        op.drop_index(name, table_name="service_catalogue_items")
     op.drop_table("service_catalogue_items")

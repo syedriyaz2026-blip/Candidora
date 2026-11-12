@@ -9,11 +9,12 @@ from alembic import command
 from alembic.config import Config
 from dotenv import dotenv_values
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.schema import DropTable
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
+
+from scripts.migration_test_target import migration_test_target  # noqa: E402
 
 # The rehearsal resets one shared local test database. Serialize concurrent
 # local/CI invocations so two runners cannot interleave downgrade/upgrade DDL.
@@ -40,16 +41,7 @@ while True:
             raise SystemExit("Timed out waiting for another local MySQL migration rehearsal")
         time.sleep(1)
 
-values = dotenv_values(root / ".env")
-source = make_url(values["DATABASE_URL"])
-if (
-    source.host != "127.0.0.1"
-    or source.port != 28779
-    or source.database != "jobagent"
-    or source.get_backend_name() != "mysql"
-):
-    raise SystemExit("Migration reset is restricted to this workspace's local MySQL test database")
-test_url = source.set(database="jobagent_test")
+test_url = migration_test_target(dotenv_values(root / ".env"), os.environ)
 os.environ["DATABASE_URL"] = test_url.render_as_string(hide_password=False)
 from backend import models  # noqa: E402, F401
 from backend.db import Base  # noqa: E402

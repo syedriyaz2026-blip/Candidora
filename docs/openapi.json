@@ -23,6 +23,29 @@
         "title": "AccountDeactivate",
         "type": "object"
       },
+      "ActivationInput": {
+        "additionalProperties": false,
+        "description": "Only preferences are accepted; tenant, permission and billing scope are server-owned.",
+        "properties": {
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 2,
+                "minLength": 2,
+                "pattern": "^[A-Za-z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional two-letter region preference; does not configure statutory rules or providers.",
+            "title": "Region"
+          }
+        },
+        "title": "ActivationInput",
+        "type": "object"
+      },
       "AdminConsentInput": {
         "properties": {
           "agency_id": {
@@ -246,7 +269,7 @@
             "type": "string"
           },
           "role": {
-            "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
+            "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
             "title": "Role",
             "type": "string"
           }
@@ -269,7 +292,7 @@
             "type": "boolean"
           },
           "role": {
-            "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
+            "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
             "title": "Role",
             "type": "string"
           },
@@ -356,7 +379,7 @@
           "role": {
             "anyOf": [
               {
-                "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
+                "pattern": "^(super_admin|admin|platform_operations_admin|security_admin|billing_admin|support_admin|assessment_admin|company_admin|hr_admin|manager|employee|company_user|agency_admin|agency_recruiter|agency_user)$",
                 "type": "string"
               },
               {
@@ -2129,6 +2152,35 @@
           "question_id"
         ],
         "title": "AssessmentResponseInput",
+        "type": "object"
+      },
+      "Assignment": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned_to_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned To Id"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version",
+          "assigned_to_id"
+        ],
+        "title": "Assignment",
         "type": "object"
       },
       "AttendanceBulkImportInput": {
@@ -4636,6 +4688,12 @@
         "title": "HraCalculationInput",
         "type": "object"
       },
+      "Input": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "Input",
+        "type": "object"
+      },
       "InternalMessageCreate": {
         "additionalProperties": false,
         "properties": {
@@ -4807,6 +4865,22 @@
           }
         },
         "title": "InterviewProgressInput",
+        "type": "object"
+      },
+      "InterviewRetryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "InterviewRetryInput",
         "type": "object"
       },
       "InterviewReviewInput": {
@@ -7596,6 +7670,12 @@
             "title": "Summary",
             "type": "string"
           },
+          "work_authorization": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Work Authorization",
+            "type": "string"
+          },
           "work_mode": {
             "default": "Any",
             "enum": [
@@ -7970,6 +8050,28 @@
           }
         },
         "title": "RelievingLetterInput",
+        "type": "object"
+      },
+      "ReplyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version",
+          "body"
+        ],
+        "title": "ReplyCreate",
         "type": "object"
       },
       "ResumeParsedUpdate": {
@@ -9426,6 +9528,51 @@
         "title": "TemplateInput",
         "type": "object"
       },
+      "TicketCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "default": "OTHER",
+            "enum": [
+              "ACCOUNT",
+              "APPLICATION",
+              "EMPLOYMENT",
+              "TECHNICAL",
+              "OTHER"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "priority": {
+            "default": "NORMAL",
+            "enum": [
+              "LOW",
+              "NORMAL",
+              "HIGH"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 160,
+            "minLength": 3,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "description"
+        ],
+        "title": "TicketCreate",
+        "type": "object"
+      },
       "TimeTrackerInput": {
         "additionalProperties": false,
         "properties": {
@@ -9470,6 +9617,40 @@
           "start_at"
         ],
         "title": "TimeTrackerInput",
+        "type": "object"
+      },
+      "Transition": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "OPEN",
+              "IN_PROGRESS",
+              "WAITING_ON_REQUESTER",
+              "RESOLVED",
+              "CLOSED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version",
+          "status",
+          "reason"
+        ],
+        "title": "Transition",
         "type": "object"
       },
       "UsageEventInput": {
@@ -10624,6 +10805,46 @@
           }
         },
         "summary": "Create Agency",
+        "tags": [
+          "Administration"
+        ]
+      }
+    },
+    "/api/admin/agencies/{agency_id}": {
+      "get": {
+        "operationId": "get_agency_api_admin_agencies__agency_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agency",
         "tags": [
           "Administration"
         ]
@@ -12801,7 +13022,7 @@
     },
     "/api/admin/privacy/retention-report": {
       "get": {
-        "description": "Return category-level retention eligibility without mutating data.",
+        "description": "Return global eligibility only to operators authorized for global data.",
         "operationId": "retention_report_api_admin_privacy_retention_report_get",
         "responses": {
           "200": {
@@ -14939,6 +15160,56 @@
           }
         },
         "summary": "Mark Agency Interview No Show",
+        "tags": [
+          "Agency recruitment"
+        ]
+      }
+    },
+    "/api/agency/interviews/{session_id}/retry": {
+      "post": {
+        "operationId": "retry_agency_interview_api_agency_interviews__session_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewRetryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Agency Interview",
         "tags": [
           "Agency recruitment"
         ]
@@ -20723,6 +20994,65 @@
         ]
       }
     },
+    "/api/company/applications/{application_id}/interviews/{session_id}/retry": {
+      "post": {
+        "operationId": "company_retry_interview_api_company_applications__application_id__interviews__session_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewRetryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Company Retry Interview",
+        "tags": [
+          "Company hiring"
+        ]
+      }
+    },
     "/api/company/applications/{application_id}/interviews/{session_id}/review": {
       "post": {
         "operationId": "company_review_interview_api_company_applications__application_id__interviews__session_id__review_post",
@@ -21602,6 +21932,45 @@
       }
     },
     "/api/company/jobs/{job_id}/recruitment-workflow": {
+      "get": {
+        "description": "Read the full owned workflow, including internal stages, for its editor.",
+        "operationId": "company_recruitment_workflow_api_company_jobs__job_id__recruitment_workflow_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Company Recruitment Workflow",
+        "tags": [
+          "Company hiring"
+        ]
+      },
       "put": {
         "description": "Configure the same auditable stage workflow for company-owned jobs.",
         "operationId": "configure_company_recruitment_workflow_api_company_jobs__job_id__recruitment_workflow_put",
@@ -38637,8 +39006,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/ActivationInput"
                   },
                   {
                     "type": "null"
@@ -41127,6 +41495,94 @@
         ]
       }
     },
+    "/api/statutory/pf/monthly-batches/{batch_id}": {
+      "get": {
+        "operationId": "pf_batch_details_api_statutory_pf_monthly_batches__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pf Batch Details",
+        "tags": [
+          "Statutory compliance"
+        ]
+      },
+      "put": {
+        "operationId": "correct_pf_batch_api_statutory_pf_monthly_batches__batch_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PfMonthlyValidationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Correct Pf Batch",
+        "tags": [
+          "Statutory compliance"
+        ]
+      }
+    },
     "/api/statutory/pf/monthly-batches/{batch_id}/activity-files": {
       "get": {
         "operationId": "download_pf_activity_files_api_statutory_pf_monthly_batches__batch_id__activity_files_get",
@@ -41219,6 +41675,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Input"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -41299,6 +41772,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Input"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -41340,6 +41830,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Input"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -42297,6 +42804,702 @@
         "summary": "Validate Statutory Login Compat",
         "tags": [
           "Statutory compliance"
+        ]
+      }
+    },
+    "/api/support/admin/tickets": {
+      "get": {
+        "operationId": "admin_tickets_api_support_admin_tickets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OPEN",
+                    "IN_PROGRESS",
+                    "WAITING_ON_REQUESTER",
+                    "RESOLVED",
+                    "CLOSED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Tickets",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}": {
+      "get": {
+        "operationId": "admin_detail_api_support_admin_tickets__ticket_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Detail",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}/assignees": {
+      "get": {
+        "operationId": "assignees_api_support_admin_tickets__ticket_id__assignees_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assignees",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}/assignment": {
+      "post": {
+        "operationId": "assign_api_support_admin_tickets__ticket_id__assignment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Assignment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}/history": {
+      "get": {
+        "operationId": "history_api_support_admin_tickets__ticket_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "History",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}/replies": {
+      "get": {
+        "operationId": "admin_replies_api_support_admin_tickets__ticket_id__replies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Replies",
+        "tags": [
+          "Support desk"
+        ]
+      },
+      "post": {
+        "operationId": "admin_reply_api_support_admin_tickets__ticket_id__replies_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Reply",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/admin/tickets/{ticket_id}/status": {
+      "post": {
+        "operationId": "transition_api_support_admin_tickets__ticket_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transition",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/tickets": {
+      "get": {
+        "operationId": "own_tickets_api_support_tickets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OPEN",
+                    "IN_PROGRESS",
+                    "WAITING_ON_REQUESTER",
+                    "RESOLVED",
+                    "CLOSED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Tickets",
+        "tags": [
+          "Support desk"
+        ]
+      },
+      "post": {
+        "operationId": "create_ticket_api_support_tickets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Ticket",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/tickets/{ticket_id}": {
+      "get": {
+        "operationId": "own_detail_api_support_tickets__ticket_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Detail",
+        "tags": [
+          "Support desk"
+        ]
+      }
+    },
+    "/api/support/tickets/{ticket_id}/replies": {
+      "get": {
+        "operationId": "own_replies_api_support_tickets__ticket_id__replies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Replies",
+        "tags": [
+          "Support desk"
+        ]
+      },
+      "post": {
+        "operationId": "own_reply_api_support_tickets__ticket_id__replies_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Reply",
+        "tags": [
+          "Support desk"
         ]
       }
     },

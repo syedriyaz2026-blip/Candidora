@@ -809,7 +809,19 @@ class CandidateShareConsentInput(Input):
 
 class CandidateOnboardingUpdateInput(Input):
     candidate_data: dict = Field(default_factory=dict)
-    item_status: dict[str, Literal["NOT_STARTED", "REQUESTED", "UPLOADED", "UNDER_REVIEW", "ACCEPTED", "REJECTED", "RESUBMISSION_REQUIRED", "COMPLETED"]] = Field(default_factory=dict)
+    item_status: dict[
+        str,
+        Literal[
+            "NOT_STARTED",
+            "REQUESTED",
+            "UPLOADED",
+            "UNDER_REVIEW",
+            "ACCEPTED",
+            "REJECTED",
+            "RESUBMISSION_REQUIRED",
+            "COMPLETED",
+        ],
+    ] = Field(default_factory=dict)
 
 
 class CandidateOnboardingDataInput(Input):
@@ -1220,6 +1232,17 @@ class InterviewStartInput(Input):
     readiness: dict = Field(default_factory=dict)
 
 
+class InterviewRetryInput(Input):
+    reason: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_reason(cls, value):
+        if len(value.strip()) < 3:
+            raise ValueError("A retry authorization reason is required")
+        return value.strip()
+
+
 class InterviewReviewInput(Input):
     decision: Literal["PASS", "FAIL", "RETRY", "REQUEST_INTERVIEW"]
     reason: str = Field(min_length=3, max_length=2000)
@@ -1511,7 +1534,6 @@ class ClientSLAInput(Input):
     penalty: str = Field(default="", max_length=4000)
 
 
-
 class CompanyAgencyShareInput(Input):
     contract_id: str
     agency_id: str
@@ -1597,20 +1619,23 @@ class AgencyCandidateInput(Input):
 
 class AgencyCandidateUpdateInput(Input):
     recruiter_user_id: str | None = None
-    stage: Literal[
-        "PROSPECT",
-        "CONTACTED",
-        "INTERESTED",
-        "CONSENT_PENDING",
-        "CONSENT_GRANTED",
-        "PROFILE_INCOMPLETE",
-        "SCREENING",
-        "SUBMISSION_READY",
-        "SUBMITTED",
-        "WITHDRAWN",
-        "NOT_INTERESTED",
-        "DUPLICATE",
-    ] | None = None
+    stage: (
+        Literal[
+            "PROSPECT",
+            "CONTACTED",
+            "INTERESTED",
+            "CONSENT_PENDING",
+            "CONSENT_GRANTED",
+            "PROFILE_INCOMPLETE",
+            "SCREENING",
+            "SUBMISSION_READY",
+            "SUBMITTED",
+            "WITHDRAWN",
+            "NOT_INTERESTED",
+            "DUPLICATE",
+        ]
+        | None
+    ) = None
     interest_status: Literal["UNKNOWN", "INTERESTED", "NOT_INTERESTED"] | None = None
     contact_method: str | None = Field(default=None, max_length=40)
     skills: list[str] | None = Field(default=None, max_length=100)
@@ -1649,7 +1674,9 @@ class CompanyPlacementInput(Input):
 
 
 class AgencyPlacementUpdateInput(Input):
-    action: Literal["MARK_HANDOVER_READY", "CONFIRM_HANDOVER", "CLOSE_REPLACEMENT", "MARK_INVOICE_READY", "CREDIT", "DISPUTE"]
+    action: Literal[
+        "MARK_HANDOVER_READY", "CONFIRM_HANDOVER", "CLOSE_REPLACEMENT", "MARK_INVOICE_READY", "CREDIT", "DISPUTE"
+    ]
     note: str = Field(default="", max_length=4000)
 
 

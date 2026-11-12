@@ -15,7 +15,15 @@ from backend.agency_operations import create_contract_version, recruiter_has_ass
 from backend.assessment_engine import attach_universal_role, validate_round_config
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
-from backend.interviews import add_event, advance_after_review, build_report
+from backend.interviews import (
+    add_event,
+    advance_after_review,
+    authorize_retry,
+    build_report,
+    interview_write_guard,
+    require_latest_attempt,
+    require_retry_reviewer,
+)
 from backend.matching import analyze_job_description
 from backend.rbac import user_has_role
 from backend.recruiting_views import agency_job_view, clean_url, job_values
@@ -50,8 +58,7 @@ def _agency_candidate_projection(db, candidate, application_id, agency_id):
         )
     )
     allowed = bool(
-        consent
-        and set(consent.consent_types or []).intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"})
+        consent and set(consent.consent_types or []).intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"})
     )
     return {
         "id": candidate.id,
@@ -110,7 +117,9 @@ def create_client_contract(data: s.ClientContractInput, user=Depends(agency_user
     )
     db.add(contract)
     db.flush()
-    create_contract_version(db, contract, user.id, status="DRAFT", change_note="Initial contract draft", version_number=1)
+    create_contract_version(
+        db, contract, user.id, status="DRAFT", change_note="Initial contract draft", version_number=1
+    )
     audit(db, user.id, "agency.client_contract.created", contract.id, organization_id=organization.id)
     db.commit()
     return public(contract)
@@ -132,10 +141,25 @@ def revise_client_contract(
     if contract.status == "TERMINATED":
         raise HTTPException(409, "A terminated contract cannot be revised")
     allowed = {
-        "title", "contract_type", "end_date", "terms", "value", "currency", "fee_type", "fee_percentage",
-        "fixed_placement_fee", "replacement_period_days", "payment_terms", "candidate_ownership_days",
-        "submission_limit", "covered_industries", "covered_locations", "covered_job_types",
-        "confidentiality_terms", "data_processing_terms", "contact_persons",
+        "title",
+        "contract_type",
+        "end_date",
+        "terms",
+        "value",
+        "currency",
+        "fee_type",
+        "fee_percentage",
+        "fixed_placement_fee",
+        "replacement_period_days",
+        "payment_terms",
+        "candidate_ownership_days",
+        "submission_limit",
+        "covered_industries",
+        "covered_locations",
+        "covered_job_types",
+        "confidentiality_terms",
+        "data_processing_terms",
+        "contact_persons",
     }
     values = data.model_dump(exclude_unset=True)
     change_note = values.pop("change_note", "")
@@ -152,7 +176,15 @@ def revise_client_contract(
     db.flush()
     version = create_contract_version(db, contract, user.id, change_note=change_note, status="DRAFT")
     history = list(contract.approval_history or [])
-    history.append({"status": "REVISION_DRAFT", "version": version.version_number, "actor_user_id": user.id, "at": m.utcnow().isoformat(), "fields": changed})
+    history.append(
+        {
+            "status": "REVISION_DRAFT",
+            "version": version.version_number,
+            "actor_user_id": user.id,
+            "at": m.utcnow().isoformat(),
+            "fields": changed,
+        }
+    )
     contract.approval_history = history
     audit(db, user.id, "agency.client_contract.revised", contract.id, fields=changed)
     db.commit()
@@ -412,11 +444,15 @@ def agency_job_shares(user=Depends(agency_user), db=Depends(get_db)):
         # job-access predicate intentionally requires an ACTIVE share.
         contract = db.get(m.ClientContract, share.contract_id)
         now = m.utcnow()
-        if (not job or not contract or contract.status != "ACTIVE"
-                or contract.agency_id != agency.id
-                or contract.client_organization_id != job.organization_id
-                or contract.start_date > now
-                or (contract.end_date and contract.end_date <= now)):
+        if (
+            not job
+            or not contract
+            or contract.status != "ACTIVE"
+            or contract.agency_id != agency.id
+            or contract.client_organization_id != job.organization_id
+            or contract.start_date > now
+            or (contract.end_date and contract.end_date <= now)
+        ):
             continue
         result.append(
             {
@@ -495,18 +531,22 @@ def submit_company_job_candidate(
     ):
         raise HTTPException(403, "A manager-approved recruiter assignment is required for this job")
     share = db.scalar(
-        select(m.AgencyJobShare).where(
+        select(m.AgencyJobShare)
+        .where(
             m.AgencyJobShare.job_id == job.id,
             m.AgencyJobShare.agency_id == agency.id,
             m.AgencyJobShare.status == "ACTIVE",
-        ).with_for_update()
+        )
+        .with_for_update()
     )
     if share.submission_deadline and share.submission_deadline <= m.utcnow():
         raise HTTPException(409, "The agency submission deadline has passed")
     candidate = db.get(m.User, data.candidate_user_id)
     if not candidate or candidate.account_type != "candidate" or not candidate.active:
         raise HTTPException(404, "Candidate not found")
-    role = db.scalar(select(m.Role).where(m.Role.id == data.role_id, m.Role.user_id == candidate.id, m.Role.enabled.is_(True)))
+    role = db.scalar(
+        select(m.Role).where(m.Role.id == data.role_id, m.Role.user_id == candidate.id, m.Role.enabled.is_(True))
+    )
     if not role:
         raise HTTPException(422, "Candidate role not found or disabled")
     application = db.scalar(
@@ -539,17 +579,20 @@ def submit_company_job_candidate(
         raise HTTPException(409, "This candidate has already been submitted for the job")
     if application.applied_at and application.source_type == "DIRECT":
         raise HTTPException(409, "This candidate already submitted a direct application for the job")
-    submissions = db.scalar(
-        select(func.count(m.Application.id))
-        .join(m.CandidateShareConsent, m.CandidateShareConsent.application_id == m.Application.id)
-        .where(
-            m.Application.job_id == job.id,
-            m.Application.source_type == "AGENCY",
-            m.Application.submitted_by == "agency",
-            m.CandidateShareConsent.agency_id == agency.id,
-            m.CandidateShareConsent.status == "GRANTED",
+    submissions = (
+        db.scalar(
+            select(func.count(m.Application.id))
+            .join(m.CandidateShareConsent, m.CandidateShareConsent.application_id == m.Application.id)
+            .where(
+                m.Application.job_id == job.id,
+                m.Application.source_type == "AGENCY",
+                m.Application.submitted_by == "agency",
+                m.CandidateShareConsent.agency_id == agency.id,
+                m.CandidateShareConsent.status == "GRANTED",
+            )
         )
-    ) or 0
+        or 0
+    )
     if share.max_submissions is not None and submissions >= share.max_submissions:
         raise HTTPException(409, "The agency submission limit for this job has been reached")
     previous = application.status
@@ -860,7 +903,10 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
                         m.CandidateShareConsent.agency_id == agency.id,
                         m.CandidateShareConsent.target_type == "AGENCY",
                         m.CandidateShareConsent.status == "GRANTED",
-                        (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
+                        (
+                            m.CandidateShareConsent.expires_at.is_(None)
+                            | (m.CandidateShareConsent.expires_at > m.utcnow())
+                        ),
                     )
                 )
             )
@@ -885,13 +931,11 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
         interview = db.scalar(
             select(m.InterviewSession)
             .where(m.InterviewSession.application_id == row.id)
-            .order_by(m.InterviewSession.created_at.desc())
+            .order_by(m.InterviewSession.created_at.desc(), m.InterviewSession.attempt.desc())
         )
         interview_round = db.get(m.InterviewRound, interview.round_id) if interview else None
         interview_reviews = (
-            db.scalars(
-                select(m.InterviewReview).where(m.InterviewReview.session_id == interview.id)
-            ).all()
+            db.scalars(select(m.InterviewReview).where(m.InterviewReview.session_id == interview.id)).all()
             if interview
             else []
         )
@@ -921,8 +965,7 @@ def agency_applications(user=Depends(agency_user), db=Depends(get_db)):
                             "required_reviewers": configured_reviewers,
                             "submitted_reviewers": sorted({review.reviewer_user_id for review in interview_reviews}),
                             "pending_reviewers": sorted(
-                                set(configured_reviewers)
-                                - {review.reviewer_user_id for review in interview_reviews}
+                                set(configured_reviewers) - {review.reviewer_user_id for review in interview_reviews}
                             ),
                             "complete": not configured_reviewers
                             or interview.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"},
@@ -1245,7 +1288,11 @@ def configure_interview_workflow(
         config = dict(item.config or {})
         config = validate_round_config(config, item.interview_type)
         reviewer_ids = config.get("reviewer_user_ids", [])
-        if not isinstance(reviewer_ids, list) or len(reviewer_ids) > 20 or any(not str(value) for value in reviewer_ids):
+        if (
+            not isinstance(reviewer_ids, list)
+            or len(reviewer_ids) > 20
+            or any(not str(value) for value in reviewer_ids)
+        ):
             raise HTTPException(422, "reviewer_user_ids must be a list of at most 20 user IDs")
         reviewer_ids = list(dict.fromkeys(str(value) for value in reviewer_ids))
         unknown_reviewers = sorted(set(reviewer_ids) - active_member_ids)
@@ -1357,9 +1404,31 @@ def _configured_reviewers(round_row):
     return list(dict.fromkeys(str(value) for value in values if value))
 
 
+@router.post("/agency/interviews/{session_id}/retry", status_code=201)
+@interview_write_guard
+def retry_agency_interview(
+    session_id: str,
+    data: s.InterviewRetryInput,
+    user=Depends(agency_user),
+    db=Depends(get_db),
+):
+    session = db.scalar(select(m.InterviewSession).where(m.InterviewSession.id == session_id).with_for_update())
+    application = db.get(m.Application, session.application_id) if session else None
+    job = db.get(m.Job, application.job_id) if application else None
+    if not session or not application or not job or job.posting_type != "AGENCY":
+        raise HTTPException(404, "Interview session not found")
+    successor = authorize_retry(db, session, application, user.id, data.reason)
+    audit(
+        db, user.id, "agency.interview.retry_authorized", successor.id, previous_session_id=session.id, note=data.reason
+    )
+    db.commit()
+    return {"session": public(successor), "previous_session_id": session.id}
+
+
 @router.post("/agency/interviews/{session_id}/review")
+@interview_write_guard
 def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends(agency_user), db=Depends(get_db)):
-    session = db.get(m.InterviewSession, session_id)
+    session = db.scalar(select(m.InterviewSession).where(m.InterviewSession.id == session_id).with_for_update())
     if not session or session.status != "AWAITING_REVIEW":
         raise HTTPException(409, "This interview is not awaiting review")
     application = db.get(m.Application, session.application_id)
@@ -1368,6 +1437,9 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
         raise HTTPException(404, "Interview session not found")
     agency_membership(db, user, job.agency_id, {"OWNER", "MANAGER", "RECRUITER"})
     round_row = db.get(m.InterviewRound, session.round_id)
+    require_latest_attempt(db, session)
+    if data.decision == "RETRY":
+        require_retry_reviewer(db, session, application, user.id)
     configured_reviewers = _configured_reviewers(round_row)
     if configured_reviewers and user.id not in configured_reviewers:
         raise HTTPException(403, "You are not assigned to review this interview panel")
@@ -1424,9 +1496,15 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
     decisions = [review.decision for review in reviews if review.reviewer_user_id in required_reviewers]
     decision_rule = str((round_row.config or {}).get("decision_rule") or "UNANIMOUS_PASS").upper()
     passes = sum(decision == "PASS" for decision in decisions)
-    passed = passes == len(required_reviewers) if decision_rule == "UNANIMOUS_PASS" else passes > len(required_reviewers) / 2
+    passed = (
+        passes == len(required_reviewers) if decision_rule == "UNANIMOUS_PASS" else passes > len(required_reviewers) / 2
+    )
     average_score = (
-        round(sum(review.score for review in reviews if review.score is not None) / sum(review.score is not None for review in reviews), 2)
+        round(
+            sum(review.score for review in reviews if review.score is not None)
+            / sum(review.score is not None for review in reviews),
+            2,
+        )
         if any(review.score is not None for review in reviews)
         else None
     )
@@ -1441,7 +1519,12 @@ def review_interview(session_id: str, data: s.InterviewReviewInput, user=Depends
     session.status = "COMPLETED" if passed else "FAILED"
     report = build_report(db, session, application)
     final_reason = f"Panel review complete: {panel_result['decision_counts']}"
-    next_session = advance_after_review(db, session, application, user.id, passed, final_reason)
+    retry = not passed and "RETRY" in decisions and set(decisions) <= {"PASS", "RETRY"}
+    next_session = (
+        authorize_retry(db, session, application, user.id, final_reason)
+        if retry
+        else advance_after_review(db, session, application, user.id, passed, final_reason)
+    )
     audit(db, user.id, "agency.interview.panel_reviewed", session.id, note=final_reason, panel=panel_result)
     db.commit()
     return {
@@ -1535,18 +1618,17 @@ def get_agency_interview(session_id: str, user=Depends(agency_user), db=Depends(
         .where(m.InterviewReview.session_id == session.id)
         .order_by(m.InterviewReview.created_at)
     ).all()
-    visible_reviews = all_reviews if session.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"} else [
-        review for review in all_reviews if review.reviewer_user_id == user.id
-    ]
+    visible_reviews = (
+        all_reviews
+        if session.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"}
+        else [review for review in all_reviews if review.reviewer_user_id == user.id]
+    )
     return {
         **public(session),
         "application": public(application),
         "round": public(round_row),
         "report": public(db.scalar(select(m.InterviewReport).where(m.InterviewReport.session_id == session.id))),
-        "reviews": [
-            public(review)
-            for review in visible_reviews
-        ],
+        "reviews": [public(review) for review in visible_reviews],
         "panel": {
             "required_reviewers": configured_reviewers or [user.id],
             "submitted_reviewers": sorted({review.reviewer_user_id for review in all_reviews}),

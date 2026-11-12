@@ -26,6 +26,7 @@ def test_domain_services_do_not_import_api_transport():
         ROOT / "backend" / "hr_lifecycle.py",
         ROOT / "backend" / "payroll_service.py",
         ROOT / "backend" / "leave_service.py",
+        ROOT / "backend" / "subscriber_resolver.py",
     ]
     violations = []
     for path in service_files:

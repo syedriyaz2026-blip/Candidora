@@ -19,7 +19,15 @@ from backend.assessment_engine import attach_universal_role, validate_round_conf
 from backend.candidate_lifecycle import record_candidate_status
 from backend.db import get_db
 from backend.hr_access import job_scope_predicate
-from backend.interviews import add_event, advance_after_review, build_report
+from backend.interviews import (
+    add_event,
+    advance_after_review,
+    authorize_retry,
+    build_report,
+    interview_write_guard,
+    require_latest_attempt,
+    require_retry_reviewer,
+)
 from backend.matching import analyze_job_description
 from backend.offer_workflow import (
     approval_chain_complete,
@@ -47,9 +55,7 @@ def company_client_contracts(user=Depends(company_user), db=Depends(get_db)):
 
 
 @router.post("/client-contracts", status_code=201)
-def create_company_client_contract(
-    data: s.CompanyClientContractInput, user=Depends(company_user), db=Depends(get_db)
-):
+def create_company_client_contract(data: s.CompanyClientContractInput, user=Depends(company_user), db=Depends(get_db)):
     organization = current_company(db, user)
     agency = db.get(m.Agency, data.agency_id)
     if not agency or agency.status not in {"APPROVED", "VERIFIED", "ACTIVE"}:
@@ -85,7 +91,9 @@ def create_company_client_contract(
     )
     db.add(contract)
     db.flush()
-    create_contract_version(db, contract, user.id, status="DRAFT", change_note="Initial company contract draft", version_number=1)
+    create_contract_version(
+        db, contract, user.id, status="DRAFT", change_note="Initial company contract draft", version_number=1
+    )
     audit(db, user.id, "company.client_contract.created", contract.id, agency_id=agency.id)
     db.commit()
     return public_contract(contract)
@@ -155,7 +163,9 @@ def approve_client_contract(contract_id: str, user=Depends(company_user), db=Dep
     )
     if not version:
         db.flush()
-        version = create_contract_version(db, contract, user.id, status="DRAFT", change_note="Backfilled contract version")
+        version = create_contract_version(
+            db, contract, user.id, status="DRAFT", change_note="Backfilled contract version"
+        )
     activate_contract_version(db, contract, version, user.id)
     audit(db, user.id, "company.client_contract.approved", contract.id)
     db.commit()
@@ -308,7 +318,11 @@ def list_client_slas(contract_id: str, user=Depends(company_user), db=Depends(ge
     )
     if not contract:
         raise HTTPException(404, "Client contract not found")
-    return {"items": [public(row) for row in db.scalars(select(m.ClientSLA).where(m.ClientSLA.contract_id == contract.id)).all()]}
+    return {
+        "items": [
+            public(row) for row in db.scalars(select(m.ClientSLA).where(m.ClientSLA.contract_id == contract.id)).all()
+        ]
+    }
 
 
 @router.post("/jobs/{job_id}/agency-shares", status_code=201)
@@ -605,7 +619,7 @@ def company_jobs(user=Depends(company_user), db=Depends(get_db)):
     rows = db.scalars(
         select(m.Job)
         .where(
-            (m.Job.user_id == user.id) | (m.Job.organization_id == user.organization_id),
+            m.Job.organization_id == user.organization_id,
             m.Job.posting_type.in_(["COMPANY", "AGENCY"]),
             job_scope_predicate(db, user),
         )
@@ -627,14 +641,24 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
     for row in rows:
         candidate = db.get(m.User, row.user_id)
         job = db.get(m.Job, row.job_id)
-        submission = db.scalar(select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == row.id))
-        placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission.id)) if submission else None
-        employee = db.scalar(select(m.Employee).where(m.Employee.organization_id == user.organization_id, m.Employee.user_id == row.user_id))
+        submission = db.scalar(
+            select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == row.id)
+        )
+        placement = (
+            db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == submission.id))
+            if submission
+            else None
+        )
+        employee = db.scalar(
+            select(m.Employee).where(
+                m.Employee.organization_id == user.organization_id, m.Employee.user_id == row.user_id
+            )
+        )
         offer = db.scalar(select(m.Offer).where(m.Offer.application_id == row.id))
         interview = db.scalar(
             select(m.InterviewSession)
             .where(m.InterviewSession.application_id == row.id)
-            .order_by(m.InterviewSession.created_at.desc())
+            .order_by(m.InterviewSession.created_at.desc(), m.InterviewSession.attempt.desc())
         )
         round_row = db.get(m.InterviewRound, interview.round_id) if interview else None
         report = (
@@ -663,7 +687,9 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
                     "id": submission.id,
                     "status": submission.status,
                     "handover_state": submission.handover_state,
-                } if submission else None,
+                }
+                if submission
+                else None,
                 "placement": public(placement) if placement else None,
                 "employee_id": employee.id if employee else None,
                 "status": row.status,
@@ -702,8 +728,7 @@ def company_applications(user=Depends(company_user), db=Depends(get_db)):
                             "required_reviewers": configured_reviewers,
                             "submitted_reviewers": sorted({review.reviewer_user_id for review in reviews}),
                             "pending_reviewers": sorted(
-                                set(configured_reviewers)
-                                - {review.reviewer_user_id for review in reviews}
+                                set(configured_reviewers) - {review.reviewer_user_id for review in reviews}
                             ),
                             "complete": not configured_reviewers
                             or interview.status in {"COMPLETED", "FAILED", "CANCELLED", "NO_SHOW", "EXPIRED"},
@@ -886,7 +911,9 @@ def company_offer_approvals(application_id: str, user=Depends(company_user), db=
     offer = db.scalar(select(m.Offer).where(m.Offer.application_id == application_id)) if application else None
     if not application or not job or job.organization_id != organization.id or not offer:
         raise HTTPException(404, "Offer not found")
-    rows = db.scalars(select(m.OfferApproval).where(m.OfferApproval.offer_id == offer.id).order_by(m.OfferApproval.created_at)).all()
+    rows = db.scalars(
+        select(m.OfferApproval).where(m.OfferApproval.offer_id == offer.id).order_by(m.OfferApproval.created_at)
+    ).all()
     return {
         "offer_id": offer.id,
         "approval_status": offer.approval_status,
@@ -933,7 +960,15 @@ def decide_company_offer_approval(
     approval.note = data.note
     approval.decided_at = m.utcnow()
     history = list(offer.approval_history or [])
-    history.append({"stage": approval.stage, "status": approval.status, "actor_user_id": user.id, "note": data.note, "at": m.utcnow().isoformat()})
+    history.append(
+        {
+            "stage": approval.stage,
+            "status": approval.status,
+            "actor_user_id": user.id,
+            "note": data.note,
+            "at": m.utcnow().isoformat(),
+        }
+    )
     offer.approval_history = history
     if approval.status == "REJECTED":
         offer.approval_status = "REJECTED"
@@ -942,10 +977,24 @@ def decide_company_offer_approval(
         offer.approval_status = "APPROVED"
         offer.status = "SENT"
         offer.sent_at = m.utcnow()
-        notify(db, application.user_id, "Offer received", f"You received an offer for {offer.title}.", f"/applications/{application.id}", "application")
+        notify(
+            db,
+            application.user_id,
+            "Offer received",
+            f"You received an offer for {offer.title}.",
+            f"/applications/{application.id}",
+            "application",
+        )
     audit(db, user.id, "company.offer.approval_decided", offer.id, stage=approval.stage, status=approval.status)
     db.commit()
-    return {"offer_id": offer.id, "approval_id": approval.id, "stage": approval.stage, "status": approval.status, "offer_status": offer.status, "approval_status": offer.approval_status}
+    return {
+        "offer_id": offer.id,
+        "approval_id": approval.id,
+        "stage": approval.stage,
+        "status": approval.status,
+        "offer_status": offer.status,
+        "approval_status": offer.approval_status,
+    }
 
 
 @router.post("/applications/{application_id}/placement")
@@ -1050,17 +1099,24 @@ def company_application_placement(
 def company_recruitment_workflow(job_id: str, user=Depends(company_user), db=Depends(get_db)):
     """Read the full owned workflow, including internal stages, for its editor."""
     organization = current_company(db, user)
-    job = db.scalar(select(m.Job).where(
-        m.Job.id == job_id,
-        m.Job.organization_id == organization.id,
-        m.Job.posting_type == "COMPANY",
-        job_scope_predicate(db, user),
-    ))
+    job = db.scalar(
+        select(m.Job).where(
+            m.Job.id == job_id,
+            m.Job.organization_id == organization.id,
+            m.Job.posting_type == "COMPANY",
+            job_scope_predicate(db, user),
+        )
+    )
     if not job:
         raise HTTPException(404, "Job not found")
-    stages = db.scalars(select(m.RecruitmentStage).where(
-        m.RecruitmentStage.job_id == job.id, m.RecruitmentStage.active.is_(True),
-    ).order_by(m.RecruitmentStage.position)).all()
+    stages = db.scalars(
+        select(m.RecruitmentStage)
+        .where(
+            m.RecruitmentStage.job_id == job.id,
+            m.RecruitmentStage.active.is_(True),
+        )
+        .order_by(m.RecruitmentStage.position)
+    ).all()
     return {"job_id": job.id, "stages": [public(stage) for stage in stages]}
 
 
@@ -1134,7 +1190,11 @@ def configure_company_interview_workflow(
         config = dict(item.config or {})
         config = validate_round_config(config, item.interview_type)
         reviewer_ids = config.get("reviewer_user_ids", [])
-        if not isinstance(reviewer_ids, list) or len(reviewer_ids) > 20 or any(not str(value) for value in reviewer_ids):
+        if (
+            not isinstance(reviewer_ids, list)
+            or len(reviewer_ids) > 20
+            or any(not str(value) for value in reviewer_ids)
+        ):
             raise HTTPException(422, "reviewer_user_ids must be a list of at most 20 user IDs")
         reviewer_ids = list(dict.fromkeys(str(value) for value in reviewer_ids))
         if set(reviewer_ids) - active_reviewer_ids:
@@ -1189,7 +1249,35 @@ def company_interview_workflow(job_id: str, user=Depends(company_user), db=Depen
     return {"job_id": job.id, "rounds": [public(row) for row in rows]}
 
 
+@router.post("/applications/{application_id}/interviews/{session_id}/retry", status_code=201)
+@interview_write_guard
+def company_retry_interview(
+    application_id: str,
+    session_id: str,
+    data: s.InterviewRetryInput,
+    user=Depends(company_user),
+    db=Depends(get_db),
+):
+    current_company(db, user)
+    session = db.scalar(select(m.InterviewSession).where(m.InterviewSession.id == session_id).with_for_update())
+    application = db.get(m.Application, application_id)
+    if not session or not application or session.application_id != application.id:
+        raise HTTPException(404, "Interview session not found")
+    successor = authorize_retry(db, session, application, user.id, data.reason)
+    audit(
+        db,
+        user.id,
+        "company.interview.retry_authorized",
+        successor.id,
+        previous_session_id=session.id,
+        note=data.reason,
+    )
+    db.commit()
+    return {"session": public(successor), "previous_session_id": session.id}
+
+
 @router.post("/applications/{application_id}/interviews/{session_id}/review")
+@interview_write_guard
 def company_review_interview(
     application_id: str,
     session_id: str,
@@ -1198,7 +1286,7 @@ def company_review_interview(
     db=Depends(get_db),
 ):
     organization = current_company(db, user)
-    session = db.get(m.InterviewSession, session_id)
+    session = db.scalar(select(m.InterviewSession).where(m.InterviewSession.id == session_id).with_for_update())
     application = db.get(m.Application, application_id)
     job = db.get(m.Job, application.job_id) if application else None
     if (
@@ -1212,6 +1300,9 @@ def company_review_interview(
     ):
         raise HTTPException(409, "This interview is not available for review")
     round_row = db.get(m.InterviewRound, session.round_id)
+    require_latest_attempt(db, session)
+    if data.decision == "RETRY":
+        require_retry_reviewer(db, session, application, user.id)
     configured_reviewers = _configured_reviewers(round_row)
     if configured_reviewers and user.id not in configured_reviewers:
         raise HTTPException(403, "You are not assigned to review this interview panel")
@@ -1267,7 +1358,9 @@ def company_review_interview(
     decisions = [review.decision for review in reviews if review.reviewer_user_id in required_reviewers]
     decision_rule = str((round_row.config or {}).get("decision_rule") or "UNANIMOUS_PASS").upper()
     passes = sum(decision == "PASS" for decision in decisions)
-    passed = passes == len(required_reviewers) if decision_rule == "UNANIMOUS_PASS" else passes > len(required_reviewers) / 2
+    passed = (
+        passes == len(required_reviewers) if decision_rule == "UNANIMOUS_PASS" else passes > len(required_reviewers) / 2
+    )
     scored = [review.score for review in reviews if review.score is not None]
     panel_result = {
         "decision_rule": decision_rule,
@@ -1280,7 +1373,12 @@ def company_review_interview(
     session.status = "COMPLETED" if passed else "FAILED"
     report = build_report(db, session, application)
     reason = f"Panel review complete: {panel_result['decision_counts']}"
-    next_session = advance_after_review(db, session, application, user.id, passed, reason)
+    retry = not passed and "RETRY" in decisions and set(decisions) <= {"PASS", "RETRY"}
+    next_session = (
+        authorize_retry(db, session, application, user.id, reason)
+        if retry
+        else advance_after_review(db, session, application, user.id, passed, reason)
+    )
     audit(db, user.id, "company.interview.panel_reviewed", session.id, note=reason, panel=panel_result)
     db.commit()
     return {

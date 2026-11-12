@@ -1,6 +1,7 @@
 param(
     [int]$ApiPort = 28887,
-    [int]$FrontendPort = 28888
+    [int]$FrontendPort = 28888,
+    [string]$TestFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,7 +71,11 @@ try {
 
     Push-Location (Join-Path $projectRoot 'frontend')
     try {
-        & npm run test:e2e
+        if ($TestFile) {
+            & npm run test:e2e -- $TestFile
+        } else {
+            & npm run test:e2e
+        }
         $exitCode = $LASTEXITCODE
     } finally {
         Pop-Location

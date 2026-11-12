@@ -10,6 +10,7 @@ from backend.relationship_engine import (
     can_access_relationship,
     create_relationship,
     relationship_payload,
+    relationship_visibility_filter,
     revoke_relationship,
 )
 from backend.security import audit, current_user
@@ -30,7 +31,7 @@ def list_relationships(
     user=Depends(current_user),
     db=Depends(get_db),
 ):
-    statement = select(m.EntityRelationship)
+    statement = select(m.EntityRelationship).where(relationship_visibility_filter(db, user))
     if subject_type:
         statement = statement.where(m.EntityRelationship.subject_type == subject_type.upper())
     if subject_id:

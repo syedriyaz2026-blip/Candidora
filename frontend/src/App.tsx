@@ -86,6 +86,7 @@ const AgencyInvitation = lazy(() => import("./pages/Agency").then((m) => ({ defa
 const CompanyDashboard = lazy(() => import("./pages/Company").then((m) => ({ default: m.CompanyDashboard })));
 const HRWorkspace = lazy(() => import("./pages/HR").then((m) => ({ default: m.HRWorkspace })));
 const EmployeeSelfService = lazy(() => import("./pages/EmployeeSelfService").then((m) => ({ default: m.EmployeeSelfService })));
+const SupportDesk = lazy(() => import("./support/SupportDesk").then((m) => ({ default: m.SupportDesk })));
 const Messages = lazy(() => import("./pages/Messages").then((m) => ({ default: m.Messages })));
 const CandidatePortal = lazy(() => import("./pages/CandidatePortal").then((m) => ({ default: m.CandidatePortal })));
 const PlatformAdministration = lazy(() => import("./pages/PlatformAdministration").then((m) => ({ default: m.PlatformAdministration })));
@@ -676,7 +677,7 @@ export default function App() {
     "/login", "/reset-password", "/verify-email", "/dashboard", "/candidate", "/roles", "/applications",
     "/messages", "/profile", "/resumes", "/sources", "/connections", "/billing", "/contacts", "/emails",
     "/email-templates", "/answer-bank", "/scheduler", "/automation", "/companies", "/notifications", "/agency",
-    "/company", "/hr", "/people", "/settings", "/admin", "/system-health", "/service-catalog",
+    "/company", "/hr", "/people", "/settings", "/admin", "/system-health", "/service-catalog", "/support",
   ].some((prefix) => location.pathname === prefix || location.pathname.startsWith(prefix + "/"));
   if (!user && !knownPrivatePath) return <PublicNotFound />;
   if (!user)
@@ -721,7 +722,7 @@ export default function App() {
     ? [{ section: "COMPANY", items: [["/company", "Hiring workspace", Building2], ["/company/jobs", "Job postings", BriefcaseBusiness], ["/company/applications", "Applications", UsersRound], ["/hr", "HR command center", UsersRound]] as const }, ...navigation]
     : hasRole(user, "employee") ? [...candidateNavigation, { section: "EMPLOYEE", items: [["/people/self-service", "Onboarding workspace", UsersRound]] as const }] : candidateNavigation;
 
-  const visibleNavigation = [...roleNavigation, { section: "SERVICES", items: [["/service-catalog", "Service catalogue", Layers3]] as const }].map(group => ({ ...group, items: group.items.filter(([path]) => canOpenWorkspacePath(user, path)) })).filter(group => group.items.length);
+  const visibleNavigation = [...roleNavigation, { section: "SUPPORT", items: [["/support", "My support tickets", Mail], ["/admin/support", "Support queue", UsersRound]] as const }, { section: "SERVICES", items: [["/service-catalog", "Service catalogue", Layers3]] as const }].map(group => ({ ...group, items: group.items.filter(([path]) => canOpenWorkspacePath(user, path)) })).filter(group => group.items.length);
   const allNav = visibleNavigation.flatMap((group) => [...group.items]);
   const title = allNav.reduce(
     (current, [path, name]) =>
@@ -932,6 +933,10 @@ export default function App() {
               <Route path="/connections" element={<RoleGate user={user} allowed={["candidate", "company_user"]}><Connections /></RoleGate>} />
               <Route path="/billing" element={<Billing />} />
               <Route path="/service-catalog" element={<ServiceCatalogue />} />
+              <Route path="/support" element={<SupportDesk />} />
+              <Route path="/support/:ticketId" element={<SupportDesk />} />
+              <Route path="/admin/support" element={<PermissionGate user={user} path="/admin/support"><SupportDesk managing /></PermissionGate>} />
+              <Route path="/admin/support/:ticketId" element={<PermissionGate user={user} path="/admin/support"><SupportDesk managing /></PermissionGate>} />
               <Route path="/service-catalog/:slug" element={<ServiceCatalogue />} />
               <Route path="/contacts" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Contacts /></RoleGate>} />
               <Route path="/emails" element={<RoleGate user={user} allowed={["candidate", "company_user", "agency_user", "admin", "super_admin"]}><Emails /></RoleGate>} />
