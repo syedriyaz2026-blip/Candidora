@@ -58,6 +58,7 @@ Some older chats say that only external work remains. The newer 27-module invent
 | Priority | Work | Completion evidence required | Current state |
 |---|---|---|---|
 | P0 | Resource/tenant isolation, especially relationship scope and legacy organization/job/employee endpoints | Negative cross-tenant/role tests; authorized flows preserved | Relationship scope fixes verified; complete legacy endpoint matrix remains open |
+| P0 | Confirmation approval must respect canonical onboarding requirements | Accepted-offer checklist/linkage checks, independent approvals-only actor, transactional activation/ledger and rollback tests | Next slice: source inspection found confirmation can activate a linked employee before onboarding approval; runtime reproduction pending |
 | P0 | Distinct interview retry attempts with preserved answers, human reviews and nonrepeating questions | Migration, authorized retry API, candidate/HR UI and regression tests | Implemented and verified; provider delivery and universal role coverage remain separate |
 | P0 | Connect business writes to the entity relationship ledger | Transactional application, assignment, interview, offer, onboarding and staffing projections with rollback/idempotency tests | Direct application and canonical employee handoff now connected; assignment/interview/offer/staffing coverage remains partial |
 | P1 | Agency-owner billing management without fabricated membership | Owner success and recruiter/other-tenant denial tests across billing/catalogue | Completed and verified in this chat; external settlement remains separate |
@@ -119,6 +120,8 @@ The active development goal is retained in this chat. Independent workers comple
 
 ### Explicit follow-up boundaries
 
-The onboarding hooks above do not cover `hr_foundation.py`'s separate employee-confirmation approval route; source review found that it may activate an employee without emitting the employment ledger edge. Preserve its approval and onboarding requirements when adding that projection. There is no historical relationship backfill in this batch.
+The onboarding hooks above do not cover `hr_foundation.py`'s separate employee-confirmation approval route. The follow-up source audit found that its `CONFIRM` branch can activate a linked accepted-offer employee without enforcing the approved onboarding checklist, synchronizing the candidate/case, or emitting the employment ledger edge. Normal onboarding completion subsequently rejects an already-active employee. This sequence was established by source inspection, not reproduced at runtime in this checkpoint.
+
+The next slice must recheck exact canonical linkage and the approved checklist at decision time; preserve independent organization-scoped `approvals.manage` authority without granting `employees.manage`; bind any ledger emission to that exact approved request; complete candidate/case/employee state in the outer transaction; preserve standalone confirmation outcomes; and verify rollback/idempotency. The pending approval's persisted recommendation is authoritative, because repeated submissions currently reuse its original payload. There is no historical relationship backfill in this batch.
 
 The catalogue-only services and partial-module work remain open as listed above. In particular, no acknowledged government filing, bank settlement, provider authorization, complete statutory rule validation, knowledge base/SLA engine, production recovery certification, or universal role-content completeness is claimed. The overall development goal remains active.
