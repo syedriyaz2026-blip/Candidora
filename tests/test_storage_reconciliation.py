@@ -30,7 +30,10 @@ def test_reconcile_backfills_only_referenced_readable_objects(db, user):
     preview = reconcile(db)
     assert preview["dry_run"] is True
     assert preview["unmanifested"] == ["legacy-resume.pdf"]
-    assert db.scalar(m.StorageManifest.__table__.select().where(m.StorageManifest.storage_key == "legacy-resume.pdf")) is None
+    assert (
+        db.scalar(m.StorageManifest.__table__.select().where(m.StorageManifest.storage_key == "legacy-resume.pdf"))
+        is None
+    )
 
     applied = reconcile(db, apply=True)
     assert applied["registered"] == [{"key": "legacy-resume.pdf", "source_type": "RESUME"}]
@@ -45,4 +48,7 @@ def test_reconcile_reports_unknown_objects_without_claiming_them(db):
     result = reconcile(db, apply=True)
     assert "operator-review.bin" in result["orphaned"]
     assert result["registered"] == []
-    assert db.scalar(m.StorageManifest.__table__.select().where(m.StorageManifest.storage_key == "operator-review.bin")) is None
+    assert (
+        db.scalar(m.StorageManifest.__table__.select().where(m.StorageManifest.storage_key == "operator-review.bin"))
+        is None
+    )

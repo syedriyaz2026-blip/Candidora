@@ -349,7 +349,9 @@ class SubscriptionService:
                 m.Subscription.status.in_(["ACTIVE", "TRIAL"]),
             )
         )
-        if not subscription or not SubscriptionService.check_allotment(db, subscriber_type, subscriber_id, metric, amount):
+        if not subscription or not SubscriptionService.check_allotment(
+            db, subscriber_type, subscriber_id, metric, amount
+        ):
             db.delete(event)
             db.commit()
             return {"ok": False, "duplicate": False, "event_id": None, "consumed": 0}

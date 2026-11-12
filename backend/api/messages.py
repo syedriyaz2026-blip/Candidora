@@ -19,9 +19,15 @@ def _messageable_ids(db, user):
     ids.update(db.scalars(select(m.InternalMessage.sender_id).where(m.InternalMessage.recipient_id == user.id)).all())
     ids.update(db.scalars(select(m.InternalMessage.recipient_id).where(m.InternalMessage.sender_id == user.id)).all())
 
-    agency_ids = set(db.scalars(select(m.AgencyMember.agency_id).where(
-        m.AgencyMember.user_id == user.id, m.AgencyMember.active.is_(True), m.AgencyMember.agency_id.is_not(None)
-    )).all())
+    agency_ids = set(
+        db.scalars(
+            select(m.AgencyMember.agency_id).where(
+                m.AgencyMember.user_id == user.id,
+                m.AgencyMember.active.is_(True),
+                m.AgencyMember.agency_id.is_not(None),
+            )
+        ).all()
+    )
     job_ids = set()
     if user.account_type == "candidate" or user_has_role(db, user.id, "candidate"):
         job_ids.update(db.scalars(select(m.Application.job_id).where(m.Application.user_id == user.id)).all())
@@ -34,28 +40,43 @@ def _messageable_ids(db, user):
         ids.update(db.scalars(select(m.Job.user_id).where(m.Job.id.in_(job_ids))).all())
         app_query = select(m.Application.user_id).where(m.Application.job_id.in_(job_ids))
         ids.update(db.scalars(app_query).all())
-        org_ids = set(db.scalars(select(m.Job.organization_id).where(
-            m.Job.id.in_(job_ids), m.Job.organization_id.is_not(None)
-        )).all())
+        org_ids = set(
+            db.scalars(
+                select(m.Job.organization_id).where(m.Job.id.in_(job_ids), m.Job.organization_id.is_not(None))
+            ).all()
+        )
         if org_ids:
-            ids.update(db.scalars(select(m.User.id).where(m.User.organization_id.in_(org_ids), m.User.active.is_(True))).all())
-        linked_agencies = set(db.scalars(select(m.Job.agency_id).where(
-            m.Job.id.in_(job_ids), m.Job.agency_id.is_not(None)
-        )).all()) | agency_ids
+            ids.update(
+                db.scalars(select(m.User.id).where(m.User.organization_id.in_(org_ids), m.User.active.is_(True))).all()
+            )
+        linked_agencies = (
+            set(db.scalars(select(m.Job.agency_id).where(m.Job.id.in_(job_ids), m.Job.agency_id.is_not(None))).all())
+            | agency_ids
+        )
         if linked_agencies:
-            ids.update(db.scalars(select(m.AgencyMember.user_id).where(
-                m.AgencyMember.agency_id.in_(linked_agencies), m.AgencyMember.active.is_(True)
-            )).all())
+            ids.update(
+                db.scalars(
+                    select(m.AgencyMember.user_id).where(
+                        m.AgencyMember.agency_id.in_(linked_agencies), m.AgencyMember.active.is_(True)
+                    )
+                ).all()
+            )
 
     # Company and agency colleagues are always valid local collaborators.
     if user.organization_id:
-        ids.update(db.scalars(select(m.User.id).where(
-            m.User.organization_id == user.organization_id, m.User.active.is_(True)
-        )).all())
+        ids.update(
+            db.scalars(
+                select(m.User.id).where(m.User.organization_id == user.organization_id, m.User.active.is_(True))
+            ).all()
+        )
     if agency_ids:
-        ids.update(db.scalars(select(m.AgencyMember.user_id).where(
-            m.AgencyMember.agency_id.in_(agency_ids), m.AgencyMember.active.is_(True)
-        )).all())
+        ids.update(
+            db.scalars(
+                select(m.AgencyMember.user_id).where(
+                    m.AgencyMember.agency_id.in_(agency_ids), m.AgencyMember.active.is_(True)
+                )
+            ).all()
+        )
     return ids
 
 
@@ -86,11 +107,17 @@ def _context_participants(db, context_type, context_id):
             participants.add(job.user_id)
         if job.organization_id:
             participants.update(
-                db.scalars(select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))).all()
+                db.scalars(
+                    select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))
+                ).all()
             )
         if job.agency_id:
             participants.update(
-                db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == job.agency_id, m.AgencyMember.active.is_(True))).all()
+                db.scalars(
+                    select(m.AgencyMember.user_id).where(
+                        m.AgencyMember.agency_id == job.agency_id, m.AgencyMember.active.is_(True)
+                    )
+                ).all()
             )
         participants.update(db.scalars(select(m.Application.user_id).where(m.Application.job_id == job.id)).all())
     elif context_type == "APPLICATION":
@@ -103,24 +130,60 @@ def _context_participants(db, context_type, context_id):
             if job.user_id:
                 participants.add(job.user_id)
             if job.organization_id:
-                participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))).all())
-            submission = db.scalar(select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application.id))
+                participants.update(
+                    db.scalars(
+                        select(m.User.id).where(m.User.organization_id == job.organization_id, m.User.active.is_(True))
+                    ).all()
+                )
+            submission = db.scalar(
+                select(m.AgencyCandidateSubmission).where(m.AgencyCandidateSubmission.application_id == application.id)
+            )
             if submission:
                 participants.add(submission.recruiter_user_id)
-                participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == submission.agency_id, m.AgencyMember.active.is_(True))).all())
+                participants.update(
+                    db.scalars(
+                        select(m.AgencyMember.user_id).where(
+                            m.AgencyMember.agency_id == submission.agency_id, m.AgencyMember.active.is_(True)
+                        )
+                    ).all()
+                )
     elif context_type == "PLACEMENT":
         placement = db.get(m.AgencyPlacement, context_id)
         if not placement:
             raise HTTPException(404, "Placement context not found")
         participants.add(placement.candidate_user_id)
-        participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == placement.company_organization_id, m.User.active.is_(True))).all())
-        participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == placement.agency_id, m.AgencyMember.active.is_(True))).all())
+        participants.update(
+            db.scalars(
+                select(m.User.id).where(
+                    m.User.organization_id == placement.company_organization_id, m.User.active.is_(True)
+                )
+            ).all()
+        )
+        participants.update(
+            db.scalars(
+                select(m.AgencyMember.user_id).where(
+                    m.AgencyMember.agency_id == placement.agency_id, m.AgencyMember.active.is_(True)
+                )
+            ).all()
+        )
     elif context_type == "CONTRACT":
         contract = db.get(m.ClientContract, context_id)
         if not contract:
             raise HTTPException(404, "Contract context not found")
-        participants.update(db.scalars(select(m.User.id).where(m.User.organization_id == contract.client_organization_id, m.User.active.is_(True))).all())
-        participants.update(db.scalars(select(m.AgencyMember.user_id).where(m.AgencyMember.agency_id == contract.agency_id, m.AgencyMember.active.is_(True))).all())
+        participants.update(
+            db.scalars(
+                select(m.User.id).where(
+                    m.User.organization_id == contract.client_organization_id, m.User.active.is_(True)
+                )
+            ).all()
+        )
+        participants.update(
+            db.scalars(
+                select(m.AgencyMember.user_id).where(
+                    m.AgencyMember.agency_id == contract.agency_id, m.AgencyMember.active.is_(True)
+                )
+            ).all()
+        )
     elif context_type == "CANDIDATE":
         candidate = db.get(m.User, context_id)
         if not candidate or candidate.account_type != "candidate":
@@ -128,16 +191,17 @@ def _context_participants(db, context_type, context_id):
         participants.add(candidate.id)
         participants.update(
             db.scalars(
-                select(m.AgencyMember.user_id).join(m.AgencyCandidate, m.AgencyCandidate.agency_id == m.AgencyMember.agency_id).where(
-                    m.AgencyCandidate.candidate_user_id == candidate.id, m.AgencyMember.active.is_(True)
-                )
+                select(m.AgencyMember.user_id)
+                .join(m.AgencyCandidate, m.AgencyCandidate.agency_id == m.AgencyMember.agency_id)
+                .where(m.AgencyCandidate.candidate_user_id == candidate.id, m.AgencyMember.active.is_(True))
             ).all()
         )
         participants.update(
             db.scalars(
-                select(m.User.id).join(m.Application, m.Application.user_id == candidate.id).join(m.Job, m.Job.id == m.Application.job_id).where(
-                    m.User.organization_id == m.Job.organization_id, m.User.active.is_(True)
-                )
+                select(m.User.id)
+                .join(m.Application, m.Application.user_id == candidate.id)
+                .join(m.Job, m.Job.id == m.Application.job_id)
+                .where(m.User.organization_id == m.Job.organization_id, m.User.active.is_(True))
             ).all()
         )
     elif context_type != "WORKSPACE":
@@ -174,7 +238,9 @@ def update_message_control(
     user=Depends(current_user),
     db=Depends(get_db),
 ):
-    if other_user_id == user.id or not db.scalar(select(m.User.id).where(m.User.id == other_user_id, m.User.active.is_(True))):
+    if other_user_id == user.id or not db.scalar(
+        select(m.User.id).where(m.User.id == other_user_id, m.User.active.is_(True))
+    ):
         raise HTTPException(404, "Participant not found")
     if other_user_id not in _messageable_ids(db, user):
         raise HTTPException(403, "This participant is outside your workspace")
@@ -220,7 +286,9 @@ def send_message(
         raise HTTPException(403, "This recipient is not part of your hiring or employment workspace")
     if data.context_type != "WORKSPACE" and not data.context_id:
         raise HTTPException(422, "A context id is required for bounded messages")
-    context_participants = _context_participants(db, data.context_type, data.context_id) if data.context_id else {user.id, recipient.id}
+    context_participants = (
+        _context_participants(db, data.context_type, data.context_id) if data.context_id else {user.id, recipient.id}
+    )
     if user.id not in context_participants or recipient.id not in context_participants:
         raise HTTPException(403, "Both participants must belong to the selected message context")
     outbound = _relationship_control(db, user.id, data.recipient_id)

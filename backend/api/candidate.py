@@ -99,11 +99,14 @@ def lifecycle(user=Depends(candidate_account), db=Depends(get_db)):
         "account_type": user.account_type,
         "candidate_status": user.candidate_status,
         "employee_status": user.employee_status,
-        "roles": [role.name for role in db.scalars(
-            select(m.SystemRole)
-            .join(m.UserRole, m.UserRole.role_id == m.SystemRole.id)
-            .where(m.UserRole.user_id == user.id)
-        ).all()],
+        "roles": [
+            role.name
+            for role in db.scalars(
+                select(m.SystemRole)
+                .join(m.UserRole, m.UserRole.role_id == m.SystemRole.id)
+                .where(m.UserRole.user_id == user.id)
+            ).all()
+        ],
         "profile_completeness": profile_completeness(profile.data if profile else {}),
         "employees": [
             {
@@ -183,9 +186,15 @@ def candidate_applications(user=Depends(candidate_account), db=Depends(get_db)):
                 "candidate_consent": application.candidate_consent,
                 "response_due_at": application.review_due_at.isoformat() if application.review_due_at else None,
                 "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-                "job": {"id": job.id, "title": job.title, "company": job.company, "location": job.location,
-                        "organization_id": job.organization_id, "agency_id": job.agency_id,
-                        "agency_name": db.get(m.Agency, job.agency_id).name if job.agency_id else None},
+                "job": {
+                    "id": job.id,
+                    "title": job.title,
+                    "company": job.company,
+                    "location": job.location,
+                    "organization_id": job.organization_id,
+                    "agency_id": job.agency_id,
+                    "agency_name": db.get(m.Agency, job.agency_id).name if job.agency_id else None,
+                },
                 "offer": {"id": offer.id, "title": offer.title, "status": offer.status} if offer else None,
                 "timeline": [
                     {
@@ -214,7 +223,11 @@ def withdraw_candidate_application(
     event(db, application, "WITHDRAWN", data.note)
     audit(db, user.id, "candidate.application.withdrawn", application.id, note=data.note)
     db.commit()
-    return {"id": application.id, "status": application.status, "canonical_status": canonical_application_status(application.status)}
+    return {
+        "id": application.id,
+        "status": application.status,
+        "canonical_status": canonical_application_status(application.status),
+    }
 
 
 @router.get("/resumes/quality")
@@ -243,13 +256,21 @@ def candidate_resume_quality(user=Depends(candidate_account), db=Depends(get_db)
                 "ats_score": analysis.ats_score,
                 "readability_score": analysis.readability_score,
                 "section_completeness": analysis.section_completeness,
-                "quality_label": "strong" if analysis.ats_score >= 80 else "review" if analysis.ats_score >= 60 else "needs_work",
+                "quality_label": "strong"
+                if analysis.ats_score >= 80
+                else "review"
+                if analysis.ats_score >= 60
+                else "needs_work",
                 "review_required": bool((row.parsed or {}).get("review_required")),
                 "duplicate_version_count": sha_counts.get(latest.sha256, 1) if latest else 1,
                 "parser": {
                     "version": latest.parser_version if latest else None,
                     "status": latest.status if latest else "UNKNOWN",
-                    "confidence": "high" if analysis.ats_score >= 80 else "medium" if analysis.ats_score >= 60 else "low",
+                    "confidence": "high"
+                    if analysis.ats_score >= 80
+                    else "medium"
+                    if analysis.ats_score >= 60
+                    else "low",
                 },
             }
         )
@@ -346,7 +367,14 @@ def grant_sharing_consent(data: s.CandidateShareConsentInput, user=Depends(candi
     row.consent_types = data.consent_types
     row.consent_method = data.consent_method
     row.expires_at = data.expires_at.astimezone(timezone.utc).replace(tzinfo=None) if data.expires_at else None
-    audit(db, user.id, "candidate.share_consent.granted", row.id, application_id=application.id, target_type=data.target_type)
+    audit(
+        db,
+        user.id,
+        "candidate.share_consent.granted",
+        row.id,
+        application_id=application.id,
+        target_type=data.target_type,
+    )
     db.commit()
     db.refresh(row)
     return public(row)
@@ -597,7 +625,12 @@ def update_typed_candidate_onboarding(
         row.status = "IN_PROGRESS"
     audit(db, user.id, "candidate.onboarding.typed_details_updated", row.id, fields=list(values))
     db.commit()
-    return {"id": row.id, "status": row.status, "candidate_data": row.candidate_data, "progress": onboarding_progress(row)}
+    return {
+        "id": row.id,
+        "status": row.status,
+        "candidate_data": row.candidate_data,
+        "progress": onboarding_progress(row),
+    }
 
 
 @router.put("/onboarding/{case_id}")
@@ -609,10 +642,7 @@ def update_candidate_onboarding(
 ):
     row = case_for_user(db, case_id, user)
     require_editable_onboarding(row)
-    if any(
-        (row.item_status or {}).get(item) != status
-        for item, status in data.item_status.items()
-    ):
+    if any((row.item_status or {}).get(item) != status for item, status in data.item_status.items()):
         raise HTTPException(422, "Checklist status is recorded by an upload or HR review")
     update_onboarding_data(row, data.candidate_data)
     if row.status == "INVITED":
@@ -628,7 +658,12 @@ def update_candidate_onboarding(
         )
     audit(db, user.id, "candidate.onboarding.updated", row.id, item_count=len(data.item_status))
     db.commit()
-    return {"id": row.id, "status": row.status, "progress": onboarding_progress(row), "candidate_data": row.candidate_data}
+    return {
+        "id": row.id,
+        "status": row.status,
+        "progress": onboarding_progress(row),
+        "candidate_data": row.candidate_data,
+    }
 
 
 @router.post("/onboarding/{case_id}/submit")
@@ -781,7 +816,10 @@ def onboarding_document_download_link(
         raise HTTPException(404, "Onboarding document not found")
     audit(db, user.id, "candidate.onboarding.document_download_link_created", document.id, case_id=row.id)
     db.commit()
-    return {"url": "/api/candidate/onboarding/documents/download/" + signed_onboarding_document_token(document, user), "expires_in": 600}
+    return {
+        "url": "/api/candidate/onboarding/documents/download/" + signed_onboarding_document_token(document, user),
+        "expires_in": 600,
+    }
 
 
 @router.get("/onboarding/documents/download/{token}")
@@ -819,4 +857,8 @@ def download_onboarding_document(token: str, db=Depends(get_db)):
     audit(db, payload["sub"], "candidate.onboarding.document_downloaded", document.id, case_id=case.id)
     db.commit()
     file_name = (document.metadata_json or {}).get("original_file_name", "document")
-    return Response(content=content, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )

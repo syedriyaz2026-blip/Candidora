@@ -154,7 +154,9 @@ def report(db, now=None) -> dict[str, list[dict]]:
             "eligible_after": row.retention_until.isoformat(),
         }
         for row in db.scalars(
-            select(m.InternalMessage).where(m.InternalMessage.retention_until.is_not(None), m.InternalMessage.retention_until <= now)
+            select(m.InternalMessage).where(
+                m.InternalMessage.retention_until.is_not(None), m.InternalMessage.retention_until <= now
+            )
         ).all()
         if row.sender_id not in held_users and row.recipient_id not in held_users
     ]

@@ -19,5 +19,9 @@ def fee_for_submission(db, submission):
     if contract.fee_type == "FIXED":
         return contract.fixed_placement_fee, contract.currency, contract.replacement_period_days
     if contract.fee_type == "PERCENTAGE" and contract.fee_percentage is not None and offer and offer.salary is not None:
-        return round(offer.salary * contract.fee_percentage / 100, 2), contract.currency, contract.replacement_period_days
+        return (
+            round(offer.salary * contract.fee_percentage / 100, 2),
+            contract.currency,
+            contract.replacement_period_days,
+        )
     return None, contract.currency, contract.replacement_period_days

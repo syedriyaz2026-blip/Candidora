@@ -30,4 +30,3 @@ def process_generation_job(db, generation_job_id: str):
         )
     )
     return job
-

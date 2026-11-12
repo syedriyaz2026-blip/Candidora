@@ -14,8 +14,11 @@ from tests.test_hr_platform import register_company
 def test_pf_correction_configured_split_and_exports_survive_handoff(client, db):
     register_company(client, db)
     payload = {
-        "period_year": 2026, "period_month": 10,
-        "employee_rate": 0.10, "employer_rate": 0.10, "eps_rate": 0.04,
+        "period_year": 2026,
+        "period_month": 10,
+        "employee_rate": 0.10,
+        "employer_rate": 0.10,
+        "eps_rate": 0.04,
         "rows": [{"employee_number": "E-1", "gross_basic_monthly": 10000, "employee_pf": 12}],
     }
     created = client.post("/api/statutory/pf/monthly-batches", json=payload)
@@ -51,9 +54,13 @@ def test_pf_correction_configured_split_and_exports_survive_handoff(client, db):
         saved = json.loads(bundle.read("pf-challan-2026-10.json"))
     assert saved["employer_eps"] == 400
     assert saved["provider_payment_verified"] is False
-    assert client.post("/api/statutory/pf/validate-input", json={
-        "rows": [{"employee_number": "E2", "gross_basic_monthly": "Infinity"}]
-    }).status_code == 422
+    assert (
+        client.post(
+            "/api/statutory/pf/validate-input",
+            json={"rows": [{"employee_number": "E2", "gross_basic_monthly": "Infinity"}]},
+        ).status_code
+        == 422
+    )
 
 
 def test_pf_correction_and_details_are_tenant_scoped(client, db):
@@ -61,7 +68,9 @@ def test_pf_correction_and_details_are_tenant_scoped(client, db):
     other_org = m.Organization(name="Other company", normalized_name="other-company")
     db.add(other_org)
     db.flush()
-    batch = m.PfMonthlyBatch(organization_id=other_org.id, period_year=2026, period_month=10, status="UPLOADED", rows=[])
+    batch = m.PfMonthlyBatch(
+        organization_id=other_org.id, period_year=2026, period_month=10, status="UPLOADED", rows=[]
+    )
     db.add(batch)
     db.commit()
     path = f"/api/statutory/pf/monthly-batches/{batch.id}"
@@ -69,15 +78,21 @@ def test_pf_correction_and_details_are_tenant_scoped(client, db):
     assert client.put(path, json={"rows": [{"employee_number": "E1", "gross_basic_monthly": 10000}]}).status_code == 404
 
 
-@pytest.mark.parametrize("income,deductions,slabs", [
-    (-1, 0, None), (float("inf"), 0, None), (100, -1, None),
-    (100, 0, []), (100, 0, [{"upto": None, "rate": -0.1}]),
-    (100, 0, [{"upto": None, "rate": 2}]),
-    (100, 0, [{"upto": 100, "rate": 0}, {"upto": 50, "rate": 0.1}]),
-    (100, 0, [{"upto": None, "rate": 0}, {"upto": 50, "rate": 0.1}]),
-    (100, 0, [{"upto": 50, "rate": 0.1}]),
-    (100, 0, [{"upto": None, "rate": "nan"}]),
-])
+@pytest.mark.parametrize(
+    "income,deductions,slabs",
+    [
+        (-1, 0, None),
+        (float("inf"), 0, None),
+        (100, -1, None),
+        (100, 0, []),
+        (100, 0, [{"upto": None, "rate": -0.1}]),
+        (100, 0, [{"upto": None, "rate": 2}]),
+        (100, 0, [{"upto": 100, "rate": 0}, {"upto": 50, "rate": 0.1}]),
+        (100, 0, [{"upto": None, "rate": 0}, {"upto": 50, "rate": 0.1}]),
+        (100, 0, [{"upto": 50, "rate": 0.1}]),
+        (100, 0, [{"upto": None, "rate": "nan"}]),
+    ],
+)
 def test_income_tax_rejects_invalid_or_incomplete_configuration(income, deductions, slabs):
     with pytest.raises(ValueError):
         calculate_income_tax(income, deductions, slabs)
@@ -85,10 +100,14 @@ def test_income_tax_rejects_invalid_or_incomplete_configuration(income, deductio
 
 def test_income_tax_custom_bands_are_used_without_changing_rates(client, db):
     register_company(client, db)
-    response = client.post("/api/statutory/it/income-tax-calculate", json={
-        "annual_income": 1000, "deductions": 100,
-        "slabs": [{"upto": 500, "rate": 0}, {"upto": None, "rate": 0.2}],
-    })
+    response = client.post(
+        "/api/statutory/it/income-tax-calculate",
+        json={
+            "annual_income": 1000,
+            "deductions": 100,
+            "slabs": [{"upto": 500, "rate": 0}, {"upto": None, "rate": 0.2}],
+        },
+    )
     assert response.status_code == 200, response.text
     assert response.json()["estimated_tax"] == 80
     for payload in ({"annual_income": "nan"}, {"slabs": []}, {"annual_income": -10}):
@@ -134,8 +153,11 @@ def test_one_time_workflow_cannot_skip_approval_or_store_invalid_money(client, d
 
 def test_generic_statutory_import_only_reports_commit_after_persistence(client, db):
     user = register_company(client, db)
-    payload = {"import_type": "PF_MONTHLY", "dry_run": False,
-               "rows": [{"employee_number": "E1", "gross_basic_monthly": 10000}]}
+    payload = {
+        "import_type": "PF_MONTHLY",
+        "dry_run": False,
+        "rows": [{"employee_number": "E1", "gross_basic_monthly": 10000}],
+    }
     assert client.post("/api/statutory/import", json=payload).status_code == 422
     assert db.query(m.PfMonthlyBatch).count() == 0
     payload.update(period_year=2026, period_month=10)
@@ -147,8 +169,14 @@ def test_generic_statutory_import_only_reports_commit_after_persistence(client, 
     employee = m.Employee(organization_id=user.organization_id, user_id=user.id, employee_number="E1")
     db.add(employee)
     db.commit()
-    result = client.post("/api/statutory/import", json={"import_type": "ATTENDANCE", "dry_run": False,
-        "rows": [{"employee_id": employee.id, "work_date": "2026-10-01", "status": "PRESENT", "hours": 8}]})
+    result = client.post(
+        "/api/statutory/import",
+        json={
+            "import_type": "ATTENDANCE",
+            "dry_run": False,
+            "rows": [{"employee_id": employee.id, "work_date": "2026-10-01", "status": "PRESENT", "hours": 8}],
+        },
+    )
     assert result.status_code == 200, result.text
     assert result.json()["committed"] is True
     assert db.query(m.AttendanceRecord).one().employee_id == employee.id
@@ -161,9 +189,13 @@ def test_pf_csv_template_and_conversion_match_validation_contract(client, db):
     result = client.post("/api/statutory/pf/validate-input", json={"rows": rows})
     assert result.status_code == 200, result.text
     assert result.json()["invalid"] == 0
-    converted = client.post("/api/statutory/pf/convert-client-input", json={
-        "file_name": "input.csv", "file_base64": base64.b64encode(b"employee_number,gross_basic_monthly\nE1,10000\n").decode()
-    })
+    converted = client.post(
+        "/api/statutory/pf/convert-client-input",
+        json={
+            "file_name": "input.csv",
+            "file_base64": base64.b64encode(b"employee_number,gross_basic_monthly\nE1,10000\n").decode(),
+        },
+    )
     assert converted.status_code == 200, converted.text
     text = base64.b64decode(converted.json()["content_base64"]).decode()
     result = client.post("/api/statutory/pf/validate-input", json={"rows": list(csv.DictReader(io.StringIO(text)))})

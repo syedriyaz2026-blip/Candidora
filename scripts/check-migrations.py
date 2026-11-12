@@ -77,5 +77,9 @@ with test_engine.connect() as connection:
         )
     ).scalar_one()
     assert precision == 6, "Worker timestamps must retain microseconds"
-mode = "upgrade, drift, rollback, re-upgrade and timestamp precision" if os.getenv("MIGRATION_ROLLBACK_CHECK", "").lower() in {"1", "true", "yes"} else "upgrade, drift and timestamp precision"
+mode = (
+    "upgrade, drift, rollback, re-upgrade and timestamp precision"
+    if os.getenv("MIGRATION_ROLLBACK_CHECK", "").lower() in {"1", "true", "yes"}
+    else "upgrade, drift and timestamp precision"
+)
 print(f"MySQL migration {mode} checks passed.")

@@ -103,7 +103,11 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     assert sourced.json()["candidate"]["contact_redacted"] is True
     request = client.post(
         f"/api/agency/candidates/{candidate_id}/consent-requests",
-        json={"job_id": job_id, "role_id": role["id"], "requested_message": "Please review this representation request."},
+        json={
+            "job_id": job_id,
+            "role_id": role["id"],
+            "requested_message": "Please review this representation request.",
+        },
     )
     assert request.status_code == 201, request.text
     assert request.json()["candidate"]["email"] is None
@@ -139,10 +143,18 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     visible_candidate = submissions.json()["items"][0]["candidate"]
     assert visible_candidate["email"] == user["email"]
     assert visible_candidate["contact_redacted"] is False
-    assert client.post(
-        f"/api/agency/applications/{application_id}/offer",
-        json={"title": "Backend Engineer", "salary": 1200000, "currency": "INR", "terms": "Company approval required."},
-    ).status_code == 403
+    assert (
+        client.post(
+            f"/api/agency/applications/{application_id}/offer",
+            json={
+                "title": "Backend Engineer",
+                "salary": 1200000,
+                "currency": "INR",
+                "terms": "Company approval required.",
+            },
+        ).status_code
+        == 403
+    )
 
     login(client, company_user.email, company_password)
     joining = client.post(
@@ -160,9 +172,7 @@ def test_agency_sourcing_consent_submission_and_company_placement(client, db, us
     assert placement.fee_amount == 50000
     assert placement.replacement_period_end is not None
     login(client, agency_user.email, agency_password)
-    invoice_ready = client.post(
-        f"/api/agency/placements/{placement.id}/update", json={"action": "MARK_INVOICE_READY"}
-    )
+    invoice_ready = client.post(f"/api/agency/placements/{placement.id}/update", json={"action": "MARK_INVOICE_READY"})
     assert invoice_ready.status_code == 200, invoice_ready.text
     assert invoice_ready.json()["invoice_status"] == "READY"
 

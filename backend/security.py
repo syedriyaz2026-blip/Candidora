@@ -75,7 +75,9 @@ def audit(db, user_id, action, target_id, **detail):
         "new_value",
     }
     promoted = {key: detail.pop(key) for key in list(detail) if key in column_fields}
-    previous = db.scalar(select(Audit).where(Audit.event_hash.is_not(None)).order_by(Audit.created_at.desc(), Audit.id.desc()))
+    previous = db.scalar(
+        select(Audit).where(Audit.event_hash.is_not(None)).order_by(Audit.created_at.desc(), Audit.id.desc())
+    )
     previous_hash = previous.event_hash if previous else None
     created_at = utcnow()
     stored_detail = {**detail}
@@ -89,7 +91,9 @@ def audit(db, user_id, action, target_id, **detail):
         "detail": stored_detail,
         "previous_hash": previous_hash,
     }
-    event_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    event_hash = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
     db.add(
         Audit(
             user_id=user_id,
@@ -116,7 +120,9 @@ def check_auth_rate(db, request, identity: str | None = None):
     if identity:
         identity_key = hashlib.sha256(("identity:" + identity.casefold().strip()).encode()).hexdigest()
         identity_count = db.scalar(
-            select(func.count()).select_from(AuthAttempt).where(AuthAttempt.key == identity_key, AuthAttempt.created_at > since)
+            select(func.count())
+            .select_from(AuthAttempt)
+            .where(AuthAttempt.key == identity_key, AuthAttempt.created_at > since)
         )
         if identity_count >= 10:
             raise HTTPException(429, "Too many authentication attempts. Try again later.")
@@ -198,7 +204,9 @@ def require_permission(permission: str):
             "support_admin",
         }
         if settings().require_admin_mfa and any(user_has_role(db, user.id, role) for role in platform_roles):
-            mfa_setting = db.scalar(select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa"))
+            mfa_setting = db.scalar(
+                select(SystemSetting).where(SystemSetting.user_id == user.id, SystemSetting.key == "mfa")
+            )
             if not mfa_setting or not mfa_setting.value.get("enabled"):
                 raise HTTPException(403, "MFA must be enabled for administrator access")
         return user

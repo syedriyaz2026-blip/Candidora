@@ -47,7 +47,5 @@ def test_candidate_can_create_revoke_and_recreate_scoped_relationship(client, db
     assert recreated.status_code == 201, recreated.text
     assert recreated.json()["id"] != relationship_id
 
-    rows = db.scalars(
-        select(m.EntityRelationship).where(m.EntityRelationship.target_id == agency.id)
-    ).all()
+    rows = db.scalars(select(m.EntityRelationship).where(m.EntityRelationship.target_id == agency.id)).all()
     assert {row.status for row in rows} == {"ACTIVE", "REVOKED"}

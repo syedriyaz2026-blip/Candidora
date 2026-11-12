@@ -51,10 +51,13 @@ def test_universal_catalog_is_idempotent_and_reports_real_question_coverage(db):
 def test_assessment_mutations_are_scoped_and_generation_is_durable(client, db, user):
     seed_universal_catalog(db)
     db.commit()
-    assert client.post(
-        "/api/universal/resolve-role",
-        json={"title": "Unauthorized Custom Role", "description": "Should not mutate the shared catalogue."},
-    ).status_code == 403
+    assert (
+        client.post(
+            "/api/universal/resolve-role",
+            json={"title": "Unauthorized Custom Role", "description": "Should not mutate the shared catalogue."},
+        ).status_code
+        == 403
+    )
 
     admin_password = "Assessment-admin-password-31415!"
     admin = m.User(
@@ -76,8 +79,11 @@ def test_assessment_mutations_are_scoped_and_generation_is_durable(client, db, u
     assert role and subject
     question_type = db.scalars(select(m.QuestionType)).first()
     question_input = {
-        "role_id": role.id, "subject_id": subject.id, "question_type_id": question_type.id,
-        "difficulty_code": "MODERATE", "experience_level_code": "mid_level",
+        "role_id": role.id,
+        "subject_id": subject.id,
+        "question_type_id": question_type.id,
+        "difficulty_code": "MODERATE",
+        "experience_level_code": "mid_level",
         "prompt": "Explain how you would validate the requirements for this role.",
         "reference_answer": "Review requirements with stakeholders and verify acceptance criteria.",
     }

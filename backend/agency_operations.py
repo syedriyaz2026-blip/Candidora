@@ -141,9 +141,7 @@ def agency_invoice_for_placement(db, placement, actor_user_id, *, tax_rate=0, du
             }
         ],
         notes=notes,
-        payment_events=[
-            {"action": "CREATED", "actor_user_id": actor_user_id, "at": now.isoformat()}
-        ],
+        payment_events=[{"action": "CREATED", "actor_user_id": actor_user_id, "at": now.isoformat()}],
     )
     db.add(invoice)
     placement.invoice_status = "DRAFT"
@@ -157,7 +155,9 @@ def append_invoice_event(invoice, action, actor_user_id, **extra):
     ]
 
 
-def apply_invoice_action(invoice, action, actor_user_id, *, amount=None, provider="local", provider_invoice_id=None, note=""):
+def apply_invoice_action(
+    invoice, action, actor_user_id, *, amount=None, provider="local", provider_invoice_id=None, note=""
+):
     if action == "SEND":
         if invoice.status not in {"DRAFT", "READY"}:
             raise ValueError("Only draft or ready invoices can be sent")
@@ -230,7 +230,9 @@ def assignment_matches(assignment, *, job_id=None, candidate_user_id=None, clien
     return bool(job_id and job_id == assignment.job_id)
 
 
-def recruiter_has_assignment(db, agency_id, recruiter_user_id, *, job_id=None, candidate_user_id=None, client_organization_id=None):
+def recruiter_has_assignment(
+    db, agency_id, recruiter_user_id, *, job_id=None, candidate_user_id=None, client_organization_id=None
+):
     rows = db.scalars(
         select(m.AgencyAssignment).where(
             m.AgencyAssignment.agency_id == agency_id,
@@ -285,8 +287,7 @@ def company_pipeline_projection(db, job, organization_id):
     return {
         "job_id": job.id,
         "stages": [
-            {"id": stage.id, "key": stage.key, "name": stage.name, "position": stage.position}
-            for stage in stages
+            {"id": stage.id, "key": stage.key, "name": stage.name, "position": stage.position} for stage in stages
         ],
         "items": items,
     }
@@ -318,9 +319,7 @@ def agency_metrics(db, agency_id, days=30):
         for row in scorecards
         if row.responded_at and row.created_at
     ]
-    contracts = db.scalars(
-        select(m.ClientContract).where(m.ClientContract.agency_id == agency_id)
-    ).all()
+    contracts = db.scalars(select(m.ClientContract).where(m.ClientContract.agency_id == agency_id)).all()
     slas = db.scalars(
         select(m.ClientSLA).where(m.ClientSLA.contract_id.in_([row.id for row in contracts] or ["__none__"]))
     ).all()

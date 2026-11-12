@@ -54,7 +54,11 @@ def _ensure_subject(db, subject_name, categories):
         db,
         m.UniversalSubject,
         {"normalized_name": normalize(subject_name)},
-        {"category_id": category.id, "code": SUBJECT_CODES.get(subject_name, slugify(subject_name).upper().replace("-", "_")), "name": subject_name},
+        {
+            "category_id": category.id,
+            "code": SUBJECT_CODES.get(subject_name, slugify(subject_name).upper().replace("-", "_")),
+            "name": subject_name,
+        },
     )
     return subject, created
 
@@ -119,7 +123,11 @@ def seed_universal_catalog(db):
             db,
             m.UniversalJobFamily,
             {"industry_id": industry.id, "normalized_name": normalize(industry_data["name"])},
-            {"code": industry_code, "name": industry_data["name"], "description": f"Roles in {industry_data['name'].title()}."},
+            {
+                "code": industry_code,
+                "name": industry_data["name"],
+                "description": f"Roles in {industry_data['name'].title()}.",
+            },
         )
         counts["families"] += int(created)
         for title in industry_data["roles"]:
@@ -139,35 +147,96 @@ def seed_universal_catalog(db):
                 counts["roles"] += 1
             alias = _first(db, m.UniversalJobRoleAlias, normalized_alias=normalized_title)
             if not alias:
-                db.add(m.UniversalJobRoleAlias(role_id=role.id, alias=title, normalized_alias=normalized_title, source="mandatory-seed"))
+                db.add(
+                    m.UniversalJobRoleAlias(
+                        role_id=role.id, alias=title, normalized_alias=normalized_title, source="mandatory-seed"
+                    )
+                )
             if not _first(db, m.UniversalJobRoleVersion, role_id=role.id, version_number=1):
-                db.add(m.UniversalJobRoleVersion(role_id=role.id, version_number=1, description_template=role.description_template, snapshot={"title": title}, source="mandatory-seed"))
-            mapped_subjects = INDUSTRY_SUBJECTS.get(industry_code, ["Industry-Specific Knowledge", "Practical Problem Solving"])
+                db.add(
+                    m.UniversalJobRoleVersion(
+                        role_id=role.id,
+                        version_number=1,
+                        description_template=role.description_template,
+                        snapshot={"title": title},
+                        source="mandatory-seed",
+                    )
+                )
+            mapped_subjects = INDUSTRY_SUBJECTS.get(
+                industry_code, ["Industry-Specific Knowledge", "Practical Problem Solving"]
+            )
             for position, subject_name in enumerate(mapped_subjects):
                 subject = subject_rows[subject_name]
                 mapping = _first(db, m.UniversalRoleSubjectMapping, role_id=role.id, subject_id=subject.id)
                 if not mapping:
-                    db.add(m.UniversalRoleSubjectMapping(role_id=role.id, subject_id=subject.id, mapping_type="CORE" if position < 5 else "SECONDARY", weight=max(0.5, 1 - position * 0.03), practical_categories=["SCENARIO", "PRACTICAL"]))
+                    db.add(
+                        m.UniversalRoleSubjectMapping(
+                            role_id=role.id,
+                            subject_id=subject.id,
+                            mapping_type="CORE" if position < 5 else "SECONDARY",
+                            weight=max(0.5, 1 - position * 0.03),
+                            practical_categories=["SCENARIO", "PRACTICAL"],
+                        )
+                    )
                     counts["mappings"] += 1
                 skill = _first(db, m.UniversalSkill, normalized_name=normalize(subject_name))
                 if not skill:
-                    skill = m.UniversalSkill(subject_id=subject.id, name=subject_name, normalized_name=normalize(subject_name))
+                    skill = m.UniversalSkill(
+                        subject_id=subject.id, name=subject_name, normalized_name=normalize(subject_name)
+                    )
                     db.add(skill)
                     db.flush()
                 if not _first(db, m.UniversalRoleSkillMapping, role_id=role.id, skill_id=skill.id):
-                    db.add(m.UniversalRoleSkillMapping(role_id=role.id, skill_id=skill.id, required=position < 5, proficiency="WORKING" if position < 5 else "AWARENESS"))
+                    db.add(
+                        m.UniversalRoleSkillMapping(
+                            role_id=role.id,
+                            skill_id=skill.id,
+                            required=position < 5,
+                            proficiency="WORKING" if position < 5 else "AWARENESS",
+                        )
+                    )
             for code, _name, _sort, _min_years, _max_years in EXPERIENCE_LEVELS:
                 level = _first(db, m.UniversalExperienceLevel, code=code)
-                if level and not _first(db, m.UniversalRoleExperienceMapping, role_id=role.id, experience_level_id=level.id):
-                    db.add(m.UniversalRoleExperienceMapping(role_id=role.id, experience_level_id=level.id, expectations={"role_title": title}))
+                if level and not _first(
+                    db, m.UniversalRoleExperienceMapping, role_id=role.id, experience_level_id=level.id
+                ):
+                    db.add(
+                        m.UniversalRoleExperienceMapping(
+                            role_id=role.id, experience_level_id=level.id, expectations={"role_title": title}
+                        )
+                    )
             for competency in ("Role knowledge", "Communication", "Problem solving", "Practical judgement"):
                 if not _first(db, m.UniversalRoleCompetency, role_id=role.id, normalized_name=normalize(competency)):
-                    db.add(m.UniversalRoleCompetency(role_id=role.id, name=competency, normalized_name=normalize(competency), category="UNIVERSAL", rubric={"bands": ["needs_review", "meets_expectations", "strong"]}))
+                    db.add(
+                        m.UniversalRoleCompetency(
+                            role_id=role.id,
+                            name=competency,
+                            normalized_name=normalize(competency),
+                            category="UNIVERSAL",
+                            rubric={"bands": ["needs_review", "meets_expectations", "strong"]},
+                        )
+                    )
             for subject_name in mapped_subjects:
                 subject = subject_rows[subject_name]
                 for difficulty_code, _label, _sort_order in DIFFICULTY_LEVELS:
-                    if not _first(db, m.QuestionInventoryTarget, role_id=role.id, subject_id=subject.id, difficulty_code=difficulty_code):
-                        db.add(m.QuestionInventoryTarget(role_id=role.id, subject_id=subject.id, difficulty_code=difficulty_code, target_count=INVENTORY_TARGET_PER_BUCKET, validated_count=0, reserve_threshold=100, status="DEPLETED"))
+                    if not _first(
+                        db,
+                        m.QuestionInventoryTarget,
+                        role_id=role.id,
+                        subject_id=subject.id,
+                        difficulty_code=difficulty_code,
+                    ):
+                        db.add(
+                            m.QuestionInventoryTarget(
+                                role_id=role.id,
+                                subject_id=subject.id,
+                                difficulty_code=difficulty_code,
+                                target_count=INVENTORY_TARGET_PER_BUCKET,
+                                validated_count=0,
+                                reserve_threshold=100,
+                                status="DEPLETED",
+                            )
+                        )
                         counts["targets"] += 1
     db.flush()
     return counts
@@ -183,27 +252,53 @@ def resolve_job_role(db, title: str, description: str = "", skills=None, actor_u
     if alias:
         return db.get(m.UniversalJobRole, alias.role_id), False
     candidates = db.scalars(select(m.UniversalJobRole).where(m.UniversalJobRole.active.is_(True))).all()
-    best = max(candidates, key=lambda row: SequenceMatcher(None, normalized, row.normalized_title).ratio(), default=None)
+    best = max(
+        candidates, key=lambda row: SequenceMatcher(None, normalized, row.normalized_title).ratio(), default=None
+    )
     if best and SequenceMatcher(None, normalized, best.normalized_title).ratio() >= 0.93:
         if not _first(db, m.UniversalJobRoleAlias, normalized_alias=normalized):
-            db.add(m.UniversalJobRoleAlias(role_id=best.id, alias=title, normalized_alias=normalized, source="job-title-resolution"))
+            db.add(
+                m.UniversalJobRoleAlias(
+                    role_id=best.id, alias=title, normalized_alias=normalized, source="job-title-resolution"
+                )
+            )
         return best, False
     industry = _first(db, m.UniversalIndustry, code="CUSTOM")
     if not industry:
-        industry = m.UniversalIndustry(code="CUSTOM", name="Other and emerging professions", normalized_name=normalize("Other and emerging professions"))
+        industry = m.UniversalIndustry(
+            code="CUSTOM",
+            name="Other and emerging professions",
+            normalized_name=normalize("Other and emerging professions"),
+        )
         db.add(industry)
         db.flush()
     family = _first(db, m.UniversalJobFamily, industry_id=industry.id, normalized_name="custom")
     if not family:
-        family = m.UniversalJobFamily(industry_id=industry.id, code="CUSTOM", name="Emerging and specialised occupations", normalized_name="custom")
+        family = m.UniversalJobFamily(
+            industry_id=industry.id,
+            code="CUSTOM",
+            name="Emerging and specialised occupations",
+            normalized_name="custom",
+        )
         db.add(family)
         db.flush()
-    role = m.UniversalJobRole(family_id=family.id, canonical_title=title.strip()[:200], normalized_title=normalized, slug=slugify(title), description_template=description[:5000], source="runtime-job-resolution")
+    role = m.UniversalJobRole(
+        family_id=family.id,
+        canonical_title=title.strip()[:200],
+        normalized_title=normalized,
+        slug=slugify(title),
+        description_template=description[:5000],
+        source="runtime-job-resolution",
+    )
     if skills:
         role.required_skills = list(dict.fromkeys(str(item).strip()[:160] for item in skills if str(item).strip()))
     db.add(role)
     db.flush()
-    db.add(m.UniversalJobRoleAlias(role_id=role.id, alias=title[:200], normalized_alias=normalized, source="runtime-job-resolution"))
+    db.add(
+        m.UniversalJobRoleAlias(
+            role_id=role.id, alias=title[:200], normalized_alias=normalized, source="runtime-job-resolution"
+        )
+    )
     db.add(
         m.UniversalJobRoleVersion(
             role_id=role.id,
@@ -228,7 +323,9 @@ def resolve_job_role(db, title: str, description: str = "", skills=None, actor_u
         for subject_name in SUBJECTS:
             if normalize(skill) in {normalize(subject_name), normalize(SUBJECT_CODES.get(subject_name, ""))}:
                 requested_subjects.append(subject_name)
-    mapped_subjects = list(dict.fromkeys(requested_subjects or ["Industry-Specific Knowledge", "Practical Problem Solving"]))
+    mapped_subjects = list(
+        dict.fromkeys(requested_subjects or ["Industry-Specific Knowledge", "Practical Problem Solving"])
+    )
     for position, subject_name in enumerate(mapped_subjects):
         subject, _ = _ensure_subject(db, subject_name, categories)
         db.add(
@@ -269,9 +366,21 @@ def resolve_job_role(db, title: str, description: str = "", skills=None, actor_u
     for code, _name, _sort_order, _min_years, _max_years in EXPERIENCE_LEVELS:
         level = _first(db, m.UniversalExperienceLevel, code=code)
         if level:
-            db.add(m.UniversalRoleExperienceMapping(role_id=role.id, experience_level_id=level.id, expectations={"role_title": role.canonical_title}))
+            db.add(
+                m.UniversalRoleExperienceMapping(
+                    role_id=role.id, experience_level_id=level.id, expectations={"role_title": role.canonical_title}
+                )
+            )
     for competency in ("Role knowledge", "Communication", "Problem solving", "Practical judgement"):
-        db.add(m.UniversalRoleCompetency(role_id=role.id, name=competency, normalized_name=normalize(competency), category="UNIVERSAL", rubric={"bands": ["needs_review", "meets_expectations", "strong"]}))
+        db.add(
+            m.UniversalRoleCompetency(
+                role_id=role.id,
+                name=competency,
+                normalized_name=normalize(competency),
+                category="UNIVERSAL",
+                rubric={"bands": ["needs_review", "meets_expectations", "strong"]},
+            )
+        )
     db.flush()
     return role, True
 
@@ -279,9 +388,53 @@ def resolve_job_role(db, title: str, description: str = "", skills=None, actor_u
 def coverage_report(db, role_id=None):
     role_filter = [m.UniversalJobRole.id == role_id] if role_id else []
     roles = db.scalar(select(func.count()).select_from(m.UniversalJobRole).where(*role_filter)) or 0
-    subjects = db.scalar(select(func.count()).select_from(m.UniversalSubject).where(m.UniversalSubject.active.is_(True))) or 0
-    mappings = db.scalar(select(func.count()).select_from(m.UniversalRoleSubjectMapping).where(*([m.UniversalRoleSubjectMapping.role_id == role_id] if role_id else []))) or 0
-    targets = db.scalar(select(func.count()).select_from(m.QuestionInventoryTarget).where(*([m.QuestionInventoryTarget.role_id == role_id] if role_id else []))) or 0
-    validated = db.scalar(select(func.count()).select_from(m.QuestionBank).where(m.QuestionBank.status.in_(["VALIDATED", "APPROVED", "ACTIVE"]), *([m.QuestionBank.role_id == role_id] if role_id else []))) or 0
-    missing_targets = db.scalar(select(func.count()).select_from(m.QuestionInventoryTarget).where(m.QuestionInventoryTarget.validated_count < m.QuestionInventoryTarget.target_count, *([m.QuestionInventoryTarget.role_id == role_id] if role_id else []))) or 0
-    return {"roles": roles, "subjects": subjects, "role_subject_mappings": mappings, "inventory_targets": targets, "validated_questions": validated, "targets_below_requirement": missing_targets, "question_inventory_is_real": True}
+    subjects = (
+        db.scalar(select(func.count()).select_from(m.UniversalSubject).where(m.UniversalSubject.active.is_(True))) or 0
+    )
+    mappings = (
+        db.scalar(
+            select(func.count())
+            .select_from(m.UniversalRoleSubjectMapping)
+            .where(*([m.UniversalRoleSubjectMapping.role_id == role_id] if role_id else []))
+        )
+        or 0
+    )
+    targets = (
+        db.scalar(
+            select(func.count())
+            .select_from(m.QuestionInventoryTarget)
+            .where(*([m.QuestionInventoryTarget.role_id == role_id] if role_id else []))
+        )
+        or 0
+    )
+    validated = (
+        db.scalar(
+            select(func.count())
+            .select_from(m.QuestionBank)
+            .where(
+                m.QuestionBank.status.in_(["VALIDATED", "APPROVED", "ACTIVE"]),
+                *([m.QuestionBank.role_id == role_id] if role_id else []),
+            )
+        )
+        or 0
+    )
+    missing_targets = (
+        db.scalar(
+            select(func.count())
+            .select_from(m.QuestionInventoryTarget)
+            .where(
+                m.QuestionInventoryTarget.validated_count < m.QuestionInventoryTarget.target_count,
+                *([m.QuestionInventoryTarget.role_id == role_id] if role_id else []),
+            )
+        )
+        or 0
+    )
+    return {
+        "roles": roles,
+        "subjects": subjects,
+        "role_subject_mappings": mappings,
+        "inventory_targets": targets,
+        "validated_questions": validated,
+        "targets_below_requirement": missing_targets,
+        "question_inventory_is_real": True,
+    }

@@ -65,10 +65,7 @@ def _active_consent(db, application_id, agency_id):
             m.CandidateShareConsent.agency_id == agency_id,
             m.CandidateShareConsent.target_type == "AGENCY",
             m.CandidateShareConsent.status == "GRANTED",
-            (
-                m.CandidateShareConsent.expires_at.is_(None)
-                | (m.CandidateShareConsent.expires_at > m.utcnow())
-            ),
+            (m.CandidateShareConsent.expires_at.is_(None) | (m.CandidateShareConsent.expires_at > m.utcnow())),
         )
     )
 
@@ -116,10 +113,7 @@ def _submission_payload(db, row):
     placement = db.scalar(select(m.AgencyPlacement).where(m.AgencyPlacement.submission_id == row.id))
     consent = _active_consent(db, row.application_id, row.agency_id)
     consent_types = set((consent.consent_types or []) if consent else [])
-    contact_allowed = bool(
-        consent
-        and consent_types.intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"})
-    )
+    contact_allowed = bool(consent and consent_types.intersection({"CONTACT_CANDIDATE", "SHARE_CONTACT_DETAILS"}))
     return {
         **public(row),
         "candidate": _candidate_payload(candidate, contact_allowed=contact_allowed),
@@ -133,9 +127,9 @@ def agency_dashboard(user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user, approved=False)
     jobs = _visible_jobs(db, agency.id)
     applications = db.scalars(
-        select(m.Application).join(m.Job, m.Job.id == m.Application.job_id).where(
-            or_(m.Job.agency_id == agency.id, m.Job.id.in_([job.id for job in jobs] or ["__none__"]))
-        )
+        select(m.Application)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(or_(m.Job.agency_id == agency.id, m.Job.id.in_([job.id for job in jobs] or ["__none__"])))
     ).all()
     applications = [row for row in applications if agency_can_access_application(db, row, agency.id)]
     application_ids = [row.id for row in applications]
@@ -166,8 +160,16 @@ def agency_dashboard(user=Depends(agency_user), db=Depends(get_db)):
         or 0,
         "consent_rate": round(
             100
-            * sum(1 for row in db.scalars(select(m.AgencyCandidate).where(m.AgencyCandidate.agency_id == agency.id)).all() if row.consent_status == "GRANTED")
-            / max(1, db.scalar(select(func.count(m.AgencyCandidate.id)).where(m.AgencyCandidate.agency_id == agency.id)) or 0),
+            * sum(
+                1
+                for row in db.scalars(select(m.AgencyCandidate).where(m.AgencyCandidate.agency_id == agency.id)).all()
+                if row.consent_status == "GRANTED"
+            )
+            / max(
+                1,
+                db.scalar(select(func.count(m.AgencyCandidate.id)).where(m.AgencyCandidate.agency_id == agency.id))
+                or 0,
+            ),
             1,
         ),
         "submissions": submitted,
@@ -188,7 +190,9 @@ def agency_dashboard(user=Depends(agency_user), db=Depends(get_db)):
         )
         or 0,
         "placements": len(placements),
-        "eligible_fees": sum(item.fee_amount or 0 for item in placements if item.fee_status in {"ELIGIBLE", "CALCULATED"}),
+        "eligible_fees": sum(
+            item.fee_amount or 0 for item in placements if item.fee_status in {"ELIGIBLE", "CALCULATED"}
+        ),
         "conversion_rates": {"hired_from_submitted": round(100 * hired / max(1, submitted), 1)},
         "average_time_to_hire_days": None,
     }
@@ -213,9 +217,7 @@ def agency_verification(user=Depends(agency_user), db=Depends(get_db)):
 
 
 @router.put("/agency/verification")
-def update_agency_verification(
-    data: s.AgencyVerificationInput, user=Depends(agency_user), db=Depends(get_db)
-):
+def update_agency_verification(data: s.AgencyVerificationInput, user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user, approved=False, roles={"OWNER", "MANAGER"})
     agency.verification_info = data.model_dump(mode="json")
     if agency.status in {"PENDING", "REJECTED", "DOCUMENTS_PENDING"}:
@@ -245,7 +247,9 @@ def submit_agency_verification(user=Depends(agency_user), db=Depends(get_db)):
 def agency_client_contracts(user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user, approved=False)
     rows = db.scalars(
-        select(m.ClientContract).where(m.ClientContract.agency_id == agency.id).order_by(m.ClientContract.created_at.desc())
+        select(m.ClientContract)
+        .where(m.ClientContract.agency_id == agency.id)
+        .order_by(m.ClientContract.created_at.desc())
     ).all()
     for row in rows:
         if row.status == "ACTIVE" and row.end_date and row.end_date <= m.utcnow():
@@ -295,9 +299,7 @@ def agency_assignments(user=Depends(agency_user), db=Depends(get_db)):
 
 
 @router.post("/agency/assignments", status_code=201)
-def create_agency_assignment(
-    data: s.AgencyAssignmentInput, user=Depends(agency_user), db=Depends(get_db)
-):
+def create_agency_assignment(data: s.AgencyAssignmentInput, user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user, roles={"OWNER", "MANAGER"})
     recruiter = db.scalar(
         select(m.AgencyMember).where(
@@ -391,7 +393,9 @@ def decide_agency_assignment(
 def agency_candidates(user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user)
     rows = db.scalars(
-        select(m.AgencyCandidate).where(m.AgencyCandidate.agency_id == agency.id).order_by(m.AgencyCandidate.updated_at.desc())
+        select(m.AgencyCandidate)
+        .where(m.AgencyCandidate.agency_id == agency.id)
+        .order_by(m.AgencyCandidate.updated_at.desc())
     ).all()
     return {
         "items": [
@@ -510,13 +514,22 @@ def request_candidate_consent(
     )
     job = db.get(m.Job, data.job_id)
     candidate = db.get(m.User, sourced.candidate_user_id) if sourced else None
-    role = db.scalar(select(m.Role).where(m.Role.id == data.role_id, m.Role.user_id == (candidate.id if candidate else ""), m.Role.enabled.is_(True)))
+    role = db.scalar(
+        select(m.Role).where(
+            m.Role.id == data.role_id, m.Role.user_id == (candidate.id if candidate else ""), m.Role.enabled.is_(True)
+        )
+    )
     if not sourced or not candidate or not role or not job or job.posting_type != "COMPANY" or not job.organization_id:
         raise HTTPException(404, "Candidate, role, or job not found")
     if not agency_job_has_active_contract(db, job, agency.id):
         raise HTTPException(403, "An active contract and job assignment are required")
     if membership.role == "RECRUITER" and not recruiter_has_assignment(
-        db, agency.id, user.id, job_id=job.id, candidate_user_id=candidate.id, client_organization_id=job.organization_id
+        db,
+        agency.id,
+        user.id,
+        job_id=job.id,
+        candidate_user_id=candidate.id,
+        client_organization_id=job.organization_id,
     ):
         raise HTTPException(403, "A manager-approved recruiter assignment is required for this candidate and job")
     pending = db.scalar(
@@ -573,9 +586,19 @@ def agency_submissions(user=Depends(agency_user), db=Depends(get_db)):
 def agency_placements(user=Depends(agency_user), db=Depends(get_db)):
     agency, _ = _agency(db, user)
     rows = db.scalars(
-        select(m.AgencyPlacement).where(m.AgencyPlacement.agency_id == agency.id).order_by(m.AgencyPlacement.updated_at.desc())
+        select(m.AgencyPlacement)
+        .where(m.AgencyPlacement.agency_id == agency.id)
+        .order_by(m.AgencyPlacement.updated_at.desc())
     ).all()
-    return {"items": [{**public(row), "submission": _submission_payload(db, db.get(m.AgencyCandidateSubmission, row.submission_id))} for row in rows]}
+    return {
+        "items": [
+            {
+                **public(row),
+                "submission": _submission_payload(db, db.get(m.AgencyCandidateSubmission, row.submission_id)),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/agency/metrics")

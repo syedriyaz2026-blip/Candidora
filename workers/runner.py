@@ -268,7 +268,9 @@ def execute_task(task_id):
                 receipt = (
                     deliver_sms(endpoint.address, notification.body)
                     if channel == "SMS"
-                    else deliver_push(endpoint.address, notification.title, notification.body, {"href": notification.href})
+                    else deliver_push(
+                        endpoint.address, notification.title, notification.body, {"href": notification.href}
+                    )
                 )
                 delivery.status = "DELIVERED"
                 delivery.provider_id = receipt.provider_id

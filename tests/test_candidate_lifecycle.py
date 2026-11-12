@@ -74,7 +74,12 @@ def test_candidate_lifecycle_consent_and_onboarding_case(client, db):
     assert client.get("/api/candidate/sharing").json()["items"][0]["status"] == "REVOKED"
     privacy = client.put("/api/candidate/privacy", json={"agency_profile_visible": True, "phone_visible": False})
     assert privacy.status_code == 200 and privacy.json()["agency_profile_visible"] is True
-    assert client.put("/api/profile", json={"full_name": "Lifecycle Candidate", "email": "lifecycle@example.com"}).status_code == 200
+    assert (
+        client.put(
+            "/api/profile", json={"full_name": "Lifecycle Candidate", "email": "lifecycle@example.com"}
+        ).status_code
+        == 200
+    )
     assert client.get("/api/candidate/privacy").json()["agency_profile_visible"] is True
 
     application_row = db.get(m.Application, application_id)

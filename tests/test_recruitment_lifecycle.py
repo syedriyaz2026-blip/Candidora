@@ -226,13 +226,16 @@ def test_company_can_correct_pending_offer_without_duplicate_transition(client, 
         )
         == 1
     )
-    assert db.scalar(
-        select(m.Notification).where(
-            m.Notification.user_id == user["id"],
-            m.Notification.href == f"/applications/{application.id}",
-            m.Notification.title == "Offer received",
+    assert (
+        db.scalar(
+            select(m.Notification).where(
+                m.Notification.user_id == user["id"],
+                m.Notification.href == f"/applications/{application.id}",
+                m.Notification.title == "Offer received",
+            )
         )
-    ) is None
+        is None
+    )
 
 
 def test_company_job_url_change_updates_deduplication_key(client, db):

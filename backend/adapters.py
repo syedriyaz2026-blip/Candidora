@@ -54,12 +54,7 @@ class JobSourceAdapter:
         # Destinations are constructed from fixed provider origins and a validated board slug.
         parsed = urlsplit(url)
         hostname = (parsed.hostname or "").lower()
-        if (
-            parsed.scheme != "https"
-            or parsed.username
-            or parsed.password
-            or hostname not in self.allowed_fetch_hosts
-        ):
+        if parsed.scheme != "https" or parsed.username or parsed.password or hostname not in self.allowed_fetch_hosts:
             raise SourceUnavailable("Source URL is not an approved HTTPS provider")
         try:
             with httpx.Client(timeout=20, follow_redirects=False, trust_env=False) as client:

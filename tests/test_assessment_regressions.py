@@ -19,19 +19,33 @@ def _interview(db, user, config=None):
     db.add_all([company, role])
     db.flush()
     job = m.Job(
-        user_id=user["id"], company_id=company.id, title="Software engineer", company=company.name,
-        description="Build and test reliable software.", url="https://example.test/job", fingerprint="assessment-test",
+        user_id=user["id"],
+        company_id=company.id,
+        title="Software engineer",
+        company=company.name,
+        description="Build and test reliable software.",
+        url="https://example.test/job",
+        fingerprint="assessment-test",
     )
     db.add(job)
     db.flush()
     application = m.Application(user_id=user["id"], job_id=job.id, role_id=role.id)
     round_row = m.InterviewRound(
-        job_id=job.id, position=1, name="Technical interview", interview_type="AI",
-        config=config or {"questions": [{"prompt": "Explain the design tradeoffs", "answer": "private-answer"}], "human_review": False},
+        job_id=job.id,
+        position=1,
+        name="Technical interview",
+        interview_type="AI",
+        config=config
+        or {
+            "questions": [{"prompt": "Explain the design tradeoffs", "answer": "private-answer"}],
+            "human_review": False,
+        },
     )
     db.add_all([application, round_row])
     db.flush()
-    session = m.InterviewSession(application_id=application.id, round_id=round_row.id, session_key="test-assessment-session")
+    session = m.InterviewSession(
+        application_id=application.id, round_id=round_row.id, session_key="test-assessment-session"
+    )
     db.add(session)
     db.commit()
     return application, round_row, session
@@ -53,11 +67,18 @@ def test_questions_require_start_and_pending_answers_require_review(client, db, 
     refreshed = client.get(base + "/assessment")
     assert refreshed.json()["questions"][0]["id"] == question["id"]
     response_url = base + f"/questions/{question['id']}/response"
-    assert client.post(response_url, json={"question_id": question["id"], "answer_text": "My design explanation"}).status_code == 200
+    assert (
+        client.post(
+            response_url, json={"question_id": question["id"], "answer_text": "My design explanation"}
+        ).status_code
+        == 200
+    )
     repeated = client.post(response_url, json={"question_id": question["id"], "answer_text": "Replace my answer"})
     assert repeated.status_code == 200
     assert client.get(base + "/assessment").json()["questions"][0]["answer_text"] == "My design explanation"
-    completed = client.post(base + "/complete", json={"idempotency_key": "regression-complete", "evidence": {"completed": True}})
+    completed = client.post(
+        base + "/complete", json={"idempotency_key": "regression-complete", "evidence": {"completed": True}}
+    )
     assert completed.status_code == 200, completed.text
     result = completed.json()
     assert result["status"] == "AWAITING_REVIEW"
@@ -104,7 +125,9 @@ def test_empty_assessment_and_recorded_audio_do_not_receive_failing_scores(clien
     assert result["qualified"] is None
     assert result["requires_review"] is True
     question = SimpleNamespace(expected_keywords=["python"], reference_answer="Python")
-    _, evaluation = _evaluate_answer(question, "Voice response submitted", {"audio_data_url": "data:audio/webm;base64,AQ=="})
+    _, evaluation = _evaluate_answer(
+        question, "Voice response submitted", {"audio_data_url": "data:audio/webm;base64,AQ=="}
+    )
     assert evaluation["method"] == "pending_human_or_provider_evaluation"
     score, evaluation = _evaluate_answer(question, "Python", {})
     assert score == 100
@@ -113,7 +136,11 @@ def test_empty_assessment_and_recorded_audio_do_not_receive_failing_scores(clien
 
 def test_report_preserves_long_content_and_code_across_pages():
     lines = [f"Question {index:03d}: Discuss reliable APIs and explain the tradeoffs." for index in range(120)]
-    source = "Candidora assessment report\n" + "\n".join(lines) + "\nFinal answer: if (a < b && b > c) return <Widget/>; C:\\report\nEND OF REPORT"
+    source = (
+        "Candidora assessment report\n"
+        + "\n".join(lines)
+        + "\nFinal answer: if (a < b && b > c) return <Widget/>; C:\\report\nEND OF REPORT"
+    )
     payload = text_pdf(source)
     assert payload.startswith(b"%PDF-1.4")
     reader = PdfReader(BytesIO(payload), strict=True)
@@ -131,7 +158,9 @@ def test_report_preserves_long_content_and_code_across_pages():
 
 
 def test_html_report_extracts_text_without_scripts_or_losing_paragraphs():
-    payload = text_pdf("<h1>Summary</h1><p>First &amp; second</p><script>hidden()</script><p>Final paragraph</p>", html=True)
+    payload = text_pdf(
+        "<h1>Summary</h1><p>First &amp; second</p><script>hidden()</script><p>Final paragraph</p>", html=True
+    )
     extracted = PdfReader(BytesIO(payload)).pages[0].extract_text()
     assert "Summary" in extracted and "First & second" in extracted and "Final paragraph" in extracted
     assert "hidden()" not in extracted and "<p>" not in extracted
@@ -143,10 +172,15 @@ def test_scored_answers_and_unanswered_questions_keep_weighted_result(client, db
     unanswered = m.InterviewQuestion(session_id=session.id, sequence=2, prompt_snapshot="Second question")
     db.add_all([answered, unanswered])
     db.flush()
-    db.add(m.CandidateResponse(
-        interview_question_id=answered.id, session_id=session.id, score=100,
-        evaluation_status="AUTO_SCORED", answer_text="Correct response",
-    ))
+    db.add(
+        m.CandidateResponse(
+            interview_question_id=answered.id,
+            session_id=session.id,
+            score=100,
+            evaluation_status="AUTO_SCORED",
+            answer_text="Correct response",
+        )
+    )
     db.flush()
     result = score_session(db, session, application, round_row)
     assert result["score"] == 50

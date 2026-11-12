@@ -54,20 +54,24 @@ def text_pdf(text: str, *, html: bool = False) -> bytes:
     for line in text.split("\n"):
         line = "".join(char for char in line.expandtabs(4) if ord(char) >= 32)
         lines.extend(textwrap.wrap(line, width=88, replace_whitespace=False, break_on_hyphens=False) or [""])
-    pages = [lines[index:index + 50] for index in range(0, len(lines), 50)]
+    pages = [lines[index : index + 50] for index in range(0, len(lines), 50)]
     writer = PdfWriter()
     writer.pdf_header = b"%PDF-1.4"
-    font = DictionaryObject({
-        NameObject("/Type"): NameObject("/Font"),
-        NameObject("/Subtype"): NameObject("/Type1"),
-        NameObject("/BaseFont"): NameObject("/Courier"),
-        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
-    })
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Courier"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        }
+    )
     for index, page_lines in enumerate(pages, start=1):
         page = writer.add_blank_page(width=612, height=792)
-        page[NameObject("/Resources")] = DictionaryObject({
-            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
-        })
+        page[NameObject("/Resources")] = DictionaryObject(
+            {
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            }
+        )
         commands = ["BT /F1 9.5 Tf 13.5 TL 48 744 Td"]
         for line in page_lines:
             commands.extend([f"<{_literal(line)}> Tj", "T*"])

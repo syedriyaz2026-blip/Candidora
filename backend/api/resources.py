@@ -66,7 +66,10 @@ def save_profile(data: s.ProfileInput, user=Depends(workspace_user), db=Depends(
     if user.account_type == "candidate":
         completeness = profile_completeness(row.data)
         target_status = "PROFILE_READY" if completeness["score"] >= 75 else "PROFILE_INCOMPLETE"
-        if user.candidate_status in {"REGISTERED", "PROFILE_INCOMPLETE", "PROFILE_READY"} and user.candidate_status != target_status:
+        if (
+            user.candidate_status in {"REGISTERED", "PROFILE_INCOMPLETE", "PROFILE_READY"}
+            and user.candidate_status != target_status
+        ):
             record_candidate_status(db, user, target_status, note="Candidate profile updated.")
     audit(db, user.id, "profile.updated", row.id)
     rematch_candidate(db, user.id)

@@ -42,7 +42,11 @@ def _question_projection(db, row):
         "id": row.id,
         "role": {"id": role.id, "title": role.canonical_title} if role else None,
         "subject": {"id": subject.id, "name": subject.name, "code": subject.code} if subject else None,
-        "question_type": {"id": question_type.id, "code": question_type.code, "response_mode": question_type.response_mode}
+        "question_type": {
+            "id": question_type.id,
+            "code": question_type.code,
+            "response_mode": question_type.response_mode,
+        }
         if question_type
         else None,
         "difficulty_code": row.difficulty_code,
@@ -70,7 +74,14 @@ def _question_projection(db, row):
 def _question_fingerprint(data: s.AssessmentQuestionInput):
     normalized_prompt = normalize(data.prompt)
     exact_payload = "|".join(
-        [data.role_id, data.subject_id, data.question_type_id, data.difficulty_code, data.experience_level_code, normalized_prompt]
+        [
+            data.role_id,
+            data.subject_id,
+            data.question_type_id,
+            data.difficulty_code,
+            data.experience_level_code,
+            normalized_prompt,
+        ]
     )
     return hashlib.sha256(exact_payload.encode()).hexdigest(), hashlib.sha256(normalized_prompt.encode()).hexdigest()
 
@@ -104,13 +115,21 @@ def list_question_bank(
 @router.get("/question-types")
 def list_question_types(user=Depends(assessment_reader), db=Depends(get_db)):
     _ = user
-    return [public(row) for row in db.scalars(select(m.QuestionType).where(m.QuestionType.active.is_(True)).order_by(m.QuestionType.code)).all()]
+    return [
+        public(row)
+        for row in db.scalars(
+            select(m.QuestionType).where(m.QuestionType.active.is_(True)).order_by(m.QuestionType.code)
+        ).all()
+    ]
 
 
 @router.get("/experience-levels")
 def list_experience_levels(user=Depends(assessment_reader), db=Depends(get_db)):
     _ = user
-    return [public(row) for row in db.scalars(select(m.UniversalExperienceLevel).order_by(m.UniversalExperienceLevel.sort_order)).all()]
+    return [
+        public(row)
+        for row in db.scalars(select(m.UniversalExperienceLevel).order_by(m.UniversalExperienceLevel.sort_order)).all()
+    ]
 
 
 @router.post("/question-bank", status_code=201)
@@ -118,7 +137,9 @@ def create_question(data: s.AssessmentQuestionInput, user=Depends(assessment_man
     role = db.get(m.UniversalJobRole, data.role_id)
     subject = db.get(m.UniversalSubject, data.subject_id)
     question_type = db.get(m.QuestionType, data.question_type_id)
-    level = db.scalar(select(m.UniversalExperienceLevel).where(m.UniversalExperienceLevel.code == data.experience_level_code.upper()))
+    level = db.scalar(
+        select(m.UniversalExperienceLevel).where(m.UniversalExperienceLevel.code == data.experience_level_code.upper())
+    )
     mapping = db.scalar(
         select(m.UniversalRoleSubjectMapping).where(
             m.UniversalRoleSubjectMapping.role_id == data.role_id,
@@ -126,15 +147,29 @@ def create_question(data: s.AssessmentQuestionInput, user=Depends(assessment_man
             m.UniversalRoleSubjectMapping.active.is_(True),
         )
     )
-    if not role or not role.active or not subject or not subject.active or not question_type or not question_type.active or not level or not mapping:
-        raise HTTPException(422, "Role, subject, question type, experience level, and role-subject mapping must be valid catalogue records")
+    if (
+        not role
+        or not role.active
+        or not subject
+        or not subject.active
+        or not question_type
+        or not question_type.active
+        or not level
+        or not mapping
+    ):
+        raise HTTPException(
+            422,
+            "Role, subject, question type, experience level, and role-subject mapping must be valid catalogue records",
+        )
     fingerprint, semantic_fingerprint = _question_fingerprint(data)
     if db.scalar(select(m.QuestionBank.id).where(m.QuestionBank.fingerprint == fingerprint)):
         raise HTTPException(409, "An identical question already exists")
     if db.scalar(select(m.QuestionBank.id).where(m.QuestionBank.semantic_fingerprint == semantic_fingerprint)):
         raise HTTPException(409, "A semantically identical question already exists")
     values = data.model_dump()
-    values.update(difficulty_code=data.difficulty_code.upper(), experience_level_code=data.experience_level_code.upper())
+    values.update(
+        difficulty_code=data.difficulty_code.upper(), experience_level_code=data.experience_level_code.upper()
+    )
     row = m.QuestionBank(
         **values,
         fingerprint=fingerprint,
@@ -144,8 +179,14 @@ def create_question(data: s.AssessmentQuestionInput, user=Depends(assessment_man
     )
     db.add(row)
     db.flush()
-    db.add(m.QuestionFingerprint(question_id=row.id, fingerprint=fingerprint, semantic_fingerprint=semantic_fingerprint))
-    db.add(m.QuestionVersion(question_id=row.id, version=1, snapshot=data.model_dump(mode="json"), created_by_user_id=user.id))
+    db.add(
+        m.QuestionFingerprint(question_id=row.id, fingerprint=fingerprint, semantic_fingerprint=semantic_fingerprint)
+    )
+    db.add(
+        m.QuestionVersion(
+            question_id=row.id, version=1, snapshot=data.model_dump(mode="json"), created_by_user_id=user.id
+        )
+    )
     db.add(
         m.QuestionValidationRecord(
             question_id=row.id,
@@ -197,14 +238,17 @@ def validate_question(
         )
     )
     if target:
-        target.validated_count = db.scalar(
-            select(func.count(m.QuestionBank.id)).where(
-                m.QuestionBank.role_id == row.role_id,
-                m.QuestionBank.subject_id == row.subject_id,
-                m.QuestionBank.difficulty_code == row.difficulty_code,
-                m.QuestionBank.status.in_(VALID_QUESTION_STATUSES),
+        target.validated_count = (
+            db.scalar(
+                select(func.count(m.QuestionBank.id)).where(
+                    m.QuestionBank.role_id == row.role_id,
+                    m.QuestionBank.subject_id == row.subject_id,
+                    m.QuestionBank.difficulty_code == row.difficulty_code,
+                    m.QuestionBank.status.in_(VALID_QUESTION_STATUSES),
+                )
             )
-        ) or 0
+            or 0
+        )
         target.status = "READY" if target.validated_count >= target.reserve_threshold else "DEPLETED"
         target.last_replenished_at = m.utcnow() if target.validated_count else target.last_replenished_at
     audit(db, user.id, "assessment.question.validated", row.id, status=row.status)
@@ -259,7 +303,9 @@ def assessment_coverage(user=Depends(assessment_reader), db=Depends(get_db)):
 def queue_generation_job(data: GenerationJobInput, user=Depends(assessment_manager), db=Depends(get_db)):
     role = db.get(m.UniversalJobRole, data.role_id)
     subject = db.get(m.UniversalSubject, data.subject_id)
-    level = db.scalar(select(m.UniversalExperienceLevel).where(m.UniversalExperienceLevel.code == data.experience_level_code.upper()))
+    level = db.scalar(
+        select(m.UniversalExperienceLevel).where(m.UniversalExperienceLevel.code == data.experience_level_code.upper())
+    )
     mapping = db.scalar(
         select(m.UniversalRoleSubjectMapping).where(
             m.UniversalRoleSubjectMapping.role_id == data.role_id,
@@ -268,7 +314,9 @@ def queue_generation_job(data: GenerationJobInput, user=Depends(assessment_manag
         )
     )
     if not role or not subject or not level or not mapping:
-        raise HTTPException(422, "Role, subject, experience level, and role-subject mapping must be valid catalogue records")
+        raise HTTPException(
+            422, "Role, subject, experience level, and role-subject mapping must be valid catalogue records"
+        )
     generation_values = data.model_dump()
     generation_values["difficulty_code"] = data.difficulty_code.upper()
     row = m.QuestionGenerationJob(**generation_values)
@@ -304,7 +352,9 @@ def review_assessment(session_id: str, user=Depends(current_user), db=Depends(ge
     if not session or not application or not job:
         raise HTTPException(404, "Assessment session not found")
     allowed = user_has_role(db, user.id, "admin") or user_has_role(db, user.id, "super_admin")
-    can_read = user_has_permission(db, user.id, "assessment.read") or user_has_permission(db, user.id, "assessment.manage")
+    can_read = user_has_permission(db, user.id, "assessment.read") or user_has_permission(
+        db, user.id, "assessment.manage"
+    )
     if user.account_type == "company" and user.organization_id == job.organization_id and can_read:
         allowed = True
     if job.agency_id and user.account_type == "agency" and can_read:
@@ -312,13 +362,24 @@ def review_assessment(session_id: str, user=Depends(current_user), db=Depends(ge
         allowed = True
     if not allowed:
         raise HTTPException(403, "Hiring-side assessment review access required")
-    assignments = db.scalars(select(m.InterviewQuestion).where(m.InterviewQuestion.session_id == session.id).order_by(m.InterviewQuestion.sequence)).all()
-    responses = {row.interview_question_id: row for row in db.scalars(select(m.CandidateResponse).where(m.CandidateResponse.session_id == session.id)).all()}
+    assignments = db.scalars(
+        select(m.InterviewQuestion)
+        .where(m.InterviewQuestion.session_id == session.id)
+        .order_by(m.InterviewQuestion.sequence)
+    ).all()
+    responses = {
+        row.interview_question_id: row
+        for row in db.scalars(select(m.CandidateResponse).where(m.CandidateResponse.session_id == session.id)).all()
+    }
     scores = db.scalars(select(m.CandidateScore).where(m.CandidateScore.session_id == session.id)).all()
     proctoring = db.scalar(select(m.ProctoringSession).where(m.ProctoringSession.interview_session_id == session.id))
     incidents = []
     if proctoring:
-        incidents = db.scalars(select(m.ProctoringIncident).where(m.ProctoringIncident.proctoring_session_id == proctoring.id).order_by(m.ProctoringIncident.observed_at)).all()
+        incidents = db.scalars(
+            select(m.ProctoringIncident)
+            .where(m.ProctoringIncident.proctoring_session_id == proctoring.id)
+            .order_by(m.ProctoringIncident.observed_at)
+        ).all()
     return {
         "session": public(session),
         "candidate_id": application.user_id,
@@ -340,8 +401,7 @@ def review_assessment(session_id: str, user=Depends(current_user), db=Depends(ge
             for assignment in assignments
         ],
         "scores": [
-            public(row) | ({"score": None, "percentage": None} if row.evaluator == "pending" else {})
-            for row in scores
+            public(row) | ({"score": None, "percentage": None} if row.evaluator == "pending" else {}) for row in scores
         ],
         "proctoring": {
             "session": public(proctoring) if proctoring else None,

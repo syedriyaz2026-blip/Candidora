@@ -23,18 +23,35 @@ def _role_projection(db, role):
     family = db.get(m.UniversalJobFamily, role.family_id)
     industry = db.get(m.UniversalIndustry, family.industry_id) if family else None
     mappings = db.scalars(
-        select(m.UniversalRoleSubjectMapping).where(m.UniversalRoleSubjectMapping.role_id == role.id).order_by(m.UniversalRoleSubjectMapping.created_at)
+        select(m.UniversalRoleSubjectMapping)
+        .where(m.UniversalRoleSubjectMapping.role_id == role.id)
+        .order_by(m.UniversalRoleSubjectMapping.created_at)
     ).all()
     subjects = []
     for mapping in mappings:
         subject = db.get(m.UniversalSubject, mapping.subject_id)
         if subject:
-            subjects.append({"id": subject.id, "code": subject.code, "name": subject.name, "mapping_type": mapping.mapping_type, "weight": mapping.weight, "practical_categories": mapping.practical_categories})
+            subjects.append(
+                {
+                    "id": subject.id,
+                    "code": subject.code,
+                    "name": subject.name,
+                    "mapping_type": mapping.mapping_type,
+                    "weight": mapping.weight,
+                    "practical_categories": mapping.practical_categories,
+                }
+            )
     levels = db.scalars(
-        select(m.UniversalRoleExperienceMapping).where(m.UniversalRoleExperienceMapping.role_id == role.id).order_by(m.UniversalRoleExperienceMapping.created_at)
+        select(m.UniversalRoleExperienceMapping)
+        .where(m.UniversalRoleExperienceMapping.role_id == role.id)
+        .order_by(m.UniversalRoleExperienceMapping.created_at)
     ).all()
     inventory = db.execute(
-        select(m.QuestionInventoryTarget.difficulty_code, func.sum(m.QuestionInventoryTarget.target_count), func.sum(m.QuestionInventoryTarget.validated_count))
+        select(
+            m.QuestionInventoryTarget.difficulty_code,
+            func.sum(m.QuestionInventoryTarget.target_count),
+            func.sum(m.QuestionInventoryTarget.validated_count),
+        )
         .where(m.QuestionInventoryTarget.role_id == role.id)
         .group_by(m.QuestionInventoryTarget.difficulty_code)
     ).all()
@@ -48,15 +65,27 @@ def _role_projection(db, role):
         "industry": {"code": industry.code, "name": industry.name} if industry else None,
         "job_family": {"code": family.code, "name": family.name} if family else None,
         "subjects": subjects,
-        "experience_levels": [db.get(m.UniversalExperienceLevel, item.experience_level_id).code for item in levels if db.get(m.UniversalExperienceLevel, item.experience_level_id)],
-        "inventory": [{"difficulty": difficulty, "target": int(target or 0), "validated": int(validated or 0)} for difficulty, target, validated in inventory],
+        "experience_levels": [
+            db.get(m.UniversalExperienceLevel, item.experience_level_id).code
+            for item in levels
+            if db.get(m.UniversalExperienceLevel, item.experience_level_id)
+        ],
+        "inventory": [
+            {"difficulty": difficulty, "target": int(target or 0), "validated": int(validated or 0)}
+            for difficulty, target, validated in inventory
+        ],
     }
 
 
 @router.get("/industries")
 def list_universal_industries(user=Depends(current_user), db=Depends(get_db)):
     _ = user
-    return [public(row) for row in db.scalars(select(m.UniversalIndustry).where(m.UniversalIndustry.active.is_(True)).order_by(m.UniversalIndustry.name)).all()]
+    return [
+        public(row)
+        for row in db.scalars(
+            select(m.UniversalIndustry).where(m.UniversalIndustry.active.is_(True)).order_by(m.UniversalIndustry.name)
+        ).all()
+    ]
 
 
 @router.get("/subjects")
@@ -69,9 +98,19 @@ def list_universal_subjects(user=Depends(current_user), db=Depends(get_db), cate
 
 
 @router.get("/roles")
-def list_universal_roles(user=Depends(current_user), db=Depends(get_db), q: str = Query(default="", max_length=160), limit: int = Query(default=100, ge=1, le=1000)):
+def list_universal_roles(
+    user=Depends(current_user),
+    db=Depends(get_db),
+    q: str = Query(default="", max_length=160),
+    limit: int = Query(default=100, ge=1, le=1000),
+):
     _ = user
-    query = select(m.UniversalJobRole).where(m.UniversalJobRole.active.is_(True)).order_by(m.UniversalJobRole.canonical_title).limit(limit)
+    query = (
+        select(m.UniversalJobRole)
+        .where(m.UniversalJobRole.active.is_(True))
+        .order_by(m.UniversalJobRole.canonical_title)
+        .limit(limit)
+    )
     if q.strip():
         query = query.where(m.UniversalJobRole.normalized_title.like(f"%{normalize(q)}%"))
     return [_role_projection(db, row) for row in db.scalars(query).all()]
@@ -110,4 +149,3 @@ def seed_universal(user=Depends(super_admin_user), db=Depends(get_db)):
     counts = seed_universal_catalog(db)
     db.commit()
     return {"status": "seeded", "counts": counts, "coverage": coverage_report(db)}
-

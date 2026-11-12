@@ -15,7 +15,9 @@ def test_agency_detail_enforces_scope_and_preserves_verification_evidence(client
     owner = m.User(name="Other agency owner", email="other-agency@example.com", password_hash="unused", active=True)
     db.add(owner)
     db.flush()
-    agency = m.Agency(owner_user_id=owner.id, name="Other agency", status="PENDING", verification_info={"registration": "reviewed"})
+    agency = m.Agency(
+        owner_user_id=owner.id, name="Other agency", status="PENDING", verification_info={"registration": "reviewed"}
+    )
     db.add(agency)
     db.commit()
     assert client.get(f"/api/admin/agencies/{agency.id}").status_code == 404

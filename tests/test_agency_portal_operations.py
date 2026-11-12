@@ -139,7 +139,11 @@ def test_contract_versions_assignments_pipeline_invoices_and_context_messages(cl
     login(client, agency_user.email, agency_password)
     submission = client.post(
         f"/api/agency/jobs/{job.id}/candidate-submissions",
-        json={"candidate_user_id": user["id"], "role_id": role["id"], "candidate_summary": "Strong platform experience"},
+        json={
+            "candidate_user_id": user["id"],
+            "role_id": role["id"],
+            "candidate_summary": "Strong platform experience",
+        },
     )
     assert submission.status_code == 201, submission.text
     application_id = submission.json()["id"]
@@ -179,7 +183,9 @@ def test_contract_versions_assignments_pipeline_invoices_and_context_messages(cl
     assert metrics.status_code == 200 and metrics.json()["quality_score"] == 88
 
     login(client, company_user.email, company_password)
-    unpaid_refund = client.post(f"/api/company/agency-invoices/{invoice.json()['id']}/action", json={"action": "REFUND"})
+    unpaid_refund = client.post(
+        f"/api/company/agency-invoices/{invoice.json()['id']}/action", json={"action": "REFUND"}
+    )
     assert unpaid_refund.status_code == 409, unpaid_refund.text
     paid = client.post(
         f"/api/company/agency-invoices/{invoice.json()['id']}/action",
@@ -212,7 +218,9 @@ def test_contract_versions_assignments_pipeline_invoices_and_context_messages(cl
 def test_expired_message_retention_is_redacted_but_legal_hold_is_preserved(client, db, user):
     from backend import retention
 
-    recipient = m.User(email="message-recipient@example.com", name="Recipient", password_hash="x", account_type="candidate")
+    recipient = m.User(
+        email="message-recipient@example.com", name="Recipient", password_hash="x", account_type="candidate"
+    )
     db.add(recipient)
     db.flush()
     message = m.InternalMessage(

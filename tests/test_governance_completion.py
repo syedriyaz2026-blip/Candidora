@@ -98,7 +98,12 @@ def test_webhook_delivery_is_tenant_filtered_and_versioned(db, user, monkeypatch
     assert {row.webhook_id for row in deliveries} == {tenant_hook.id, platform_hook.id}
     assert all(row.organization_id == organization.id and row.event_version == "2" for row in deliveries)
 
-    ids = asyncio.run(
-        WebhookManager().trigger_event(WebhookEventType.JOB_CREATED, {"organization_id": "other-org"})
+    ids = asyncio.run(WebhookManager().trigger_event(WebhookEventType.JOB_CREATED, {"organization_id": "other-org"}))
+    assert (
+        db.scalar(
+            select(m.WebhookDelivery).where(
+                m.WebhookDelivery.id.in_(ids), m.WebhookDelivery.webhook_id == tenant_hook.id
+            )
+        )
+        is None
     )
-    assert db.scalar(select(m.WebhookDelivery).where(m.WebhookDelivery.id.in_(ids), m.WebhookDelivery.webhook_id == tenant_hook.id)) is None

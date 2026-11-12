@@ -64,7 +64,9 @@ def record_security_event(
         "investigation_notes": investigation_notes,
         "previous_hash": previous_hash,
     }
-    event_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    event_hash = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
     row = m.SecurityEvent(
         event_type=event_type,
         severity=severity,
@@ -89,7 +91,9 @@ def record_security_event(
 
 def verify_security_event_chain(db: Session) -> dict:
     rows = db.scalars(
-        select(m.SecurityEvent).where(m.SecurityEvent.event_hash.is_not(None)).order_by(m.SecurityEvent.created_at, m.SecurityEvent.id)
+        select(m.SecurityEvent)
+        .where(m.SecurityEvent.event_hash.is_not(None))
+        .order_by(m.SecurityEvent.created_at, m.SecurityEvent.id)
     ).all()
     previous_hash = None
     failures = []
@@ -111,7 +115,9 @@ def verify_security_event_chain(db: Session) -> dict:
             "investigation_notes": row.investigation_notes,
             "previous_hash": previous_hash,
         }
-        expected = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+        expected = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+        ).hexdigest()
         if row.previous_hash != previous_hash or row.event_hash != expected:
             failures.append(row.id)
         previous_hash = row.event_hash

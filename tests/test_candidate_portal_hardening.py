@@ -16,7 +16,11 @@ def login(client, email, password):
 def test_candidate_onboarding_hr_review_documents_and_activation(client, db):
     registered = client.post(
         "/api/auth/register",
-        json={"email": "hardening-candidate@example.com", "name": "Hardening Candidate", "password": "Candidate-password-31415!"},
+        json={
+            "email": "hardening-candidate@example.com",
+            "name": "Hardening Candidate",
+            "password": "Candidate-password-31415!",
+        },
     )
     assert registered.status_code == 201, registered.text
     candidate = db.scalar(select(m.User).where(m.User.email == "hardening-candidate@example.com"))
@@ -87,10 +91,21 @@ def test_candidate_onboarding_hr_review_documents_and_activation(client, db):
             "BANK_DETAILS",
             "DECLARATIONS",
         ],
-        item_status={item: "NOT_STARTED" for item in [
-            "LEGAL_NAME", "CONTACT_INFORMATION", "ADDRESS", "EMERGENCY_CONTACT", "IDENTITY_DOCUMENT",
-            "EDUCATION_DOCUMENT", "EMPLOYMENT_DOCUMENT", "TAX_INFORMATION", "BANK_DETAILS", "DECLARATIONS",
-        ]},
+        item_status={
+            item: "NOT_STARTED"
+            for item in [
+                "LEGAL_NAME",
+                "CONTACT_INFORMATION",
+                "ADDRESS",
+                "EMERGENCY_CONTACT",
+                "IDENTITY_DOCUMENT",
+                "EDUCATION_DOCUMENT",
+                "EMPLOYMENT_DOCUMENT",
+                "TAX_INFORMATION",
+                "BANK_DETAILS",
+                "DECLARATIONS",
+            ]
+        },
         candidate_data={},
     )
     db.add(case)
@@ -164,7 +179,11 @@ def test_candidate_onboarding_hr_review_documents_and_activation(client, db):
 def test_candidate_resume_quality_and_message_controls(client, db):
     candidate_response = client.post(
         "/api/auth/register",
-        json={"email": "quality-candidate@example.com", "name": "Quality Candidate", "password": "Candidate-password-31415!"},
+        json={
+            "email": "quality-candidate@example.com",
+            "name": "Quality Candidate",
+            "password": "Candidate-password-31415!",
+        },
     )
     assert candidate_response.status_code == 201
     candidate = candidate_response.json()
@@ -187,7 +206,7 @@ def test_candidate_resume_quality_and_message_controls(client, db):
     db.add(
         m.InternalMessage(
             sender_id=other.id,
-                recipient_id=candidate["user"]["id"],
+            recipient_id=candidate["user"]["id"],
             thread_id="quality-thread",
             subject="Welcome",
             body="Hello",
@@ -204,4 +223,3 @@ def test_candidate_resume_quality_and_message_controls(client, db):
         json={"recipient_id": other.id, "subject": "Blocked", "body": "This should not send."},
     )
     assert blocked.status_code == 403
-

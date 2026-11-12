@@ -52,15 +52,19 @@ def calculate_income_tax(annual_income: float, deductions: float = 0, slabs: lis
     annual_income = nonnegative_amount(annual_income, "annual_income")
     deductions = nonnegative_amount(deductions, "deductions")
     taxable = max(0.0, annual_income - deductions)
-    configured = slabs if slabs is not None else [
-        {"upto": 400000, "rate": 0},
-        {"upto": 800000, "rate": 0.05},
-        {"upto": 1200000, "rate": 0.10},
-        {"upto": 1600000, "rate": 0.15},
-        {"upto": 2000000, "rate": 0.20},
-        {"upto": 2400000, "rate": 0.25},
-        {"upto": None, "rate": 0.30},
-    ]
+    configured = (
+        slabs
+        if slabs is not None
+        else [
+            {"upto": 400000, "rate": 0},
+            {"upto": 800000, "rate": 0.05},
+            {"upto": 1200000, "rate": 0.10},
+            {"upto": 1600000, "rate": 0.15},
+            {"upto": 2000000, "rate": 0.20},
+            {"upto": 2400000, "rate": 0.25},
+            {"upto": None, "rate": 0.30},
+        ]
+    )
     if not isinstance(configured, list) or not configured:
         raise ValueError("slabs must be a non-empty list")
     last_upper = 0.0
@@ -152,7 +156,11 @@ def calculate_pf_values(
 
 
 def validate_pf_rows(
-    rows, wage_ceiling: float, use_ceiling: bool, employee_rate: float, employer_rate: float,
+    rows,
+    wage_ceiling: float,
+    use_ceiling: bool,
+    employee_rate: float,
+    employer_rate: float,
     eps_rate: float = 0.0833,
 ) -> dict:
     """Normalize PF upload rows and return reviewable row-level errors."""
@@ -165,8 +173,13 @@ def validate_pf_rows(
         if not math.isfinite(row.gross_basic_monthly) or any(
             value is not None and not math.isfinite(value) for value in (row.employee_pf, row.employer_pf)
         ):
-            errors.append({"row": index, "employee_number": employee_number,
-                           "errors": ["PF wages and contributions must be finite"]})
+            errors.append(
+                {
+                    "row": index,
+                    "employee_number": employee_number,
+                    "errors": ["PF wages and contributions must be finite"],
+                }
+            )
             continue
         if not employee_number:
             row_errors.append("Employee number is required")
@@ -191,8 +204,13 @@ def validate_pf_rows(
             "employer_pf": expected_employer,
             "employer_eps": expected_eps,
             "employer_epf": round(expected_employer - expected_eps, 2),
-            "rules": {"wage_ceiling": wage_ceiling, "use_ceiling": use_ceiling,
-                      "employee_rate": employee_rate, "employer_rate": employer_rate, "eps_rate": eps_rate},
+            "rules": {
+                "wage_ceiling": wage_ceiling,
+                "use_ceiling": use_ceiling,
+                "employee_rate": employee_rate,
+                "employer_rate": employer_rate,
+                "eps_rate": eps_rate,
+            },
         }
         if row_errors:
             errors.append({"row": index, "employee_number": employee_number, "errors": row_errors})
@@ -218,8 +236,10 @@ def calculate_pf_challan(totals: dict, period_year: int, period_month: int) -> d
     employer_pf = float(totals.get("employer_pf", 0))
     # Historical batches did not persist their split; retain compatibility for
     # those only. New batches carry their actual caller-configured EPS amount.
-    eps = round(float(totals["employer_eps"]), 2) if "employer_eps" in totals else (
-        round(employer_pf * (0.0833 / 0.12), 2) if employer_pf else 0.0
+    eps = (
+        round(float(totals["employer_eps"]), 2)
+        if "employer_eps" in totals
+        else (round(employer_pf * (0.0833 / 0.12), 2) if employer_pf else 0.0)
     )
     epf = round(employer_pf - eps, 2)
     return {

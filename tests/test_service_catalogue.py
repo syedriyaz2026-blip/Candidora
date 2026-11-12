@@ -83,7 +83,9 @@ def test_service_activation_requires_subscription_and_is_idempotent(client, db, 
     )
     db.commit()
 
-    service = db.scalar(select(m.ServiceCatalogueItem).where(m.ServiceCatalogueItem.slug == "recruitment-talent-acquisition"))
+    service = db.scalar(
+        select(m.ServiceCatalogueItem).where(m.ServiceCatalogueItem.slug == "recruitment-talent-acquisition")
+    )
     response = client.post(f"/api/service-catalog/{service.id}/activate", json={"region": "IN"})
     assert response.status_code == 201, response.text
     assert response.json()["idempotent"] is False
@@ -101,12 +103,19 @@ def service(db):
 
 
 def subscription_for(db, subscriber_id, subscriber_type="user", **changes):
-    plan = m.SubscriptionPlan(name=f"test_{subscriber_type}_{subscriber_id}", display_name="Test", target_entity_type=subscriber_type)
+    plan = m.SubscriptionPlan(
+        name=f"test_{subscriber_type}_{subscriber_id}", display_name="Test", target_entity_type=subscriber_type
+    )
     db.add(plan)
     db.flush()
-    values = dict(subscriber_type=subscriber_type, subscriber_id=subscriber_id, plan_id=plan.id,
-                  status="ACTIVE", current_period_start=m.utcnow() - timedelta(days=1),
-                  current_period_end=m.utcnow() + timedelta(days=30))
+    values = dict(
+        subscriber_type=subscriber_type,
+        subscriber_id=subscriber_id,
+        plan_id=plan.id,
+        status="ACTIVE",
+        current_period_start=m.utcnow() - timedelta(days=1),
+        current_period_end=m.utcnow() + timedelta(days=30),
+    )
     row = m.Subscription(**(values | changes))
     db.add(row)
     db.commit()
@@ -120,14 +129,22 @@ def permit(db, user, **scope):
 
 def test_public_projection_hides_private_children_and_relationships(client, db, service):
     hidden = m.ServiceCatalogueItem(name="Internal", slug="internal", module_code="M02", is_public=False)
-    child = m.ServiceCatalogueItem(name="Secret child", slug="secret-child", node_type="FEATURE", parent_id=service.id, is_public=False)
+    child = m.ServiceCatalogueItem(
+        name="Secret child", slug="secret-child", node_type="FEATURE", parent_id=service.id, is_public=False
+    )
     visible = m.ServiceCatalogueItem(name="Visible", slug="visible", module_code="M03")
     db.add_all([hidden, child, visible])
     db.flush()
     for target in (hidden, visible):
-        db.add(m.ServiceModuleRelationship(source_service_id=service.id, target_service_id=target.id,
-               relationship_type="CONNECTED_TO", rationale="All operational systems integrated",
-               metadata_json={"provider_verified": True, "private_key": "do-not-publish"}))
+        db.add(
+            m.ServiceModuleRelationship(
+                source_service_id=service.id,
+                target_service_id=target.id,
+                relationship_type="CONNECTED_TO",
+                rationale="All operational systems integrated",
+                metadata_json={"provider_verified": True, "private_key": "do-not-publish"},
+            )
+        )
     db.commit()
     result = client.get("/api/service-catalog/recruitment").json()
     assert result["children"] == []
@@ -164,12 +181,16 @@ def test_activation_requires_auth_permission_csrf_and_subscription(client, db, s
     assert repeated["id"] == result.json()["id"]
 
 
-@pytest.mark.parametrize("changes", [
-    {"status": "CANCELLED"}, {"status": "PAST_DUE"},
-    {"current_period_end": m.utcnow() - timedelta(seconds=1)},
-    {"current_period_start": m.utcnow() + timedelta(days=1)},
-    {"status": "TRIAL", "trial_end": m.utcnow() - timedelta(seconds=1)},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "CANCELLED"},
+        {"status": "PAST_DUE"},
+        {"current_period_end": m.utcnow() - timedelta(seconds=1)},
+        {"current_period_start": m.utcnow() + timedelta(days=1)},
+        {"status": "TRIAL", "trial_end": m.utcnow() - timedelta(seconds=1)},
+    ],
+)
 def test_noncurrent_subscription_cannot_activate(client, db, user, service, changes):
     permit(db, user)
     subscription_for(db, user["id"], **changes)
@@ -181,7 +202,17 @@ def test_noncurrent_subscription_cannot_activate(client, db, user, service, chan
     assert state["items"] == []
 
 
-@pytest.mark.parametrize("payload", [{"region": "India"}, {"region": 12}, {"subscriber_id": "other-tenant"}, {"config": {"region": "IN"}}, {"permissions": ["*"]}, ["IN"]])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"region": "India"},
+        {"region": 12},
+        {"subscriber_id": "other-tenant"},
+        {"config": {"region": "IN"}},
+        {"permissions": ["*"]},
+        ["IN"],
+    ],
+)
 def test_activation_rejects_unsupported_inputs(client, db, user, service, payload):
     permit(db, user)
     subscription_for(db, user["id"])
@@ -193,9 +224,16 @@ def test_activation_rejects_unsupported_inputs(client, db, user, service, payloa
 def test_reactivation_refreshes_config_expiry_actor_and_preserves_audit(client, db, user, service):
     permit(db, user)
     subscription = subscription_for(db, user["id"], status="TRIAL", trial_end=m.utcnow() + timedelta(days=7))
-    existing = m.ServiceEntitlement(subscriber_type="user", subscriber_id=user["id"], service_id=service.id,
-        activated_by_user_id=user["id"], status="SUSPENDED", config={"region": "US"},
-        expires_at=m.utcnow() - timedelta(days=1), audit_metadata={"previous_reason": "retained"})
+    existing = m.ServiceEntitlement(
+        subscriber_type="user",
+        subscriber_id=user["id"],
+        service_id=service.id,
+        activated_by_user_id=user["id"],
+        status="SUSPENDED",
+        config={"region": "US"},
+        expires_at=m.utcnow() - timedelta(days=1),
+        audit_metadata={"previous_reason": "retained"},
+    )
     db.add(existing)
     db.commit()
     result = client.post(f"/api/service-catalog/{service.id}/activate", json={"region": "IN"})
@@ -222,7 +260,10 @@ def test_entitlement_status_exposes_expiry_and_inactive_history(client, db, user
     db.refresh(row)
     subscription.status = "CANCELLED"
     db.commit()
-    assert client.get("/api/service-catalog/me/entitlements").json()["items"][0]["effective_status"] == "SUBSCRIPTION_REQUIRED"
+    assert (
+        client.get("/api/service-catalog/me/entitlements").json()["items"][0]["effective_status"]
+        == "SUBSCRIPTION_REQUIRED"
+    )
     row.status = "SUSPENDED"
     db.commit()
     assert client.get("/api/service-catalog/me/entitlements").json()["items"][0]["effective_status"] == "SUSPENDED"
@@ -236,8 +277,14 @@ def test_organization_tenant_and_permission_scope_are_enforced(client, db, user,
     db.get(m.User, user["id"]).organization_id = org.id
     permit(db, user, scope_type="organization", scope_id=other.id)
     subscription_for(db, org.id, "organization")
-    db.add(m.ServiceEntitlement(subscriber_type="organization", subscriber_id=other.id,
-                               service_id=service.id, activated_by_user_id=user["id"]))
+    db.add(
+        m.ServiceEntitlement(
+            subscriber_type="organization",
+            subscriber_id=other.id,
+            service_id=service.id,
+            activated_by_user_id=user["id"],
+        )
+    )
     db.commit()
     endpoint = f"/api/service-catalog/{service.id}/activate"
     assert client.post(endpoint, json={}).status_code == 403

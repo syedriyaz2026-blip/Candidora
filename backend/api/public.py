@@ -65,7 +65,5 @@ def public_job(job_ref: str, db=Depends(get_db)):
         similar_statement = similar_statement.where(
             m.Job.title.ilike("%" + terms[0].replace("%", "\\%") + "%", escape="\\")
         )
-    similar = db.scalars(
-        similar_statement.order_by(m.Job.published_at.desc(), m.Job.created_at.desc()).limit(6)
-    ).all()
+    similar = db.scalars(similar_statement.order_by(m.Job.published_at.desc(), m.Job.created_at.desc()).limit(6)).all()
     return public_job_projection(job, similar_jobs=similar)

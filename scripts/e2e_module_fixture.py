@@ -1,4 +1,5 @@
 """Grant a test operator role only in the disposable module-browser database."""
+
 import re
 import sys
 from pathlib import Path
