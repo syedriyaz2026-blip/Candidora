@@ -238,6 +238,9 @@ export function HRWorkspace() {
     application_status: Record<string, number>;
     offer_status: Record<string, number>;
   }>(tab === "reports" ? hrPaths.workforceReport : "");
+  const deployments = useQuery<{ items: Array<{ status: string; utilization_percent: number }> }>(
+    tab === "reports" ? hrPaths.workforceDeployments : "",
+  );
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -519,6 +522,16 @@ export function HRWorkspace() {
                   .join(" · ") || "No data"}
               </strong>
               <small>Offers by status</small>
+            </div>
+            <div className="metric-card">
+              <span>Staffing allocation</span>
+              <strong>{deployments.data?.items.length ?? 0} deployments</strong>
+              <small>
+                {deployments.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active · {Math.round(
+                  (deployments.data?.items.reduce((sum, row) => sum + (row.utilization_percent || 0), 0) || 0) /
+                    Math.max(deployments.data?.items.length || 1, 1),
+                )}% average utilization
+              </small>
             </div>
           </div>
         </Panel>
