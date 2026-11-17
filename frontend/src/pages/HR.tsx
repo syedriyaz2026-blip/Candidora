@@ -247,6 +247,7 @@ export function HRWorkspace() {
     average_active_utilization: number;
   }>(tab === "reports" ? hrPaths.workforceSummary : "");
   const workforceForecast = useQuery<{ total: number }>(tab === "reports" ? hrPaths.workforceForecast : "");
+  const training = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.trainingEnrollments : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -540,6 +541,11 @@ export function HRWorkspace() {
               <span>Redeployment forecast</span>
               <strong>{workforceForecast.data?.total ?? 0} ending soon</strong>
               <small>Active allocations ending within 90 days</small>
+            </div>
+            <div className="metric-card">
+              <span>Learning progress</span>
+              <strong>{training.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed</strong>
+              <small>{training.data?.items.filter((row) => row.status !== "COMPLETED").length ?? 0} in progress</small>
             </div>
           </div>
         </Panel>

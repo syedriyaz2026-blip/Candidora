@@ -49,6 +49,20 @@ class WorkforceRedeploymentInput(Input):
         return self
 
 
+class TrainingCourseInput(Input):
+    code: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=4000)
+    duration_hours: float = Field(default=0, ge=0, le=10000)
+    active: bool = True
+
+
+class TrainingEnrollmentInput(Input):
+    course_id: str
+    employee_id: str
+    due_at: datetime | None = None
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

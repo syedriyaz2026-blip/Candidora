@@ -281,6 +281,37 @@ class WorkforceDeployment(Record, Base):
     notes: Mapped[str] = mapped_column(Text, default="")
 
 
+class TrainingCourse(Record, Base):
+    """Organization-owned learning course catalog entry."""
+
+    __tablename__ = "training_courses"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    duration_hours: Mapped[float] = mapped_column(Float, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class TrainingEnrollment(Record, Base):
+    """Employee enrollment and completion evidence for a course."""
+
+    __tablename__ = "training_enrollments"
+    __table_args__ = (
+        UniqueConstraint("course_id", "employee_id"),
+        Index("ix_training_enrollments_org_status", "organization_id", "status"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("training_courses.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    assigned_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="ENROLLED", index=True)
+    due_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

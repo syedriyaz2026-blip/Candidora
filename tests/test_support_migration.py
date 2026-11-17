@@ -69,7 +69,7 @@ def test_support_migration_constraints_metadata_and_roundtrip(tmp_path):
 
 def test_combined_migration_chain_has_one_head_and_upgrades_on_isolated_database():
     script = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
-    assert script.get_heads() == ["cn12345678901"]
+    assert script.get_heads() == ["co12345678901"]
     assert script.get_revision("cm12345678901").down_revision == "cl12345678901"
     assert script.get_revision("cl12345678901").down_revision == "ck12345678901"
     assert script.get_revision("ck12345678901").down_revision == "cj12345678901"
@@ -89,7 +89,7 @@ def test_combined_migration_chain_has_one_head_and_upgrades_on_isolated_database
         assert result.returncode == 0, result.stdout + result.stderr
     engine = sa.create_engine(environment["DATABASE_URL"])
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "cn12345678901"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "co12345678901"
         assert {"support_tickets", "support_replies"}.issubset(sa.inspect(connection).get_table_names())
         assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     engine.dispose()
