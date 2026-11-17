@@ -93,6 +93,26 @@ class ApprenticeshipTransitionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class MobilityCaseInput(Input):
+    candidate_user_id: str
+    employee_id: str | None = None
+    job_id: str | None = None
+    destination_country: str = Field(min_length=2, max_length=2)
+    visa_type: str = Field(min_length=2, max_length=100)
+    target_start_date: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("destination_country")
+    @classmethod
+    def country_upper(cls, value: str):
+        return value.upper()
+
+
+class MobilityTransitionInput(Input):
+    status: Literal["DOCUMENTS_PENDING", "IN_REVIEW", "APPROVED", "ON_HOLD", "COMPLETED", "CANCELLED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

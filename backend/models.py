@@ -347,6 +347,27 @@ class ApprenticeshipAgreement(Record, Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class InternationalMobilityCase(Record, Base):
+    """Tenant-scoped mobility case; provider/government filing is separately verified."""
+
+    __tablename__ = "international_mobility_cases"
+    __table_args__ = (
+        Index("ix_mobility_cases_org_status", "organization_id", "status"),
+        Index("ix_mobility_cases_candidate", "candidate_user_id", "status"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", ondelete="SET NULL"), index=True)
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    destination_country: Mapped[str] = mapped_column(String(2))
+    visa_type: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    target_start_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    document_checklist: Mapped[dict] = mapped_column(JSON, default=dict)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    filing_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

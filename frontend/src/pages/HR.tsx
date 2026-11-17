@@ -249,6 +249,7 @@ export function HRWorkspace() {
   const workforceForecast = useQuery<{ total: number }>(tab === "reports" ? hrPaths.workforceForecast : "");
   const training = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.trainingEnrollments : "");
   const apprenticeships = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.apprenticeshipAgreements : "");
+  const mobility = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.mobilityCases : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -552,6 +553,11 @@ export function HRWorkspace() {
               <span>Apprenticeship agreements</span>
               <strong>{apprenticeships.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active</strong>
               <small>{apprenticeships.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed · external filing not verified</small>
+            </div>
+            <div className="metric-card">
+              <span>International mobility</span>
+              <strong>{mobility.data?.items.filter((row) => ["IN_REVIEW", "APPROVED"].includes(row.status)).length ?? 0} in review</strong>
+              <small>{mobility.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed · filing requires verification</small>
             </div>
           </div>
         </Panel>
