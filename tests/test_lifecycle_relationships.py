@@ -18,6 +18,7 @@ from backend.lifecycle_relationships import (
     record_employee_relationships,
     record_interview_relationships,
     record_offer_relationships,
+    record_placement_relationships,
 )
 from backend.rbac import assign_role_to_user, get_user_permissions
 from backend.relationship_engine import can_access_relationship
@@ -183,6 +184,49 @@ def test_interview_relationship_projects_only_active_same_tenant_panel_members(d
         "INTERVIEWED_BY",
         reviewer.id,
         application.id,
+    )
+
+
+def test_placement_relationship_projects_confirmed_agency_handoff_once(db, journey):
+    agency = m.Agency(owner_user_id=journey.hr.id, name="Ledger agency", status="APPROVED")
+    db.add(agency)
+    db.flush()
+    application = create_application(db, journey.candidate.id, journey.job.id, journey.role.id)
+    submission = m.AgencyCandidateSubmission(
+        application_id=application.id,
+        candidate_user_id=journey.candidate.id,
+        agency_id=agency.id,
+        recruiter_user_id=journey.hr.id,
+        company_organization_id=journey.organization.id,
+        job_id=journey.job.id,
+        status="HIRED",
+        handover_state="PLACEMENT_CONFIRMED",
+    )
+    db.add(submission)
+    db.flush()
+    placement = m.AgencyPlacement(
+        submission_id=submission.id,
+        agency_id=agency.id,
+        company_organization_id=journey.organization.id,
+        candidate_user_id=journey.candidate.id,
+        job_id=journey.job.id,
+        status="REPLACEMENT_PERIOD_ACTIVE",
+    )
+    db.add(placement)
+    db.flush()
+
+    first = record_placement_relationships(db, placement, journey.hr)
+    second = record_placement_relationships(db, placement, journey.hr)
+    db.commit()
+
+    assert len(first) == len(second) == 1
+    assert len(ledger(db, "AGENCY_PLACEMENT")) == 1
+    edge = ledger(db, "AGENCY_PLACEMENT")[0]
+    assert (edge.subject_id, edge.relationship_type, edge.target_id, edge.scope_id) == (
+        journey.candidate.id,
+        "PLACED_BY",
+        agency.id,
+        journey.job.id,
     )
 
 

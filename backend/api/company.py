@@ -28,7 +28,7 @@ from backend.interviews import (
     require_latest_attempt,
     require_retry_reviewer,
 )
-from backend.lifecycle_relationships import record_offer_relationships
+from backend.lifecycle_relationships import record_offer_relationships, record_placement_relationships
 from backend.matching import analyze_job_description
 from backend.offer_workflow import (
     approval_chain_complete,
@@ -1071,6 +1071,8 @@ def company_application_placement(
         placement.dispute_note = data.note
         submission.handover_state = "PLACEMENT_DISPUTED"
     submission.company_decision_at = now
+    db.flush()
+    record_placement_relationships(db, placement, user)
     audit(db, user.id, "company.agency_placement.updated", placement.id, placement_action=data.action, note=data.note)
     if agency:
         for member_id in db.scalars(

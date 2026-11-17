@@ -188,6 +188,50 @@ def record_interview_relationships(db, session: m.InterviewSession, application:
     return rows
 
 
+def record_placement_relationships(db, placement: m.AgencyPlacement, actor: m.User):
+    """Project a company-confirmed agency placement from its exact submission."""
+    if not placement or not placement.id or not actor or not actor.active:
+        return []
+    row = db.execute(
+        select(m.AgencyPlacement, m.AgencyCandidateSubmission, m.Job)
+        .join(m.AgencyCandidateSubmission, m.AgencyCandidateSubmission.id == m.AgencyPlacement.submission_id)
+        .join(m.Job, m.Job.id == m.AgencyPlacement.job_id)
+        .where(
+            m.AgencyPlacement.id == placement.id,
+            m.AgencyPlacement.candidate_user_id == m.AgencyCandidateSubmission.candidate_user_id,
+            m.AgencyPlacement.company_organization_id == m.Job.organization_id,
+        )
+    ).first()
+    if not row:
+        return []
+    canonical, submission, job = row
+    if canonical.status not in {"JOINING_CONFIRMED", "REPLACEMENT_PERIOD_ACTIVE", "HANDOVER_COMPLETE", "DISPUTED"}:
+        return []
+    return [
+        _record(
+            db,
+            source_type="AGENCY_PLACEMENT",
+            source_id=canonical.id,
+            subject_type="CANDIDATE",
+            subject_id=canonical.candidate_user_id,
+            relationship_type="PLACED_BY",
+            target_type="AGENCY",
+            target_id=canonical.agency_id,
+            scope_type="JOB",
+            scope_id=job.id,
+            organization_id=job.organization_id,
+            actor_id=actor.id,
+            metadata={
+                "placement_id": canonical.id,
+                "submission_id": submission.id,
+                "application_id": submission.application_id,
+                "job_id": job.id,
+                "status": canonical.status,
+            },
+        )
+    ]
+
+
 def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
     """Project an existing employee bridge; a candidate status alone is insufficient."""
     return _record_onboarding_bridge(
