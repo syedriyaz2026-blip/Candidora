@@ -252,6 +252,7 @@ export function HRWorkspace() {
   const mobility = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.mobilityCases : "");
   const gcc = useQuery<{ items: Array<{ stage: string }> }>(tab === "reports" ? hrPaths.gccEngagements : "");
   const managedServices = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.managedServices : "");
+  const managedIncidents = useQuery<{ items: Array<{ status: string; severity: string }> }>(tab === "reports" ? hrPaths.managedIncidents : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -570,6 +571,11 @@ export function HRWorkspace() {
               <span>Managed services</span>
               <strong>{managedServices.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active</strong>
               <small>{managedServices.data?.items.filter((row) => row.status === "PAUSED").length ?? 0} paused · SLA delivery is tracked</small>
+            </div>
+            <div className="metric-card">
+              <span>Service incidents</span>
+              <strong>{managedIncidents.data?.items.filter((row) => row.status !== "CLOSED").length ?? 0} open</strong>
+              <small>{managedIncidents.data?.items.filter((row) => row.severity === "CRITICAL").length ?? 0} critical · SLA tracked</small>
             </div>
           </div>
         </Panel>

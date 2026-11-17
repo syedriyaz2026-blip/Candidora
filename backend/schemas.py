@@ -158,6 +158,20 @@ class ManagedServiceTransitionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class ManagedIncidentInput(Input):
+    engagement_id: str
+    title: str = Field(min_length=3, max_length=180)
+    severity: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
+    description: str = Field(default="", max_length=5000)
+    assigned_to_id: str | None = None
+    sla_due_at: datetime | None = None
+
+
+class ManagedIncidentTransitionInput(Input):
+    status: Literal["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

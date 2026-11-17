@@ -400,6 +400,20 @@ class ManagedServiceEngagement(Record, Base):
     notes: Mapped[str] = mapped_column(Text, default="")
 
 
+class ManagedServiceIncident(Record, Base):
+    __tablename__ = "managed_service_incidents"
+    __table_args__ = (Index("ix_managed_incidents_org_status", "organization_id", "status"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    engagement_id: Mapped[str] = mapped_column(ForeignKey("managed_service_engagements.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    severity: Mapped[str] = mapped_column(String(20), default="MEDIUM", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True)
+    assigned_to_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    sla_due_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    description: Mapped[str] = mapped_column(Text, default="")
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 
