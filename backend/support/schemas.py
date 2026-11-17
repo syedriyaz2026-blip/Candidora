@@ -54,6 +54,13 @@ class KnowledgeArticleVersionCreate(Input):
     body: Body
 
 
+class SlaPolicyInput(Input):
+    priority: Priority
+    response_minutes: int = Field(ge=1, le=100000)
+    resolution_minutes: int = Field(ge=1, le=200000)
+    active: bool = True
+
+
 TRANSITIONS: dict[str, tuple[str, ...]] = {
     "OPEN": ("IN_PROGRESS", "RESOLVED"),
     "IN_PROGRESS": ("WAITING_ON_REQUESTER", "RESOLVED"),

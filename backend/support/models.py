@@ -34,6 +34,24 @@ class SupportTicket(Record, Base):
     priority: Mapped[str] = mapped_column(String(10), default="NORMAL")
     status: Mapped[str] = mapped_column(String(24), default="OPEN")
     version: Mapped[int] = mapped_column(Integer, default=1)
+    sla_due_at: Mapped[datetime | None] = mapped_column(index=True)
+    sla_breached_at: Mapped[datetime | None] = mapped_column()
+
+
+class SupportSlaPolicy(Record, Base):
+    __tablename__ = "support_sla_policies"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "agency_id", "priority"),
+        CheckConstraint("priority IN ('LOW','NORMAL','HIGH')", name="ck_support_sla_priority"),
+        CheckConstraint("response_minutes >= 1 AND resolution_minutes >= response_minutes", name="ck_support_sla_minutes"),
+        CheckConstraint("organization_id IS NULL OR agency_id IS NULL", name="ck_support_sla_single_tenant"),
+    )
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    priority: Mapped[str] = mapped_column(String(10))
+    response_minutes: Mapped[int] = mapped_column(Integer)
+    resolution_minutes: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(default=True, index=True)
 
 
 class SupportReply(Record, Base):

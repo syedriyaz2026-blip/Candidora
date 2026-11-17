@@ -1,5 +1,7 @@
 """M25 support: own tickets and a separately authorized administration queue."""
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select, update
 
@@ -7,13 +9,20 @@ from backend import models as m
 from backend.db import get_db
 from backend.security import audit, current_user, require_permission
 from backend.support.access import can_manage, management_scope, requester_tenant, self_scope
-from backend.support.models import KnowledgeArticle, KnowledgeArticleVersion, SupportReply, SupportTicket
+from backend.support.models import (
+    KnowledgeArticle,
+    KnowledgeArticleVersion,
+    SupportReply,
+    SupportSlaPolicy,
+    SupportTicket,
+)
 from backend.support.schemas import (
     TRANSITIONS,
     Assignment,
     KnowledgeArticleCreate,
     KnowledgeArticleVersionCreate,
     ReplyCreate,
+    SlaPolicyInput,
     Status,
     TicketCreate,
     Transition,
@@ -45,9 +54,12 @@ def projection(db, ticket, managing=False):
             "version",
             "created_at",
             "updated_at",
+            "sla_due_at",
+            "sla_breached_at",
         )
     }
     result["assigned_to_name"] = assignee.name if assignee else None
+    result["sla_breached"] = bool(ticket.sla_due_at and ticket.sla_due_at < m.utcnow() and ticket.status not in {"RESOLVED", "CLOSED"})
     result["can_reply"] = ticket.status not in {"RESOLVED", "CLOSED"}
     if managing:
         requester = db.get(m.User, ticket.requester_id)
@@ -171,12 +183,47 @@ def own_tickets(
 
 @router.post("/tickets", status_code=201)
 def create_ticket(data: TicketCreate, user=Depends(current_user), db=Depends(get_db)):
-    ticket = SupportTicket(requester_id=user.id, **requester_tenant(db, user), **data.model_dump())
+    tenant = requester_tenant(db, user)
+    policy = db.scalar(select(SupportSlaPolicy).where(
+        SupportSlaPolicy.priority == data.priority, SupportSlaPolicy.active.is_(True),
+        SupportSlaPolicy.organization_id == tenant["organization_id"], SupportSlaPolicy.agency_id == tenant["agency_id"],
+    ))
+    due = m.utcnow() + timedelta(minutes=policy.resolution_minutes if policy else 72 * 60)
+    ticket = SupportTicket(requester_id=user.id, **tenant, sla_due_at=due, **data.model_dump())
     db.add(ticket)
     db.flush()
     record(db, user, ticket, "created", new_value={"status": ticket.status})
     db.commit()
     return projection(db, ticket)
+
+
+@router.get("/admin/sla")
+def list_sla(user=Depends(admin), db=Depends(get_db)):
+    tenant = requester_tenant(db, user)
+    rows = db.scalars(select(SupportSlaPolicy).where(
+        SupportSlaPolicy.organization_id == tenant["organization_id"], SupportSlaPolicy.agency_id == tenant["agency_id"],
+    )).all()
+    return [{"id": row.id, "priority": row.priority, "response_minutes": row.response_minutes, "resolution_minutes": row.resolution_minutes, "active": row.active} for row in rows]
+
+
+@router.post("/admin/sla", status_code=201)
+def upsert_sla(data: SlaPolicyInput, user=Depends(admin), db=Depends(get_db)):
+    tenant = requester_tenant(db, user)
+    if data.resolution_minutes < data.response_minutes:
+        raise HTTPException(422, "Resolution SLA must be at least the response SLA")
+    row = db.scalar(select(SupportSlaPolicy).where(
+        SupportSlaPolicy.priority == data.priority,
+        SupportSlaPolicy.organization_id == tenant["organization_id"], SupportSlaPolicy.agency_id == tenant["agency_id"],
+    ))
+    if row is None:
+        row = SupportSlaPolicy(**tenant, **data.model_dump())
+        db.add(row)
+    else:
+        for key, value in data.model_dump().items():
+            setattr(row, key, value)
+    audit(db, user.id, "support.sla_policy_saved", row.id, **tenant, priority=row.priority)
+    db.commit()
+    return {"id": row.id, "priority": row.priority, "response_minutes": row.response_minutes, "resolution_minutes": row.resolution_minutes, "active": row.active}
 
 
 @router.get("/tickets/{ticket_id}")
