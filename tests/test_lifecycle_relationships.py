@@ -14,6 +14,7 @@ from sqlalchemy.schema import CreateColumn
 from backend import models as m
 from backend.candidate_lifecycle import confirm_employee, ensure_onboarding_case, record_candidate_status
 from backend.lifecycle_relationships import (
+    record_agency_assignment_relationships,
     record_direct_application,
     record_employee_relationships,
     record_interview_relationships,
@@ -228,6 +229,40 @@ def test_placement_relationship_projects_confirmed_agency_handoff_once(db, journ
         agency.id,
         journey.job.id,
     )
+
+
+def test_approved_agency_assignment_projects_exact_job_and_candidate_scope(db, journey):
+    agency = m.Agency(owner_user_id=journey.hr.id, name="Assignment agency", status="APPROVED")
+    recruiter = m.User(
+        email="assignment-recruiter@example.com",
+        name="Assignment recruiter",
+        account_type="agency",
+        password_hash=password_hasher.hash("Assignment-password-31415!"),
+    )
+    db.add_all([agency, recruiter])
+    db.flush()
+    assignment = m.AgencyAssignment(
+        agency_id=agency.id,
+        recruiter_user_id=recruiter.id,
+        client_organization_id=journey.organization.id,
+        job_id=journey.job.id,
+        candidate_user_id=journey.candidate.id,
+        scope_type="ASSIGNED",
+        status="APPROVED",
+        assigned_by_user_id=journey.hr.id,
+        approved_by_user_id=journey.hr.id,
+    )
+    db.add(assignment)
+    db.flush()
+
+    edges = record_agency_assignment_relationships(db, assignment, journey.hr)
+    db.commit()
+
+    assert len(edges) == 2
+    assert {(edge.target_type, edge.target_id) for edge in ledger(db, "AGENCY_ASSIGNMENT")} == {
+        ("JOB", journey.job.id),
+        ("CANDIDATE", journey.candidate.id),
+    }
 
 
 def employee_bridge(db, journey, application, offer, case):

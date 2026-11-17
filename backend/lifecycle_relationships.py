@@ -232,6 +232,49 @@ def record_placement_relationships(db, placement: m.AgencyPlacement, actor: m.Us
     ]
 
 
+def record_agency_assignment_relationships(db, assignment: m.AgencyAssignment, actor: m.User):
+    """Project only approved recruiter assignment scopes into the ledger."""
+    if not assignment or not assignment.id or assignment.status != "APPROVED" or not actor or not actor.active:
+        return []
+    recruiter = db.get(m.User, assignment.recruiter_user_id)
+    agency = db.get(m.Agency, assignment.agency_id)
+    job = db.get(m.Job, assignment.job_id) if assignment.job_id else None
+    if not recruiter or not recruiter.active or not agency:
+        return []
+    if job and assignment.client_organization_id != job.organization_id:
+        return []
+    scope_type = "JOB" if job else "AGENCY"
+    scope_id = job.id if job else agency.id
+    organization_id = job.organization_id if job else assignment.client_organization_id
+    targets = [("JOB", job.id)] if job else []
+    if assignment.candidate_user_id:
+        targets.append(("CANDIDATE", assignment.candidate_user_id))
+    return [
+        _record(
+            db,
+            source_type="AGENCY_ASSIGNMENT",
+            source_id=assignment.id,
+            subject_type="RECRUITER",
+            subject_id=recruiter.id,
+            relationship_type="ASSIGNED_TO",
+            target_type=target_type,
+            target_id=target_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            organization_id=organization_id,
+            actor_id=actor.id,
+            metadata={
+                "assignment_id": assignment.id,
+                "agency_id": agency.id,
+                "job_id": job.id if job else None,
+                "candidate_user_id": assignment.candidate_user_id,
+                "scope_type": assignment.scope_type,
+            },
+        )
+        for target_type, target_id in targets
+    ]
+
+
 def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
     """Project an existing employee bridge; a candidate status alone is insufficient."""
     return _record_onboarding_bridge(

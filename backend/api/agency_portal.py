@@ -23,6 +23,7 @@ from backend.agency_operations import (
     reconcile_replacement_periods as reconcile_expired_replacement_periods,
 )
 from backend.db import get_db
+from backend.lifecycle_relationships import record_agency_assignment_relationships
 from backend.security import agency_user, audit, public
 from backend.services import notify
 
@@ -384,6 +385,9 @@ def decide_agency_assignment(
         assignment.status = "REVOKED"
         assignment.revoked_at = m.utcnow()
     assignment.note = data.note
+    db.flush()
+    if assignment.status == "APPROVED":
+        record_agency_assignment_relationships(db, assignment, user)
     audit(db, user.id, "agency.assignment.decided", assignment.id, decision=data.decision)
     db.commit()
     return public(assignment)
