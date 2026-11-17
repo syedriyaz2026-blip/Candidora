@@ -248,6 +248,7 @@ export function HRWorkspace() {
   }>(tab === "reports" ? hrPaths.workforceSummary : "");
   const workforceForecast = useQuery<{ total: number }>(tab === "reports" ? hrPaths.workforceForecast : "");
   const training = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.trainingEnrollments : "");
+  const apprenticeships = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.apprenticeshipAgreements : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -546,6 +547,11 @@ export function HRWorkspace() {
               <span>Learning progress</span>
               <strong>{training.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed</strong>
               <small>{training.data?.items.filter((row) => row.status !== "COMPLETED").length ?? 0} in progress</small>
+            </div>
+            <div className="metric-card">
+              <span>Apprenticeship agreements</span>
+              <strong>{apprenticeships.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active</strong>
+              <small>{apprenticeships.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed · external filing not verified</small>
             </div>
           </div>
         </Panel>
