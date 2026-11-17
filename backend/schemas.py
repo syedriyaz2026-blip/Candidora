@@ -63,6 +63,35 @@ class TrainingEnrollmentInput(Input):
     due_at: datetime | None = None
 
 
+class ApprenticeshipProgramInput(Input):
+    code: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=180)
+    occupation: str = Field(default="", max_length=160)
+    duration_months: int = Field(default=12, ge=1, le=120)
+    active: bool = True
+
+
+class ApprenticeshipAgreementInput(Input):
+    program_id: str
+    employee_id: str
+    agreement_number: str = Field(min_length=2, max_length=80)
+    start_date: datetime
+    end_date: datetime | None = None
+    stipend_monthly: float = Field(default=0, ge=0, le=10000000)
+    external_reference: str = Field(default="", max_length=160)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
+
+class ApprenticeshipTransitionInput(Input):
+    status: Literal["ACTIVE", "COMPLETED", "TERMINATED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

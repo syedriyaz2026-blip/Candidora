@@ -312,6 +312,40 @@ class TrainingEnrollment(Record, Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class ApprenticeshipProgram(Record, Base):
+    """Tenant-owned apprenticeship programme definition."""
+
+    __tablename__ = "apprenticeship_programs"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(180))
+    occupation: Mapped[str] = mapped_column(String(160), default="")
+    duration_months: Mapped[int] = mapped_column(Integer, default=12)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class ApprenticeshipAgreement(Record, Base):
+    """Auditable employee apprenticeship agreement; external filing is not implied."""
+
+    __tablename__ = "apprenticeship_agreements"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "agreement_number"),
+        UniqueConstraint("program_id", "employee_id"),
+        Index("ix_apprenticeship_agreements_org_status", "organization_id", "status"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    program_id: Mapped[str] = mapped_column(ForeignKey("apprenticeship_programs.id", ondelete="RESTRICT"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    agreement_number: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
+    start_date: Mapped[datetime] = mapped_column(Timestamp)
+    end_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    stipend_monthly: Mapped[float] = mapped_column(Float, default=0)
+    external_reference: Mapped[str] = mapped_column(String(160), default="")
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 
