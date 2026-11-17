@@ -380,6 +380,42 @@ def test_workforce_transition_moves_active_allocation_to_bench(db, journey):
     assert deployment.utilization_percent == 0
 
 
+def test_workforce_redeployment_closes_previous_and_creates_planned_successor(db, journey):
+    from backend.api.workforce import redeploy
+    from backend.schemas import WorkforceRedeploymentInput
+
+    employee = m.Employee(
+        user_id=journey.candidate.id,
+        organization_id=journey.organization.id,
+        employee_number="WORKFORCE-004",
+        status="ACTIVE",
+    )
+    client = m.Organization(name="Redeploy client", normalized_name="redeploy-client")
+    db.add_all([employee, client])
+    db.flush()
+    deployment = m.WorkforceDeployment(
+        organization_id=journey.organization.id,
+        employee_id=employee.id,
+        client_organization_id=journey.organization.id,
+        title="Current assignment",
+        status="ACTIVE",
+        utilization_percent=100,
+    )
+    db.add(deployment)
+    db.commit()
+
+    result = redeploy(
+        deployment.id,
+        WorkforceRedeploymentInput(client_organization_id=client.id, title="Next assignment", utilization_percent=80),
+        journey.hr,
+        db,
+    )
+    db.refresh(deployment)
+    assert result["replacement"]["status"] == "PLANNED"
+    assert result["previous"]["status"] == "COMPLETED"
+    assert deployment.status == "COMPLETED"
+
+
 def employee_bridge(db, journey, application, offer, case):
     employee = m.Employee(
         user_id=journey.candidate.id,

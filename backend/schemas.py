@@ -33,6 +33,22 @@ class WorkforceDeploymentTransitionInput(Input):
     note: str = Field(default="", min_length=3, max_length=1000)
 
 
+class WorkforceRedeploymentInput(Input):
+    client_organization_id: str | None = None
+    job_id: str | None = None
+    title: str = Field(default="", max_length=160)
+    utilization_percent: float = Field(default=100, ge=0, le=100)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

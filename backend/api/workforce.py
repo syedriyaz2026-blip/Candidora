@@ -236,3 +236,52 @@ def transition_deployment(
     db.commit()
     db.refresh(row)
     return public(row)
+
+
+@router.post("/{deployment_id}/redeploy", status_code=201)
+def redeploy(
+    deployment_id: str,
+    data: s.WorkforceRedeploymentInput,
+    user=Depends(require_organization_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    """Close the current allocation and create an auditable planned successor."""
+    organization_id = organization_id_for(user)
+    previous = _row(db, deployment_id, organization_id)
+    if not previous:
+        raise HTTPException(404, "Deployment not found")
+    if previous.status not in {"ACTIVE", "PAUSED"}:
+        raise HTTPException(409, "Only active or paused deployments can be redeployed")
+    replacement = s.WorkforceDeploymentInput(
+        employee_id=previous.employee_id,
+        client_organization_id=data.client_organization_id,
+        job_id=data.job_id,
+        title=data.title,
+        status="PLANNED",
+        utilization_percent=data.utilization_percent,
+        start_date=data.start_date,
+        end_date=data.end_date,
+        notes=data.notes,
+    )
+    _validate_refs(db, replacement, organization_id)
+    previous.status = "COMPLETED"
+    previous.end_date = previous.end_date or m.utcnow()
+    previous.notes = f"{previous.notes}\nRedeployed: {data.notes}".strip()
+    row = m.WorkforceDeployment(
+        organization_id=organization_id,
+        employee_id=previous.employee_id,
+        client_organization_id=data.client_organization_id,
+        job_id=data.job_id,
+        title=data.title,
+        status="PLANNED",
+        utilization_percent=data.utilization_percent,
+        start_date=_date(data.start_date),
+        end_date=_date(data.end_date),
+        notes=data.notes,
+    )
+    db.add(row)
+    db.flush()
+    audit(db, user.id, "workforce.deployment.redeployed", row.id, previous_id=previous.id)
+    db.commit()
+    db.refresh(row)
+    return {"previous": public(previous), "replacement": public(row)}
