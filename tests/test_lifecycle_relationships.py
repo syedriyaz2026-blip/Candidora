@@ -301,6 +301,48 @@ def test_active_workforce_deployment_projects_employee_client_edge_once(db, jour
     )
 
 
+def test_workforce_allocation_rejects_overcommit_and_invalid_bench(db, journey):
+    from backend import schemas as s
+    from backend.api.workforce import _validate_refs
+
+    employee = m.Employee(
+        user_id=journey.candidate.id,
+        organization_id=journey.organization.id,
+        employee_number="WORKFORCE-002",
+        status="ACTIVE",
+    )
+    db.add(employee)
+    db.flush()
+    existing = m.WorkforceDeployment(
+        organization_id=journey.organization.id,
+        employee_id=employee.id,
+        client_organization_id=journey.organization.id,
+        title="Existing allocation",
+        status="ACTIVE",
+        utilization_percent=60,
+    )
+    db.add(existing)
+    db.flush()
+    overcommitted = s.WorkforceDeploymentInput(
+        employee_id=employee.id,
+        client_organization_id=journey.organization.id,
+        title="Second allocation",
+        status="ACTIVE",
+        utilization_percent=41,
+    )
+    with pytest.raises(HTTPException, match="100%"):
+        _validate_refs(db, overcommitted, journey.organization.id)
+
+    invalid_bench = s.WorkforceDeploymentInput(
+        employee_id=employee.id,
+        client_organization_id=journey.organization.id,
+        title="Bench allocation",
+        status="BENCH",
+    )
+    with pytest.raises(HTTPException, match="Bench"):
+        _validate_refs(db, invalid_bench, journey.organization.id)
+
+
 def employee_bridge(db, journey, application, offer, case):
     employee = m.Employee(
         user_id=journey.candidate.id,

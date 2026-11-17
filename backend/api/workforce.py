@@ -28,7 +28,7 @@ def _row(db, deployment_id, organization_id):
     )
 
 
-def _validate_refs(db, data, organization_id):
+def _validate_refs(db, data, organization_id, current_id=None):
     employee = db.scalar(
         select(m.Employee).where(
             m.Employee.id == data.employee_id,
@@ -43,6 +43,19 @@ def _validate_refs(db, data, organization_id):
     job = db.get(m.Job, data.job_id) if data.job_id else None
     if data.job_id and (not job or (client and job.organization_id != client.id)):
         raise HTTPException(422, "Job does not belong to the selected client")
+    if data.status == "BENCH" and (data.client_organization_id or data.job_id):
+        raise HTTPException(422, "Bench allocations cannot target a client or job")
+    if data.status in {"ACTIVE", "PAUSED"}:
+        statement = select(m.WorkforceDeployment).where(
+            m.WorkforceDeployment.organization_id == organization_id,
+            m.WorkforceDeployment.employee_id == data.employee_id,
+            m.WorkforceDeployment.status.in_(["ACTIVE", "PAUSED"]),
+        )
+        if current_id:
+            statement = statement.where(m.WorkforceDeployment.id != current_id)
+        committed = sum(row.utilization_percent for row in db.scalars(statement).all())
+        if committed + data.utilization_percent > 100:
+            raise HTTPException(409, "Employee allocation cannot exceed 100% utilization")
     return employee, client, job
 
 
@@ -131,7 +144,7 @@ def update_deployment(
     row = _row(db, deployment_id, organization_id)
     if not row:
         raise HTTPException(404, "Deployment not found")
-    _validate_refs(db, data, organization_id)
+    _validate_refs(db, data, organization_id, current_id=row.id)
     for key, value in {
         "employee_id": data.employee_id,
         "client_organization_id": data.client_organization_id,
