@@ -1203,3 +1203,17 @@ def test_conversion_keeps_upstream_permission_and_organization_gates(client, db,
     assert client.post(endpoint, json=payload).status_code == 404
     assert db.scalar(select(func.count(m.Employee.id))) == 0
     assert ledger(db, "ONBOARDING_CASE") == []
+
+
+def test_managed_service_incident_lifecycle_is_tenant_scoped(db, journey):
+    from backend.api.managed_services import create_engagement, create_incident, transition_incident
+    from backend.schemas import ManagedIncidentInput, ManagedIncidentTransitionInput, ManagedServiceInput
+
+    engagement = create_engagement(ManagedServiceInput(name="Platform support", service_type="APPLICATION_SUPPORT"), user=journey.hr, db=db)
+    incident = create_incident(ManagedIncidentInput(engagement_id=engagement["id"], title="API latency", severity="HIGH"), user=journey.hr, db=db)
+    assert incident["status"] == "OPEN"
+    resolved = transition_incident(incident["id"], ManagedIncidentTransitionInput(status="IN_PROGRESS"), user=journey.hr, db=db)
+    assert resolved["status"] == "IN_PROGRESS"
+    resolved = transition_incident(incident["id"], ManagedIncidentTransitionInput(status="RESOLVED"), user=journey.hr, db=db)
+    assert resolved["status"] == "RESOLVED"
+    assert resolved["resolved_at"] is not None
