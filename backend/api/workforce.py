@@ -60,6 +60,37 @@ def list_deployments(
     return {"items": [public(row) for row in rows], "total": len(rows), "bounded": True}
 
 
+@router.get("/summary")
+def workforce_summary(
+    user=Depends(require_organization_permission("employees.read")),
+    db=Depends(get_db),
+):
+    """Return tenant-bounded deployment, utilization and bench indicators."""
+    organization_id = organization_id_for(user)
+    deployments = db.scalars(
+        select(m.WorkforceDeployment).where(m.WorkforceDeployment.organization_id == organization_id)
+    ).all()
+    employees = db.scalars(
+        select(m.Employee).where(m.Employee.organization_id == organization_id, m.Employee.status == "ACTIVE")
+    ).all()
+    active = [row for row in deployments if row.status == "ACTIVE"]
+    deployed_employee_ids = {row.employee_id for row in active}
+    bench = [row for row in employees if row.id not in deployed_employee_ids]
+    return {
+        "total_deployments": len(deployments),
+        "active_deployments": len(active),
+        "bench_employees": len(bench),
+        "paused_deployments": sum(row.status == "PAUSED" for row in deployments),
+        "completed_deployments": sum(row.status == "COMPLETED" for row in deployments),
+        "average_active_utilization": round(
+            sum(row.utilization_percent for row in active) / len(active), 1
+        )
+        if active
+        else 0,
+        "bounded": True,
+    }
+
+
 @router.post("", status_code=201)
 def create_deployment(
     data: s.WorkforceDeploymentInput,

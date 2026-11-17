@@ -241,6 +241,11 @@ export function HRWorkspace() {
   const deployments = useQuery<{ items: Array<{ status: string; utilization_percent: number }> }>(
     tab === "reports" ? hrPaths.workforceDeployments : "",
   );
+  const workforceSummary = useQuery<{
+    active_deployments: number;
+    bench_employees: number;
+    average_active_utilization: number;
+  }>(tab === "reports" ? hrPaths.workforceSummary : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -525,12 +530,9 @@ export function HRWorkspace() {
             </div>
             <div className="metric-card">
               <span>Staffing allocation</span>
-              <strong>{deployments.data?.items.length ?? 0} deployments</strong>
+              <strong>{workforceSummary.data?.active_deployments ?? deployments.data?.items.length ?? 0} active</strong>
               <small>
-                {deployments.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active · {Math.round(
-                  (deployments.data?.items.reduce((sum, row) => sum + (row.utilization_percent || 0), 0) || 0) /
-                    Math.max(deployments.data?.items.length || 1, 1),
-                )}% average utilization
+                {workforceSummary.data?.bench_employees ?? 0} on bench · {workforceSummary.data?.average_active_utilization ?? 0}% average utilization
               </small>
             </div>
           </div>
