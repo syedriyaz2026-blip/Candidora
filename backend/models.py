@@ -428,6 +428,21 @@ class OrganizationIntegrationConnection(Record, Base):
     last_error: Mapped[str] = mapped_column(Text, default="")
 
 
+class PatientSupportCase(Record, Base):
+    """Privacy-first patient support case; stores a reference, not unnecessary PII."""
+
+    __tablename__ = "patient_support_cases"
+    __table_args__ = (Index("ix_patient_support_org_status", "organization_id", "status"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    patient_reference: Mapped[str] = mapped_column(String(160))
+    service_type: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True)
+    assigned_to_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    sla_due_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    consent_recorded: Mapped[bool] = mapped_column(Boolean, default=False)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

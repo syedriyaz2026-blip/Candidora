@@ -254,6 +254,7 @@ export function HRWorkspace() {
   const managedServices = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.managedServices : "");
   const managedIncidents = useQuery<{ items: Array<{ status: string; severity: string }> }>(tab === "reports" ? hrPaths.managedIncidents : "");
   const integrations = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.integrations : "");
+  const patientSupport = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.patientSupportCases : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -582,6 +583,11 @@ export function HRWorkspace() {
               <span>Tenant integrations</span>
               <strong>{integrations.data?.items.filter((row) => row.status === "CONFIGURED").length ?? 0} configured</strong>
               <small>{integrations.data?.items.filter((row) => row.status === "DISABLED").length ?? 0} disabled · credentials never displayed</small>
+            </div>
+            <div className="metric-card">
+              <span>Patient support</span>
+              <strong>{patientSupport.data?.items.filter((row) => row.status !== "CLOSED").length ?? 0} open</strong>
+              <small>{patientSupport.data?.items.filter((row) => row.status === "RESOLVED").length ?? 0} resolved · consent required</small>
             </div>
           </div>
         </Panel>

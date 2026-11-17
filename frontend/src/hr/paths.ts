@@ -23,5 +23,6 @@ export const hrPaths = {
   managedServices: "/managed-services/engagements",
   managedIncidents: "/managed-services/incidents",
   integrations: "/integrations",
+  patientSupportCases: "/patient-support/cases",
   dashboard: "/people/dashboard",
 } as const;

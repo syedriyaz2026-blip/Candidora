@@ -1229,3 +1229,17 @@ def test_tenant_integration_credentials_are_encrypted_and_redacted(db, journey):
     connection = db.get(m.OrganizationIntegrationConnection, result["id"])
     assert connection.encrypted_secret != "do-not-project"
     assert b"do-not-project" in decrypt(connection.encrypted_secret)
+
+
+def test_patient_support_requires_consent_and_preserves_case_boundaries(db, journey):
+    from fastapi import HTTPException
+
+    from backend.api.patient_support import create_case, transition
+    from backend.schemas import PatientSupportCaseInput, PatientSupportTransitionInput
+
+    with pytest.raises(HTTPException, match="consent"):
+        create_case(PatientSupportCaseInput(patient_reference="PT-001", service_type="CARE_COORDINATION", consent_recorded=False), user=journey.hr, db=db)
+    case = create_case(PatientSupportCaseInput(patient_reference="PT-001", service_type="CARE_COORDINATION", consent_recorded=True), user=journey.hr, db=db)
+    assert case["patient_reference"] == "PT-001" and case["consent_recorded"] is True
+    case = transition(case["id"], PatientSupportTransitionInput(status="IN_PROGRESS"), user=journey.hr, db=db)
+    assert case["status"] == "IN_PROGRESS"

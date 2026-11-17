@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_support_migration_constraints_metadata_and_roundtrip(tmp_path):
     migrations = []
-    for name in ("cl12345678901_support_desk", "cp12345678901_support_knowledge", "cq12345678901_support_sla", "cr12345678901_support_feedback", "cs12345678901_apprenticeships", "ct12345678901_international_mobility", "cu12345678901_gcc_engagements", "cv12345678901_managed_services", "cw12345678901_managed_incidents", "cx12345678901_integration_registry"):
+    for name in ("cl12345678901_support_desk", "cp12345678901_support_knowledge", "cq12345678901_support_sla", "cr12345678901_support_feedback", "cs12345678901_apprenticeships", "ct12345678901_international_mobility", "cu12345678901_gcc_engagements", "cv12345678901_managed_services", "cw12345678901_managed_incidents", "cx12345678901_integration_registry", "cy12345678901_patient_support"):
         spec = importlib.util.spec_from_file_location(name, ROOT / f"database/migrations/versions/{name}.py")
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
@@ -60,6 +60,7 @@ def test_support_migration_constraints_metadata_and_roundtrip(tmp_path):
         connection.exec_driver_sql("DELETE FROM support_tickets WHERE id='ticket'")
         assert connection.exec_driver_sql("SELECT COUNT(*) FROM support_replies").scalar() == 0
         with Operations.context(context):
+            migrations[10].downgrade()
             migrations[9].downgrade()
             migrations[8].downgrade()
             migrations[7].downgrade()
@@ -80,6 +81,7 @@ def test_support_migration_constraints_metadata_and_roundtrip(tmp_path):
             migrations[7].upgrade()
             migrations[8].upgrade()
             migrations[9].upgrade()
+            migrations[10].upgrade()
         assert compare_metadata(context, Base.metadata) == []
         assert connection.exec_driver_sql("SELECT COUNT(*) FROM users").scalar() == 1
         assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
@@ -88,7 +90,7 @@ def test_support_migration_constraints_metadata_and_roundtrip(tmp_path):
 
 def test_combined_migration_chain_has_one_head_and_upgrades_on_isolated_database():
     script = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
-    assert script.get_heads() == ["cx12345678901"]
+    assert script.get_heads() == ["cy12345678901"]
     assert script.get_revision("cm12345678901").down_revision == "cl12345678901"
     assert script.get_revision("cl12345678901").down_revision == "ck12345678901"
     assert script.get_revision("ck12345678901").down_revision == "cj12345678901"
@@ -108,7 +110,7 @@ def test_combined_migration_chain_has_one_head_and_upgrades_on_isolated_database
         assert result.returncode == 0, result.stdout + result.stderr
     engine = sa.create_engine(environment["DATABASE_URL"])
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "cx12345678901"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "cy12345678901"
         assert {"support_tickets", "support_replies"}.issubset(sa.inspect(connection).get_table_names())
         assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     engine.dispose()

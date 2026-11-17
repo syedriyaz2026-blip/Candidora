@@ -178,6 +178,20 @@ class IntegrationConnectionInput(Input):
     config: dict = Field(default_factory=dict)
 
 
+class PatientSupportCaseInput(Input):
+    patient_reference: str = Field(min_length=2, max_length=160)
+    service_type: str = Field(min_length=2, max_length=100)
+    assigned_to_id: str | None = None
+    sla_due_at: datetime | None = None
+    consent_recorded: bool
+    notes: str = Field(default="", max_length=3000)
+
+
+class PatientSupportTransitionInput(Input):
+    status: Literal["OPEN", "IN_PROGRESS", "WAITING", "RESOLVED", "CLOSED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"
