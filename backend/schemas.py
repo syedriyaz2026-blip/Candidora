@@ -113,6 +113,11 @@ class MobilityTransitionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class MobilityDocumentInput(Input):
+    document_status: Literal["PENDING", "RECEIVED", "VERIFIED", "REJECTED"]
+    note: str = Field(default="", max_length=500)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

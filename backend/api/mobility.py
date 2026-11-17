@@ -58,3 +58,21 @@ def transition(case_id: str, data: s.MobilityTransitionInput, user=Depends(requi
     db.commit()
     db.refresh(row)
     return public(row)
+
+
+@router.put("/cases/{case_id}/documents/{document_key}")
+def update_document(case_id: str, document_key: str, data: s.MobilityDocumentInput, user=Depends(require_organization_permission("employees.manage")), db=Depends(get_db)):
+    organization_id = organization_id_for(user)
+    row = db.scalar(select(m.InternationalMobilityCase).where(m.InternationalMobilityCase.id == case_id, m.InternationalMobilityCase.organization_id == organization_id))
+    if not row:
+        raise HTTPException(404, "Mobility case not found")
+    key = document_key.strip().lower().replace(" ", "_")
+    if not key or len(key) > 80 or not all(character.isalnum() or character == "_" for character in key):
+        raise HTTPException(422, "Document key must contain only letters, numbers, spaces, or underscores")
+    checklist = dict(row.document_checklist or {})
+    checklist[key] = {"status": data.document_status, "note": data.note, "updated_at": m.utcnow().isoformat()}
+    row.document_checklist = checklist
+    audit(db, user.id, "mobility.document.updated", row.id, document_key=key, document_status=data.document_status)
+    db.commit()
+    db.refresh(row)
+    return {"case_id": row.id, "document_key": key, "document": checklist[key], "filing_verified": row.filing_verified}
