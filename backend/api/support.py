@@ -1,14 +1,23 @@
 """M25 support: own tickets and a separately authorized administration queue."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from backend import models as m
 from backend.db import get_db
 from backend.security import audit, current_user, require_permission
 from backend.support.access import can_manage, management_scope, requester_tenant, self_scope
-from backend.support.models import SupportReply, SupportTicket
-from backend.support.schemas import TRANSITIONS, Assignment, ReplyCreate, Status, TicketCreate, Transition
+from backend.support.models import KnowledgeArticle, KnowledgeArticleVersion, SupportReply, SupportTicket
+from backend.support.schemas import (
+    TRANSITIONS,
+    Assignment,
+    KnowledgeArticleCreate,
+    KnowledgeArticleVersionCreate,
+    ReplyCreate,
+    Status,
+    TicketCreate,
+    Transition,
+)
 
 router = APIRouter(prefix="/api/support", tags=["Support desk"])
 admin = require_permission("support.manage")
@@ -326,3 +335,81 @@ def history(
         "page": page,
         "page_size": page_size,
     }
+
+
+def article_scope(db, user, published_only=True):
+    tenant = requester_tenant(db, user)
+    tenant_match = or_(
+        KnowledgeArticle.organization_id == tenant["organization_id"] if tenant["organization_id"] else False,
+        KnowledgeArticle.agency_id == tenant["agency_id"] if tenant["agency_id"] else False,
+        KnowledgeArticle.visibility == "PUBLIC",
+    )
+    clauses = [tenant_match]
+    if published_only:
+        clauses.append(KnowledgeArticle.status == "PUBLISHED")
+    return clauses
+
+
+def article_projection(db, article):
+    version = db.scalar(select(KnowledgeArticleVersion).where(
+        KnowledgeArticleVersion.article_id == article.id,
+        KnowledgeArticleVersion.version_number == article.version,
+    ))
+    return {
+        "id": article.id, "title": article.title, "slug": article.slug, "category": article.category,
+        "status": article.status, "visibility": article.visibility, "version": article.version,
+        "summary": version.summary if version else "", "body": version.body if version else "",
+        "created_at": article.created_at, "updated_at": article.updated_at,
+    }
+
+
+@router.get("/knowledge")
+def knowledge_search(
+    q: str = Query("", max_length=120),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user=Depends(current_user), db=Depends(get_db),
+):
+    conditions = article_scope(db, user)
+    if q.strip():
+        term = f"%{q.strip()}%"
+        conditions.append(or_(KnowledgeArticle.title.ilike(term), KnowledgeArticle.slug.ilike(term), KnowledgeArticle.category.ilike(term)))
+    total = db.scalar(select(func.count()).select_from(KnowledgeArticle).where(*conditions))
+    rows = db.scalars(select(KnowledgeArticle).where(*conditions).order_by(KnowledgeArticle.updated_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [article_projection(db, row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/admin/knowledge", status_code=201)
+def create_knowledge(data: KnowledgeArticleCreate, user=Depends(admin), db=Depends(get_db)):
+    tenant = requester_tenant(db, user)
+    article = KnowledgeArticle(author_id=user.id, **tenant, title=data.title, slug=data.slug, category=data.category, visibility=data.visibility)
+    db.add(article)
+    db.flush()
+    db.add(KnowledgeArticleVersion(article_id=article.id, author_id=user.id, version_number=1, summary=data.summary, body=data.body))
+    audit(db, user.id, "support.knowledge_created", article.id, organization_id=article.organization_id, agency_id=article.agency_id)
+    db.commit()
+    return article_projection(db, article)
+
+
+@router.post("/admin/knowledge/{article_id}/versions", status_code=201)
+def add_knowledge_version(article_id: str, data: KnowledgeArticleVersionCreate, user=Depends(admin), db=Depends(get_db)):
+    article = db.scalar(select(KnowledgeArticle).where(KnowledgeArticle.id == article_id, *article_scope(db, user, False)))
+    if article is None:
+        raise HTTPException(404, "Knowledge article not found")
+    article.version += 1
+    article.status = "DRAFT"
+    db.add(KnowledgeArticleVersion(article_id=article.id, author_id=user.id, version_number=article.version, summary=data.summary, body=data.body))
+    audit(db, user.id, "support.knowledge_versioned", article.id, version=article.version)
+    db.commit()
+    return article_projection(db, article)
+
+
+@router.post("/admin/knowledge/{article_id}/publish")
+def publish_knowledge(article_id: str, user=Depends(admin), db=Depends(get_db)):
+    article = db.scalar(select(KnowledgeArticle).where(KnowledgeArticle.id == article_id, *article_scope(db, user, False)))
+    if article is None:
+        raise HTTPException(404, "Knowledge article not found")
+    article.status = "PUBLISHED"
+    audit(db, user.id, "support.knowledge_published", article.id, version=article.version)
+    db.commit()
+    return article_projection(db, article)

@@ -16,6 +16,7 @@ type Reply = { id: string; body: string; author_kind: string; created_at: string
 type History = { id: string; action: string; actor_id: string; created_at: string; reason: string | null;
   previous_value: Record<string, string | null> | null; new_value: Record<string, string | null> | null };
 type Assignee = { id: string; name: string };
+type KnowledgeArticle = { id: string; title: string; category: string; summary: string; body: string; status: string; updated_at: string };
 const statuses = ["OPEN", "IN_PROGRESS", "WAITING_ON_REQUESTER", "RESOLVED", "CLOSED"];
 const label = (value: string) => value.toLowerCase().replaceAll("_", " ");
 
@@ -75,6 +76,7 @@ function TicketList({ managing }: { managing: boolean }) {
   const base = managing ? "/admin/support" : "/support";
   const query = useQuery<Page<Ticket>>(withQuery(managing ? "/support/admin/tickets" : "/support/tickets", { status, page }));
   return <>
+    {!managing && <KnowledgePanel />}
     {!managing && <CreateTicket />}
     <Panel title={managing ? "Authorized support queue" : "Your tickets"}>
       <Field label="Filter by status"><select value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option value="">All statuses</option>{statuses.map(value => <option value={value} key={value}>{label(value)}</option>)}</select></Field>
@@ -88,6 +90,17 @@ function TicketList({ managing }: { managing: boolean }) {
       </>}
     </Panel>
   </>;
+}
+
+function KnowledgePanel() {
+  const [query, setQuery] = useState("");
+  const knowledge = useQuery<Page<KnowledgeArticle>>(withQuery("/support/knowledge", { q: query }));
+  return <Panel title="Knowledge base" action={<Button variant="secondary" onClick={knowledge.reload}>Refresh</Button>}>
+    <p>Find answers about accounts, applications, employment, and platform use before opening a ticket.</p>
+    <Field label="Search help articles"><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by topic or keyword" /></Field>
+    {knowledge.loading ? <p role="status">Loading help articles…</p> : knowledge.error ? <Failure error={knowledge.error} retry={knowledge.reload} /> : !knowledge.data?.items.length ? <p role="status">No published help articles match that search.</p> :
+      <ul className="support-tickets">{knowledge.data.items.map(article => <li key={article.id}><div><strong>{article.title}</strong><p>{article.category} · {article.summary || article.body.slice(0, 140)}</p></div><small>Updated {date(article.updated_at, true)}</small></li>)}</ul>}
+  </Panel>;
 }
 
 function TicketDetail({ ticketId, managing }: { ticketId: string; managing: boolean }) {

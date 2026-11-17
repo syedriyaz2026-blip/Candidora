@@ -1,4 +1,6 @@
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db import Base
@@ -41,3 +43,38 @@ class SupportReply(Record, Base):
     author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     author_kind: Mapped[str] = mapped_column(String(10))
     body: Mapped[str] = mapped_column(Text)
+
+
+class KnowledgeArticle(Record, Base):
+    __tablename__ = "support_knowledge_articles"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "agency_id", "slug"),
+        Index("ix_support_knowledge_tenant_status", "organization_id", "agency_id", "status", "updated_at"),
+        CheckConstraint("status IN ('DRAFT','IN_REVIEW','PUBLISHED','ARCHIVED')", name="ck_support_knowledge_status"),
+        CheckConstraint("visibility IN ('TENANT','PUBLIC')", name="ck_support_knowledge_visibility"),
+        CheckConstraint("version >= 1", name="ck_support_knowledge_version"),
+        CheckConstraint("organization_id IS NULL OR agency_id IS NULL", name="ck_support_knowledge_single_tenant"),
+    )
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    agency_id: Mapped[str | None] = mapped_column(ForeignKey("agencies.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    slug: Mapped[str] = mapped_column(String(180))
+    category: Mapped[str] = mapped_column(String(60), default="GENERAL")
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT")
+    visibility: Mapped[str] = mapped_column(String(10), default="TENANT")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class KnowledgeArticleVersion(Record, Base):
+    __tablename__ = "support_knowledge_versions"
+    __table_args__ = (
+        UniqueConstraint("article_id", "version_number"),
+        Index("ix_support_knowledge_versions_article", "article_id", "version_number"),
+    )
+    article_id: Mapped[str] = mapped_column(ForeignKey("support_knowledge_articles.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    summary: Mapped[str] = mapped_column(String(320), default="")
+    body: Mapped[str] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column()
