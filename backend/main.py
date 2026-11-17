@@ -47,6 +47,7 @@ from backend.api import (
     universal,
     vendor_audit,
     webhooks,
+    workforce,
 )
 from backend.api_gateway import limiter, rate_limit_exceeded_handler
 from backend.config import settings
@@ -125,6 +126,7 @@ for router in (
     support.router,
     forms.router,
     vendor_audit.router,
+    workforce.router,
     public.router,
 ):
     app.include_router(router)

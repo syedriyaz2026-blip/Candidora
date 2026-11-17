@@ -10,6 +10,24 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class WorkforceDeploymentInput(Input):
+    employee_id: str
+    client_organization_id: str | None = None
+    job_id: str | None = None
+    title: str = Field(default="", max_length=160)
+    status: Literal["PLANNED", "ACTIVE", "PAUSED", "COMPLETED", "CANCELLED", "BENCH"] = "PLANNED"
+    utilization_percent: float = Field(default=100, ge=0, le=100)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

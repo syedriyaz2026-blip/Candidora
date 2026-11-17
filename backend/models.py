@@ -259,6 +259,28 @@ class Employee(Record, Base):
     profile: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class WorkforceDeployment(Record, Base):
+    """Tenant-scoped allocation of an employee to a client or internal job."""
+
+    __tablename__ = "workforce_deployments"
+    __table_args__ = (
+        Index("ix_workforce_deployments_org_status", "organization_id", "status"),
+        Index("ix_workforce_deployments_employee_status", "employee_id", "status"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    client_organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="SET NULL"), index=True
+    )
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(160), default="")
+    status: Mapped[str] = mapped_column(String(30), default="PLANNED", index=True)
+    utilization_percent: Mapped[float] = mapped_column(Float, default=100)
+    start_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    end_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

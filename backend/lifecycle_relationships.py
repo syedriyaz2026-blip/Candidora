@@ -275,6 +275,43 @@ def record_agency_assignment_relationships(db, assignment: m.AgencyAssignment, a
     ]
 
 
+def record_workforce_deployment_relationship(db, deployment: m.WorkforceDeployment, actor: m.User):
+    """Project active employee allocation to the exact client or internal job."""
+    if not deployment or not deployment.id or deployment.status not in {"ACTIVE", "PAUSED"}:
+        return None
+    employee = db.get(m.Employee, deployment.employee_id)
+    if not employee or employee.organization_id != deployment.organization_id or not actor or not actor.active:
+        return None
+    target_type, target_id = (
+        ("ORGANIZATION", deployment.client_organization_id)
+        if deployment.client_organization_id
+        else ("JOB", deployment.job_id)
+    )
+    if not target_id:
+        return None
+    return _record(
+        db,
+        source_type="WORKFORCE_DEPLOYMENT",
+        source_id=deployment.id,
+        subject_type="EMPLOYEE",
+        subject_id=employee.id,
+        relationship_type="DEPLOYED_TO",
+        target_type=target_type,
+        target_id=target_id,
+        scope_type="ORGANIZATION",
+        scope_id=deployment.organization_id,
+        organization_id=deployment.organization_id,
+        actor_id=actor.id,
+        metadata={
+            "deployment_id": deployment.id,
+            "employee_id": employee.id,
+            "client_organization_id": deployment.client_organization_id,
+            "job_id": deployment.job_id,
+            "utilization_percent": deployment.utilization_percent,
+        },
+    )
+
+
 def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
     """Project an existing employee bridge; a candidate status alone is insufficient."""
     return _record_onboarding_bridge(

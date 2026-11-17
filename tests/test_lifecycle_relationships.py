@@ -20,6 +20,7 @@ from backend.lifecycle_relationships import (
     record_interview_relationships,
     record_offer_relationships,
     record_placement_relationships,
+    record_workforce_deployment_relationship,
 )
 from backend.rbac import assign_role_to_user, get_user_permissions
 from backend.relationship_engine import can_access_relationship
@@ -263,6 +264,41 @@ def test_approved_agency_assignment_projects_exact_job_and_candidate_scope(db, j
         ("JOB", journey.job.id),
         ("CANDIDATE", journey.candidate.id),
     }
+
+
+def test_active_workforce_deployment_projects_employee_client_edge_once(db, journey):
+    employee = m.Employee(
+        user_id=journey.candidate.id,
+        organization_id=journey.organization.id,
+        employee_number="WORKFORCE-001",
+        status="ACTIVE",
+    )
+    client = m.Organization(name="Deployment client", normalized_name="deployment-client")
+    db.add_all([employee, client])
+    db.flush()
+    deployment = m.WorkforceDeployment(
+        organization_id=journey.organization.id,
+        employee_id=employee.id,
+        client_organization_id=client.id,
+        title="Client delivery",
+        status="ACTIVE",
+        utilization_percent=75,
+    )
+    db.add(deployment)
+    db.flush()
+
+    first = record_workforce_deployment_relationship(db, deployment, journey.hr)
+    second = record_workforce_deployment_relationship(db, deployment, journey.hr)
+    db.commit()
+
+    assert first.id == second.id
+    edge = ledger(db, "WORKFORCE_DEPLOYMENT")[0]
+    assert (edge.subject_type, edge.subject_id, edge.relationship_type, edge.target_id) == (
+        "EMPLOYEE",
+        employee.id,
+        "DEPLOYED_TO",
+        client.id,
+    )
 
 
 def employee_bridge(db, journey, application, offer, case):
