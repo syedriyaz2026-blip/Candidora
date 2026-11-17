@@ -119,6 +119,8 @@ function TicketDetail({ ticketId, managing }: { ticketId: string; managing: bool
   const lock = useRef(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [rating, setRating] = useState("5");
+  const [feedback, setFeedback] = useState("");
   const ticket = detail.data;
   async function mutate(action: string, payload: object, success: () => void) {
     if (lock.current || !ticket) return;
@@ -186,6 +188,18 @@ function TicketDetail({ ticketId, managing }: { ticketId: string; managing: bool
           <Button type="submit" busy={busy} disabled={!body.trim() || conversation.loading || !!conversation.error}>Send reply</Button>
         </form> : <p role="status">This ticket is {label(ticket.status)}. Support must reopen it before more replies can be added.</p>}
       </Panel>
+      {!managing && ticket.status === "CLOSED" && <Panel title="How did we do?">
+        <p>Share a rating so the support team can improve future responses.</p>
+        <form className="support-form" onSubmit={async event => {
+          event.preventDefault(); setError(""); setNotice("");
+          try { await send(`/support/tickets/${encodeURIComponent(ticket.id)}/feedback`, { rating: Number(rating), comment: feedback }); setNotice("Thanks for your feedback."); }
+          catch (err) { setError(err instanceof Error ? err.message : "Unable to submit feedback"); }
+        }}>
+          <Field label="Rating"><select value={rating} onChange={event => setRating(event.target.value)}>{[5, 4, 3, 2, 1].map(value => <option key={value} value={value}>{value} / 5</option>)}</select></Field>
+          <Field label="Comment (optional)"><textarea maxLength={1000} rows={3} value={feedback} onChange={event => setFeedback(event.target.value)} /></Field>
+          <Button type="submit">Send feedback</Button>
+        </form>
+      </Panel>}
       {managing && <Panel title="Audit history">
         <p>Status reasons and audit details are visible only to authorized support staff.</p>
         {history.loading ? <p role="status">Loading history…</p> : history.error ? <Failure error={history.error} retry={history.reload} /> : <>

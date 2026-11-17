@@ -61,6 +61,11 @@ class SlaPolicyInput(Input):
     active: bool = True
 
 
+class FeedbackInput(Input):
+    rating: int = Field(ge=1, le=5, strict=True)
+    comment: str = Field(default="", max_length=1000)
+
+
 TRANSITIONS: dict[str, tuple[str, ...]] = {
     "OPEN": ("IN_PROGRESS", "RESOLVED"),
     "IN_PROGRESS": ("WAITING_ON_REQUESTER", "RESOLVED"),

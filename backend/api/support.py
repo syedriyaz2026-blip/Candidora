@@ -12,6 +12,7 @@ from backend.support.access import can_manage, management_scope, requester_tenan
 from backend.support.models import (
     KnowledgeArticle,
     KnowledgeArticleVersion,
+    SupportFeedback,
     SupportReply,
     SupportSlaPolicy,
     SupportTicket,
@@ -19,6 +20,7 @@ from backend.support.models import (
 from backend.support.schemas import (
     TRANSITIONS,
     Assignment,
+    FeedbackInput,
     KnowledgeArticleCreate,
     KnowledgeArticleVersionCreate,
     ReplyCreate,
@@ -229,6 +231,28 @@ def upsert_sla(data: SlaPolicyInput, user=Depends(admin), db=Depends(get_db)):
 @router.get("/tickets/{ticket_id}")
 def own_detail(ticket_id: str, user=Depends(current_user), db=Depends(get_db)):
     return projection(db, ticket_for(db, user, ticket_id))
+
+
+@router.post("/tickets/{ticket_id}/feedback", status_code=201)
+def submit_feedback(ticket_id: str, data: FeedbackInput, user=Depends(current_user), db=Depends(get_db)):
+    ticket = ticket_for(db, user, ticket_id)
+    if ticket.status not in {"RESOLVED", "CLOSED"}:
+        raise HTTPException(409, "Feedback is available after support resolves the ticket")
+    if db.scalar(select(SupportFeedback).where(SupportFeedback.ticket_id == ticket.id)):
+        raise HTTPException(409, "Feedback has already been submitted for this ticket")
+    row = SupportFeedback(ticket_id=ticket.id, requester_id=user.id, **data.model_dump())
+    db.add(row)
+    audit(db, user.id, "support.feedback_submitted", ticket.id, rating=row.rating)
+    db.commit()
+    return {"id": row.id, "ticket_id": row.ticket_id, "rating": row.rating, "comment": row.comment}
+
+
+@router.get("/admin/feedback/summary")
+def feedback_summary(user=Depends(admin), db=Depends(get_db)):
+    scope = management_scope(db, user)
+    total = db.scalar(select(func.count()).select_from(SupportFeedback).join(SupportTicket, SupportTicket.id == SupportFeedback.ticket_id).where(scope)) or 0
+    average = db.scalar(select(func.avg(SupportFeedback.rating)).join(SupportTicket, SupportTicket.id == SupportFeedback.ticket_id).where(scope))
+    return {"total": total, "average_rating": round(float(average), 2) if average is not None else None}
 
 
 @router.get("/tickets/{ticket_id}/replies")

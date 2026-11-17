@@ -63,6 +63,19 @@ class SupportReply(Record, Base):
     body: Mapped[str] = mapped_column(Text)
 
 
+class SupportFeedback(Record, Base):
+    __tablename__ = "support_feedback"
+    __table_args__ = (
+        UniqueConstraint("ticket_id"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="ck_support_feedback_rating"),
+        Index("ix_support_feedback_created", "created_at"),
+    )
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    requester_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    rating: Mapped[int] = mapped_column(Integer)
+    comment: Mapped[str] = mapped_column(String(1000), default="")
+
+
 class KnowledgeArticle(Record, Base):
     __tablename__ = "support_knowledge_articles"
     __table_args__ = (
