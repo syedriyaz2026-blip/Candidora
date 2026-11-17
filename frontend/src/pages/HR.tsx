@@ -251,6 +251,7 @@ export function HRWorkspace() {
   const apprenticeships = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.apprenticeshipAgreements : "");
   const mobility = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.mobilityCases : "");
   const gcc = useQuery<{ items: Array<{ stage: string }> }>(tab === "reports" ? hrPaths.gccEngagements : "");
+  const managedServices = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.managedServices : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -564,6 +565,11 @@ export function HRWorkspace() {
               <span>GCC engagements</span>
               <strong>{gcc.data?.items.filter((row) => row.stage === "OPERATIONS").length ?? 0} in operations</strong>
               <small>{gcc.data?.items.filter((row) => row.stage !== "CLOSED").length ?? 0} active plans · provider verification required</small>
+            </div>
+            <div className="metric-card">
+              <span>Managed services</span>
+              <strong>{managedServices.data?.items.filter((row) => row.status === "ACTIVE").length ?? 0} active</strong>
+              <small>{managedServices.data?.items.filter((row) => row.status === "PAUSED").length ?? 0} paused · SLA delivery is tracked</small>
             </div>
           </div>
         </Panel>

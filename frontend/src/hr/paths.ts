@@ -20,5 +20,6 @@ export const hrPaths = {
   apprenticeshipAgreements: "/apprenticeships/agreements",
   mobilityCases: "/mobility/cases",
   gccEngagements: "/gcc/engagements",
+  managedServices: "/managed-services/engagements",
   dashboard: "/people/dashboard",
 } as const;

@@ -383,6 +383,23 @@ class GccEngagement(Record, Base):
     provider_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class ManagedServiceEngagement(Record, Base):
+    """IT/offshore managed-service engagement connected to a client and project."""
+
+    __tablename__ = "managed_service_engagements"
+    __table_args__ = (Index("ix_managed_services_org_status", "organization_id", "status"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    client_organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("employee_projects.id", ondelete="SET NULL"), index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    service_type: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(30), default="PLANNED", index=True)
+    sla_hours: Mapped[int] = mapped_column(Integer, default=24)
+    start_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    end_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

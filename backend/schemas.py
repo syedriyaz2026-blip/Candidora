@@ -136,6 +136,28 @@ class GccTransitionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class ManagedServiceInput(Input):
+    name: str = Field(min_length=2, max_length=180)
+    client_organization_id: str | None = None
+    project_id: str | None = None
+    service_type: str = Field(min_length=2, max_length=80)
+    sla_hours: int = Field(default=24, ge=1, le=100000)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
+
+class ManagedServiceTransitionInput(Input):
+    status: Literal["PLANNED", "ACTIVE", "PAUSED", "COMPLETED", "CANCELLED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"
