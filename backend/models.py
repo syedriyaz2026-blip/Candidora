@@ -368,6 +368,21 @@ class InternationalMobilityCase(Record, Base):
     filing_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class GccEngagement(Record, Base):
+    """GCC/Nano-GCC planning engagement with auditable stage transitions."""
+
+    __tablename__ = "gcc_engagements"
+    __table_args__ = (Index("ix_gcc_engagements_org_stage", "organization_id", "stage"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    operating_country: Mapped[str] = mapped_column(String(2))
+    stage: Mapped[str] = mapped_column(String(30), default="FEASIBILITY", index=True)
+    target_headcount: Mapped[int] = mapped_column(Integer, default=0)
+    planned_start_date: Mapped[datetime | None] = mapped_column(Timestamp)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    provider_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

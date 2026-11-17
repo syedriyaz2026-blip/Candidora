@@ -250,6 +250,7 @@ export function HRWorkspace() {
   const training = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.trainingEnrollments : "");
   const apprenticeships = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.apprenticeshipAgreements : "");
   const mobility = useQuery<{ items: Array<{ status: string }> }>(tab === "reports" ? hrPaths.mobilityCases : "");
+  const gcc = useQuery<{ items: Array<{ stage: string }> }>(tab === "reports" ? hrPaths.gccEngagements : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -558,6 +559,11 @@ export function HRWorkspace() {
               <span>International mobility</span>
               <strong>{mobility.data?.items.filter((row) => ["IN_REVIEW", "APPROVED"].includes(row.status)).length ?? 0} in review</strong>
               <small>{mobility.data?.items.filter((row) => row.status === "COMPLETED").length ?? 0} completed · filing requires verification</small>
+            </div>
+            <div className="metric-card">
+              <span>GCC engagements</span>
+              <strong>{gcc.data?.items.filter((row) => row.stage === "OPERATIONS").length ?? 0} in operations</strong>
+              <small>{gcc.data?.items.filter((row) => row.stage !== "CLOSED").length ?? 0} active plans · provider verification required</small>
             </div>
           </div>
         </Panel>

@@ -118,6 +118,24 @@ class MobilityDocumentInput(Input):
     note: str = Field(default="", max_length=500)
 
 
+class GccEngagementInput(Input):
+    name: str = Field(min_length=2, max_length=180)
+    operating_country: str = Field(min_length=2, max_length=2)
+    target_headcount: int = Field(default=0, ge=0, le=100000)
+    planned_start_date: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("operating_country")
+    @classmethod
+    def country_upper(cls, value: str):
+        return value.upper()
+
+
+class GccTransitionInput(Input):
+    stage: Literal["FEASIBILITY", "SETUP", "STAFFING", "OPERATIONS", "BOT_TRANSITION", "CLOSED"]
+    note: str = Field(default="", max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"
