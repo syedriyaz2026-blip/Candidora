@@ -22,5 +22,6 @@ export const hrPaths = {
   gccEngagements: "/gcc/engagements",
   managedServices: "/managed-services/engagements",
   managedIncidents: "/managed-services/incidents",
+  integrations: "/integrations",
   dashboard: "/people/dashboard",
 } as const;
