@@ -4,6 +4,7 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import event as sa_event
 from sqlalchemy import func, select
 from sqlalchemy.dialects import mysql
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateColumn
 
 from backend import models as m
-from backend.candidate_lifecycle import ensure_onboarding_case, record_candidate_status
+from backend.candidate_lifecycle import confirm_employee, ensure_onboarding_case, record_candidate_status
 from backend.lifecycle_relationships import record_direct_application, record_employee_relationships
 from backend.rbac import assign_role_to_user, get_user_permissions
 from backend.relationship_engine import can_access_relationship
@@ -173,6 +174,83 @@ def test_direct_creation_records_canonical_ids_and_job_scope_once(client, db, jo
     assert edge.metadata_json == {"application_id": first.json()["id"], "job_id": journey.job.id}
     assert db.get(m.Application, first.json()["id"]).applied_at is None
     assert grants(db, journey.candidate) == before
+
+
+def test_confirmation_cannot_activate_canonical_employee_before_checklist_approval(db, journey):
+    application, offer, case = accepted_offer(db, journey)
+    employee = employee_bridge(db, journey, application, offer, case)
+    approver = m.User(
+        email="confirmation-only-approver@example.com",
+        name="Approval reviewer",
+        password_hash="fixture",
+        account_type="company",
+        organization_id=journey.organization.id,
+    )
+    db.add(approver)
+    db.flush()
+    assign_role_to_user(
+        db, approver.id, "company_user", scope_type="organization", scope_id=journey.organization.id, is_primary=True
+    )
+    approval = m.ApprovalRequest(
+        organization_id=journey.organization.id,
+        requester_id=journey.candidate.id,
+        approver_id=approver.id,
+        request_type="EMPLOYEE_CONFIRMATION",
+        target_type="EMPLOYEE_CONFIRMATION",
+        target_id=employee.id,
+        status="APPROVED",
+        payload={"recommendation": "CONFIRM"},
+        decided_at=m.utcnow(),
+    )
+    db.add(approval)
+    db.flush()
+    with pytest.raises(HTTPException, match="checklist"):
+        confirm_employee(db, employee, approval.id, approver)
+    assert employee.status == "ONBOARDING"
+    assert ledger(db, "ONBOARDING_CASE") == []
+
+
+def test_approved_confirmation_activates_exact_canonical_employee_and_emits_ledger(db, journey):
+    application, offer, case = accepted_offer(db, journey)
+    employee = employee_bridge(db, journey, application, offer, case)
+    approve(case)
+    approver = m.User(
+        email="confirmation-ledger-approver@example.com",
+        name="Approval reviewer",
+        password_hash="fixture",
+        account_type="company",
+        organization_id=journey.organization.id,
+    )
+    db.add(approver)
+    db.flush()
+    assign_role_to_user(
+        db, approver.id, "company_user", scope_type="organization", scope_id=journey.organization.id, is_primary=True
+    )
+    approval = m.ApprovalRequest(
+        organization_id=journey.organization.id,
+        requester_id=journey.candidate.id,
+        approver_id=approver.id,
+        request_type="EMPLOYEE_CONFIRMATION",
+        target_type="EMPLOYEE_CONFIRMATION",
+        target_id=employee.id,
+        status="APPROVED",
+        payload={"recommendation": "CONFIRM"},
+        decided_at=m.utcnow(),
+    )
+    db.add(approval)
+    db.flush()
+    confirm_employee(db, employee, approval.id, approver)
+    db.commit()
+    assert employee.status == "ACTIVE"
+    assert case.status == "COMPLETED"
+    assert {(row.subject_type, row.relationship_type, row.target_type) for row in ledger(db, "ONBOARDING_CASE")} == {
+        ("CANDIDATE", "SCOPED_TO", "EMPLOYEE"),
+        ("APPLICATION", "SCOPED_TO", "EMPLOYEE"),
+        ("EMPLOYEE", "EMPLOYED_BY", "ORGANIZATION"),
+    }
+    confirm_employee(db, employee, approval.id, approver)
+    db.commit()
+    assert len(ledger(db, "ONBOARDING_CASE")) == 3
 
 
 @pytest.mark.parametrize("blocked", ["disabled_role", "unpublished", "agency_only", "foreign_role"])

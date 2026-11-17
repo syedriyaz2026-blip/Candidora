@@ -218,5 +218,92 @@ def onboarding_review_complete(case: m.OnboardingCase) -> bool:
     return bool(required) and all(statuses.get(item) in {"ACCEPTED", "COMPLETED"} for item in required)
 
 
+def employee_confirmation_authorized(db, employee, approval_id, actor) -> bool:
+    """Recognize only the independent approval for this exact employee."""
+    from backend.rbac import user_has_scoped_permission
+
+    approver = db.get(m.User, actor.id)
+    approval = db.get(m.ApprovalRequest, approval_id)
+    return bool(
+        approver
+        and approver.active
+        and employee.organization_id
+        and approver.organization_id == employee.organization_id
+        and approval
+        and approval.organization_id == employee.organization_id
+        and approval.request_type == "EMPLOYEE_CONFIRMATION"
+        and approval.target_type == "EMPLOYEE_CONFIRMATION"
+        and approval.target_id == employee.id
+        and approval.status == "APPROVED"
+        and approval.approver_id == approver.id
+        and approval.requester_id != approver.id
+        and approval.decided_at is not None
+        and (approval.payload or {}).get("recommendation") == "CONFIRM"
+        and user_has_scoped_permission(db, approver.id, "approvals.manage", "organization", employee.organization_id)
+    )
+
+
+def _confirmation_onboarding_case(db, employee):
+    """Return exact accepted-offer lineage, or None for a standalone employee."""
+    cases = db.scalars(select(m.OnboardingCase).where(m.OnboardingCase.employee_id == employee.id)).all()
+    if not employee.source_application_id and not employee.source_offer_id and not cases:
+        return None
+    # A partial/broken canonical bridge must never fall back to standalone HR.
+    if not employee.source_application_id or not employee.source_offer_id or len(cases) != 1:
+        raise HTTPException(409, "Employee confirmation requires consistent accepted-offer onboarding linkage")
+    case = cases[0]
+    application = db.get(m.Application, employee.source_application_id)
+    offer = db.get(m.Offer, employee.source_offer_id)
+    job = db.get(m.Job, application.job_id) if application else None
+    if not (
+        application
+        and offer
+        and job
+        and case.application_id == application.id == offer.application_id
+        and case.offer_id == offer.id
+        and case.candidate_user_id == application.user_id == employee.user_id
+        and case.organization_id == job.organization_id == employee.organization_id
+        and offer.status == "ACCEPTED"
+        and application.status in {"OFFER_ACCEPTED", "HIRED"}
+    ):
+        raise HTTPException(409, "Employee confirmation requires consistent accepted-offer onboarding linkage")
+    if case.status not in {"APPROVED", "COMPLETED"} or not onboarding_review_complete(case):
+        raise HTTPException(409, "Candidate onboarding requires explicit HR approval for every checklist item")
+    return case
+
+
+def confirm_employee(db, employee, approval_id, actor):
+    """Apply an authorized confirmation and its canonical projection without committing."""
+    if not employee_confirmation_authorized(db, employee, approval_id, actor):
+        raise HTTPException(403, "An independent employee confirmation approval is required")
+    if employee.status not in {"ONBOARDING", "ACTIVE"}:
+        raise HTTPException(409, "Employee is no longer awaiting confirmation")
+    case = _confirmation_onboarding_case(db, employee)
+    employee.status = "ACTIVE"
+    employee.confirmed_at = employee.confirmed_at or m.utcnow()
+    if case is None:
+        return
+    candidate = db.get(m.User, employee.user_id)
+    candidate.employee_status = "ACTIVE"
+    case.status = "COMPLETED"
+    case.completed_at = case.completed_at or m.utcnow()
+    # Keep the original checklist reviewer and create an event only for a real
+    # status change. Projection must also work when that status was already set.
+    if candidate.candidate_status != "EMPLOYEE":
+        record_candidate_status(
+            db,
+            candidate,
+            "EMPLOYEE",
+            actor_id=actor.id,
+            note="Independent confirmation approved the employee's reviewed onboarding.",
+            application_id=employee.source_application_id,
+            offer_id=employee.source_offer_id,
+            validate=False,
+        )
+    from backend.lifecycle_relationships import record_confirmed_employee_relationships
+
+    record_confirmed_employee_relationships(db, employee, actor, approval_id)
+
+
 def canonical_application_status(status: str) -> str:
     return APPLICATION_STATUS_MAP.get(status, status)

@@ -3,6 +3,7 @@ from sqlalchemy import select
 
 from backend import models as m
 from backend import schemas as s
+from backend.candidate_lifecycle import confirm_employee
 from backend.db import get_db
 from backend.organization_profile import profile_metadata, replace_profile_metadata
 from backend.rbac import (
@@ -560,8 +561,7 @@ def decide_approval(
             raise HTTPException(409, "Employee is no longer awaiting confirmation")
         recommendation = (row.payload or {}).get("recommendation")
         if data.decision == "APPROVED" and recommendation == "CONFIRM":
-            target.status = "ACTIVE"
-            target.confirmed_at = m.utcnow()
+            confirm_employee(db, target, row.id, user)
         elif data.decision == "APPROVED" and recommendation == "EXTEND":
             target.profile = {**(target.profile or {}), "confirmation_extended": True}
         elif data.decision == "APPROVED" and recommendation == "DO_NOT_CONFIRM":

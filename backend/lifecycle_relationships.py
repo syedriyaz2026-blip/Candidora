@@ -136,8 +136,33 @@ def record_employee_relationships(db, employee: m.Employee, actor: m.User):
     )
 
 
+def record_confirmed_employee_relationships(db, employee: m.Employee, actor: m.User, approval_id: str):
+    """Project ACTIVE employment only under this employee's independent approval."""
+    if not employee.id or employee.status != "ACTIVE":
+        return []
+    return _record_onboarding_bridge(
+        db,
+        candidate_id=employee.user_id,
+        application_id=employee.source_application_id,
+        offer_id=employee.source_offer_id,
+        actor_id=actor.id,
+        phase="EMPLOYEE",
+        employee_id=employee.id,
+        confirmation_approval_id=approval_id,
+    )
+
+
 def _record_onboarding_bridge(
-    db, *, candidate_id, application_id, offer_id, actor_id, phase, employee_id=None, require_hr_actor=False
+    db,
+    *,
+    candidate_id,
+    application_id,
+    offer_id,
+    actor_id,
+    phase,
+    employee_id=None,
+    require_hr_actor=False,
+    confirmation_approval_id=None,
 ):
     if phase not in {"ONBOARDING", "EMPLOYEE"} or not application_id or not offer_id:
         return []
@@ -182,7 +207,16 @@ def _record_onboarding_bridge(
     actor = db.get(m.User, actor_id)
     if not actor or not actor.active:
         return []
-    if require_hr_actor or phase == "EMPLOYEE" or actor.id != candidate_id:
+    if confirmation_approval_id is not None:
+        from backend.candidate_lifecycle import employee_confirmation_authorized
+
+        if (
+            phase != "EMPLOYEE"
+            or employee_id != employee.id
+            or not employee_confirmation_authorized(db, employee, confirmation_approval_id, actor)
+        ):
+            return []
+    elif require_hr_actor or phase == "EMPLOYEE" or actor.id != candidate_id:
         if actor.organization_id != case.organization_id or not user_has_permission(db, actor.id, "employees.manage"):
             return []
     metadata = {
