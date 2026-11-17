@@ -73,6 +73,7 @@ class ApprenticeshipProgramInput(Input):
 
 class ApprenticeshipAgreementInput(Input):
     program_id: str
+    training_course_id: str | None = None
     employee_id: str
     agreement_number: str = Field(min_length=2, max_length=80)
     start_date: datetime

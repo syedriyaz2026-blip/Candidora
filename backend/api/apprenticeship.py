@@ -53,6 +53,8 @@ def create_agreement(data: s.ApprenticeshipAgreementInput, user=Depends(require_
     employee = db.scalar(select(m.Employee).where(m.Employee.id == data.employee_id, m.Employee.organization_id == organization_id))
     if not program or not employee:
         raise HTTPException(404, "Active programme or employee not found in your organization")
+    if data.training_course_id and not db.scalar(select(m.TrainingCourse.id).where(m.TrainingCourse.id == data.training_course_id, m.TrainingCourse.organization_id == organization_id, m.TrainingCourse.active.is_(True))):
+        raise HTTPException(404, "Training course not found in your organization")
     if db.scalar(select(m.ApprenticeshipAgreement.id).where(m.ApprenticeshipAgreement.program_id == program.id, m.ApprenticeshipAgreement.employee_id == employee.id)):
         raise HTTPException(409, "Employee already has an agreement for this programme")
     row = m.ApprenticeshipAgreement(organization_id=organization_id, program_id=program.id, employee_id=employee.id, start_date=_utc(data.start_date), end_date=_utc(data.end_date), **data.model_dump(exclude={"program_id", "employee_id", "start_date", "end_date"}))
@@ -73,6 +75,9 @@ def transition(agreement_id: str, data: s.ApprenticeshipTransitionInput, user=De
     allowed = {"DRAFT": {"ACTIVE", "TERMINATED"}, "ACTIVE": {"COMPLETED", "TERMINATED"}, "COMPLETED": set(), "TERMINATED": set()}
     if data.status not in allowed[row.status]:
         raise HTTPException(409, f"Cannot transition an {row.status.lower()} agreement to {data.status.lower()}")
+    if data.status == "ACTIVE" and row.training_course_id:
+        if not db.scalar(select(m.TrainingEnrollment.id).where(m.TrainingEnrollment.course_id == row.training_course_id, m.TrainingEnrollment.employee_id == row.employee_id)):
+            db.add(m.TrainingEnrollment(organization_id=organization_id, course_id=row.training_course_id, employee_id=row.employee_id, assigned_by_user_id=user.id, due_at=row.end_date))
     row.status = data.status
     audit(db, user.id, "apprenticeship.agreement.transitioned", row.id, new_status=row.status, note=data.note)
     db.commit()

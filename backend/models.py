@@ -336,6 +336,7 @@ class ApprenticeshipAgreement(Record, Base):
     )
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     program_id: Mapped[str] = mapped_column(ForeignKey("apprenticeship_programs.id", ondelete="RESTRICT"), index=True)
+    training_course_id: Mapped[str | None] = mapped_column(ForeignKey("training_courses.id", ondelete="SET NULL"), index=True)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
     agreement_number: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
