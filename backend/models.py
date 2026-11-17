@@ -414,6 +414,20 @@ class ManagedServiceIncident(Record, Base):
     description: Mapped[str] = mapped_column(Text, default="")
 
 
+class OrganizationIntegrationConnection(Record, Base):
+    """Tenant integration registry; secrets are encrypted and never projected."""
+
+    __tablename__ = "organization_integration_connections"
+    __table_args__ = (UniqueConstraint("organization_id", "provider"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(60))
+    status: Mapped[str] = mapped_column(String(30), default="CONFIGURED", index=True)
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_sync_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+
+
 class OnboardingCase(Record, Base):
     """The auditable bridge between an accepted offer and an employee record."""
 

@@ -1217,3 +1217,15 @@ def test_managed_service_incident_lifecycle_is_tenant_scoped(db, journey):
     resolved = transition_incident(incident["id"], ManagedIncidentTransitionInput(status="RESOLVED"), user=journey.hr, db=db)
     assert resolved["status"] == "RESOLVED"
     assert resolved["resolved_at"] is not None
+
+
+def test_tenant_integration_credentials_are_encrypted_and_redacted(db, journey):
+    from backend.api.integrations import configure
+    from backend.schemas import IntegrationConnectionInput
+    from backend.security import decrypt
+
+    result = configure(IntegrationConnectionInput(provider="zoho", credentials={"client_secret": "do-not-project"}), user=journey.hr, db=db)
+    assert "client_secret" not in result
+    connection = db.get(m.OrganizationIntegrationConnection, result["id"])
+    assert connection.encrypted_secret != "do-not-project"
+    assert b"do-not-project" in decrypt(connection.encrypted_secret)

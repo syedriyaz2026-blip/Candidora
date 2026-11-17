@@ -172,6 +172,12 @@ class ManagedIncidentTransitionInput(Input):
     note: str = Field(default="", max_length=1000)
 
 
+class IntegrationConnectionInput(Input):
+    provider: str = Field(min_length=2, max_length=60)
+    credentials: dict = Field(min_length=1)
+    config: dict = Field(default_factory=dict)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"
