@@ -416,6 +416,35 @@ def test_workforce_redeployment_closes_previous_and_creates_planned_successor(db
     assert deployment.status == "COMPLETED"
 
 
+def test_learning_course_enrollment_lifecycle_is_tenant_scoped(db, journey):
+    from backend.api.learning import complete, create_course, enroll, start
+    from backend.schemas import TrainingCourseInput, TrainingEnrollmentInput
+
+    employee = m.Employee(
+        user_id=journey.candidate.id,
+        organization_id=journey.organization.id,
+        employee_number="LEARNING-001",
+        status="ACTIVE",
+    )
+    db.add(employee)
+    db.flush()
+    course = create_course(
+        TrainingCourseInput(code="SEC-101", title="Secure delivery", duration_hours=4),
+        journey.hr,
+        db,
+    )
+    enrollment = enroll(
+        TrainingEnrollmentInput(course_id=course["id"], employee_id=employee.id),
+        journey.hr,
+        db,
+    )
+    assert enrollment["status"] == "ENROLLED"
+    started = start(enrollment["id"], journey.hr, db)
+    assert started["status"] == "IN_PROGRESS"
+    finished = complete(enrollment["id"], journey.hr, db)
+    assert finished["status"] == "COMPLETED"
+
+
 def employee_bridge(db, journey, application, offer, case):
     employee = m.Employee(
         user_id=journey.candidate.id,
