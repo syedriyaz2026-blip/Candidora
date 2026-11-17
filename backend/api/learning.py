@@ -90,3 +90,25 @@ def complete(enrollment_id: str, user=Depends(require_organization_permission("e
     db.commit()
     db.refresh(row)
     return public(row)
+
+
+@router.post("/enrollments/{enrollment_id}/start")
+def start(enrollment_id: str, user=Depends(require_organization_permission("employees.manage")), db=Depends(get_db)):
+    organization_id = organization_id_for(user)
+    row = db.scalar(
+        select(m.TrainingEnrollment).where(
+            m.TrainingEnrollment.id == enrollment_id,
+            m.TrainingEnrollment.organization_id == organization_id,
+        )
+    )
+    if not row:
+        raise HTTPException(404, "Enrollment not found")
+    if row.status == "CANCELLED":
+        raise HTTPException(409, "Cancelled enrollment cannot be started")
+    if row.status == "COMPLETED":
+        return public(row)
+    row.status = "IN_PROGRESS"
+    audit(db, user.id, "learning.enrollment.started", row.id)
+    db.commit()
+    db.refresh(row)
+    return public(row)
