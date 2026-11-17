@@ -15,5 +15,6 @@ export const hrPaths = {
   workforceReport: "/people/reports/workforce",
   workforceDeployments: "/workforce",
   workforceSummary: "/workforce/summary",
+  workforceForecast: "/workforce/forecast",
   dashboard: "/people/dashboard",
 } as const;

@@ -246,6 +246,7 @@ export function HRWorkspace() {
     bench_employees: number;
     average_active_utilization: number;
   }>(tab === "reports" ? hrPaths.workforceSummary : "");
+  const workforceForecast = useQuery<{ total: number }>(tab === "reports" ? hrPaths.workforceForecast : "");
   const dashboard = useQuery<any>(tab === "people" ? hrPaths.dashboard : "");
   const { act } = useAction();
   const employees = people.data?.items || org.data?.employees || [];
@@ -534,6 +535,11 @@ export function HRWorkspace() {
               <small>
                 {workforceSummary.data?.bench_employees ?? 0} on bench · {workforceSummary.data?.average_active_utilization ?? 0}% average utilization
               </small>
+            </div>
+            <div className="metric-card">
+              <span>Redeployment forecast</span>
+              <strong>{workforceForecast.data?.total ?? 0} ending soon</strong>
+              <small>Active allocations ending within 90 days</small>
             </div>
           </div>
         </Panel>

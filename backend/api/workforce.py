@@ -1,6 +1,6 @@
 """Tenant-scoped workforce deployment and bench allocation workflows."""
 
-from datetime import timezone
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -106,6 +106,44 @@ def workforce_summary(
         )
         if active
         else 0,
+        "bounded": True,
+    }
+
+
+@router.get("/forecast")
+def workforce_forecast(
+    horizon_days: int = Query(default=90, ge=1, le=365),
+    user=Depends(require_organization_permission("employees.read")),
+    db=Depends(get_db),
+):
+    """List bounded allocation expirations that may create redeployment capacity."""
+    organization_id = organization_id_for(user)
+    now = m.utcnow()
+    cutoff = now + timedelta(days=horizon_days)
+    rows = db.scalars(
+        select(m.WorkforceDeployment).where(
+            m.WorkforceDeployment.organization_id == organization_id,
+            m.WorkforceDeployment.status.in_(["ACTIVE", "PAUSED"]),
+            m.WorkforceDeployment.end_date.is_not(None),
+            m.WorkforceDeployment.end_date >= now,
+            m.WorkforceDeployment.end_date <= cutoff,
+        ).order_by(m.WorkforceDeployment.end_date, m.WorkforceDeployment.id)
+    ).all()
+    return {
+        "horizon_days": horizon_days,
+        "items": [
+            {
+                "deployment_id": row.id,
+                "employee_id": row.employee_id,
+                "client_organization_id": row.client_organization_id,
+                "job_id": row.job_id,
+                "status": row.status,
+                "end_date": row.end_date,
+                "utilization_percent": row.utilization_percent,
+            }
+            for row in rows
+        ],
+        "total": len(rows),
         "bounded": True,
     }
 
