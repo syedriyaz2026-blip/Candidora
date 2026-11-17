@@ -108,6 +108,46 @@ def record_direct_application(db, application: m.Application):
     )
 
 
+def record_offer_relationships(db, offer: m.Offer, actor: m.User):
+    """Project an issued offer only from its canonical application and job."""
+    if not offer or not offer.id or not offer.application_id or not actor or not actor.active:
+        return []
+    row = db.execute(
+        select(m.Offer, m.Application, m.Job)
+        .join(m.Application, m.Application.id == m.Offer.application_id)
+        .join(m.Job, m.Job.id == m.Application.job_id)
+        .where(m.Offer.id == offer.id, m.Offer.application_id == m.Application.id)
+    ).first()
+    if not row:
+        return []
+    canonical_offer, application, job = row
+    if canonical_offer.status not in {"DRAFT", "SENT", "ACCEPTED"}:
+        return []
+    metadata = {
+        "offer_id": canonical_offer.id,
+        "application_id": application.id,
+        "job_id": job.id,
+        "agency_id": canonical_offer.agency_id,
+    }
+    return [
+        _record(
+            db,
+            source_type="OFFER",
+            source_id=canonical_offer.id,
+            subject_type="APPLICATION",
+            subject_id=application.id,
+            relationship_type="OFFERED_BY",
+            target_type="ORGANIZATION",
+            target_id=job.organization_id,
+            scope_type="JOB",
+            scope_id=job.id,
+            organization_id=job.organization_id,
+            actor_id=actor.id,
+            metadata=metadata,
+        )
+    ]
+
+
 def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
     """Project an existing employee bridge; a candidate status alone is insufficient."""
     return _record_onboarding_bridge(

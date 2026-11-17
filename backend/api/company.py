@@ -28,6 +28,7 @@ from backend.interviews import (
     require_latest_attempt,
     require_retry_reviewer,
 )
+from backend.lifecycle_relationships import record_offer_relationships
 from backend.matching import analyze_job_description
 from backend.offer_workflow import (
     approval_chain_complete,
@@ -883,6 +884,7 @@ def company_application_offer(
     db.add(offer)
     db.flush()
     ensure_offer_approval_chain(db, offer, organization.id, user.id)
+    record_offer_relationships(db, offer, user)
     if application.status != "OFFER":
         record_application_decision(db, application, user, "OFFER", "Company offer issued after human review.")
     candidate = db.get(m.User, application.user_id)

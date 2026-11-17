@@ -24,6 +24,7 @@ from backend.interviews import (
     require_latest_attempt,
     require_retry_reviewer,
 )
+from backend.lifecycle_relationships import record_offer_relationships
 from backend.matching import analyze_job_description
 from backend.rbac import user_has_role
 from backend.recruiting_views import agency_job_view, clean_url, job_values
@@ -1240,6 +1241,7 @@ def create_application_offer(application_id: str, data: s.OfferInput, user=Depen
     )
     db.add(offer)
     db.flush()
+    record_offer_relationships(db, offer, user)
     candidate = db.get(m.User, application.user_id)
     if candidate and candidate.candidate_status != "EMPLOYEE":
         record_candidate_status(

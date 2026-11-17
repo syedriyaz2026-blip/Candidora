@@ -13,7 +13,11 @@ from sqlalchemy.schema import CreateColumn
 
 from backend import models as m
 from backend.candidate_lifecycle import confirm_employee, ensure_onboarding_case, record_candidate_status
-from backend.lifecycle_relationships import record_direct_application, record_employee_relationships
+from backend.lifecycle_relationships import (
+    record_direct_application,
+    record_employee_relationships,
+    record_offer_relationships,
+)
 from backend.rbac import assign_role_to_user, get_user_permissions
 from backend.relationship_engine import can_access_relationship
 from backend.security import password_hasher
@@ -104,6 +108,29 @@ def accepted_offer(db, journey):
     case = ensure_onboarding_case(db, offer, application, journey.job)
     db.commit()
     return application, offer, case
+
+
+def test_offer_relationship_projects_exact_application_and_is_idempotent(db, journey):
+    application = create_application(db, journey.candidate.id, journey.job.id, journey.role.id)
+    offer = m.Offer(
+        application_id=application.id,
+        created_by_user_id=journey.hr.id,
+        title=journey.job.title,
+        status="SENT",
+        approval_status="APPROVED",
+    )
+    db.add(offer)
+    db.flush()
+
+    first = record_offer_relationships(db, offer, journey.hr)
+    second = record_offer_relationships(db, offer, journey.hr)
+    db.commit()
+
+    assert len(first) == len(second) == 1
+    assert len(ledger(db, "OFFER")) == 1
+    edge = ledger(db, "OFFER")[0]
+    assert (edge.subject_type, edge.subject_id, edge.relationship_type) == ("APPLICATION", application.id, "OFFERED_BY")
+    assert (edge.target_type, edge.target_id, edge.scope_id) == ("ORGANIZATION", journey.organization.id, journey.job.id)
 
 
 def employee_bridge(db, journey, application, offer, case):
