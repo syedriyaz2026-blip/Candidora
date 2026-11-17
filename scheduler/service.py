@@ -64,7 +64,32 @@ def tick(db):
     handle_job_expiry(db, now)
     expire_agency_authorizations(db, now)
     expire_application_review_sla(db, now)
+    expire_support_sla(db, now)
     return runs
+
+
+def expire_support_sla(db, now=None):
+    """Mark overdue open support tickets once and notify the requester/assignee."""
+    now = now or m.utcnow()
+    from backend.support.models import SupportTicket
+
+    rows = db.scalars(
+        select(SupportTicket).where(
+            SupportTicket.sla_due_at.is_not(None),
+            SupportTicket.sla_due_at <= now,
+            SupportTicket.sla_breached_at.is_(None),
+            SupportTicket.status.not_in(["RESOLVED", "CLOSED"]),
+        )
+    ).all()
+    for ticket in rows:
+        ticket.sla_breached_at = now
+        notify(db, ticket.requester_id, "Support SLA breached", "Your support request is past its service target and has been escalated.", f"/support/{ticket.id}", "support")
+        if ticket.assigned_to_id and ticket.assigned_to_id != ticket.requester_id:
+            notify(db, ticket.assigned_to_id, "Support SLA breached", f"Ticket '{ticket.subject}' needs immediate attention.", f"/admin/support/{ticket.id}", "support")
+        audit(db, ticket.requester_id, "support.sla_breached", ticket.id, organization_id=ticket.organization_id, agency_id=ticket.agency_id)
+    if rows:
+        db.commit()
+    return len(rows)
 
 
 def expire_application_review_sla(db, now=None):
