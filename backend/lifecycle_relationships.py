@@ -148,6 +148,46 @@ def record_offer_relationships(db, offer: m.Offer, actor: m.User):
     ]
 
 
+def record_interview_relationships(db, session: m.InterviewSession, application: m.Application, round_row: m.InterviewRound, actor_id: str | None):
+    """Project configured human interview-panel assignments for this attempt."""
+    if not session or not session.id or not application or not round_row or not actor_id:
+        return []
+    job = db.get(m.Job, application.job_id)
+    actor = db.get(m.User, actor_id)
+    if not job or not actor or not actor.active or round_row.job_id != job.id:
+        return []
+    reviewer_ids = (round_row.config or {}).get("reviewer_user_ids", [])
+    rows = []
+    for reviewer_id in dict.fromkeys(reviewer_ids):
+        reviewer = db.get(m.User, reviewer_id)
+        if not reviewer or not reviewer.active or reviewer.organization_id != job.organization_id:
+            continue
+        rows.append(
+            _record(
+                db,
+                source_type="INTERVIEW_SESSION",
+                source_id=session.id,
+                subject_type="CANDIDATE",
+                subject_id=application.user_id,
+                relationship_type="INTERVIEWED_BY",
+                target_type="INTERVIEWER",
+                target_id=reviewer.id,
+                scope_type="APPLICATION",
+                scope_id=application.id,
+                organization_id=job.organization_id,
+                actor_id=actor.id,
+                metadata={
+                    "interview_session_id": session.id,
+                    "application_id": application.id,
+                    "job_id": job.id,
+                    "round_id": round_row.id,
+                    "attempt": session.attempt,
+                },
+            )
+        )
+    return rows
+
+
 def record_onboarding_relationships(db, event: m.CandidateLifecycleEvent):
     """Project an existing employee bridge; a candidate status alone is insufficient."""
     return _record_onboarding_bridge(

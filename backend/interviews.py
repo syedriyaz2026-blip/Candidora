@@ -158,6 +158,9 @@ def _new_session(db, application, round_row, actor_id, *, attempt):
     session.completed_at = None
     db.add(session)
     db.flush()
+    from backend.lifecycle_relationships import record_interview_relationships
+
+    record_interview_relationships(db, session, application, round_row, actor_id)
     add_event(db, session, "AUTHORIZED", actor_id, {"round": round_row.position})
     db.add(
         m.Notification(

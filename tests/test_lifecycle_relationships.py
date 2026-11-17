@@ -16,6 +16,7 @@ from backend.candidate_lifecycle import confirm_employee, ensure_onboarding_case
 from backend.lifecycle_relationships import (
     record_direct_application,
     record_employee_relationships,
+    record_interview_relationships,
     record_offer_relationships,
 )
 from backend.rbac import assign_role_to_user, get_user_permissions
@@ -131,6 +132,58 @@ def test_offer_relationship_projects_exact_application_and_is_idempotent(db, jou
     edge = ledger(db, "OFFER")[0]
     assert (edge.subject_type, edge.subject_id, edge.relationship_type) == ("APPLICATION", application.id, "OFFERED_BY")
     assert (edge.target_type, edge.target_id, edge.scope_id) == ("ORGANIZATION", journey.organization.id, journey.job.id)
+
+
+def test_interview_relationship_projects_only_active_same_tenant_panel_members(db, journey):
+    reviewer = m.User(
+        email="panel-reviewer@example.com",
+        name="Panel reviewer",
+        account_type="company",
+        organization_id=journey.organization.id,
+        password_hash=password_hasher.hash("Panel-password-31415!"),
+    )
+    outsider = m.User(
+        email="outside-panel@example.com",
+        name="Outside reviewer",
+        account_type="company",
+        organization_id=journey.other_org.id,
+        password_hash=password_hasher.hash("Panel-password-31415!"),
+    )
+    db.add_all([reviewer, outsider])
+    db.flush()
+    application = create_application(db, journey.candidate.id, journey.job.id, journey.role.id)
+    round_row = m.InterviewRound(
+        job_id=journey.job.id,
+        position=1,
+        name="Panel",
+        interview_type="HUMAN_INTERVIEW",
+        config={"reviewer_user_ids": [reviewer.id, outsider.id, reviewer.id]},
+        active=True,
+    )
+    db.add(round_row)
+    db.flush()
+    session = m.InterviewSession(
+        application_id=application.id,
+        round_id=round_row.id,
+        session_key="ledger-interview-session-key",
+        attempt=1,
+        status="AUTHORIZED",
+    )
+    db.add(session)
+    db.flush()
+
+    edges = record_interview_relationships(db, session, application, round_row, journey.hr.id)
+    db.commit()
+
+    assert len(edges) == 1
+    assert len(ledger(db, "INTERVIEW_SESSION")) == 1
+    edge = ledger(db, "INTERVIEW_SESSION")[0]
+    assert (edge.subject_id, edge.relationship_type, edge.target_id, edge.scope_id) == (
+        journey.candidate.id,
+        "INTERVIEWED_BY",
+        reviewer.id,
+        application.id,
+    )
 
 
 def employee_bridge(db, journey, application, offer, case):
