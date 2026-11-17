@@ -343,6 +343,43 @@ def test_workforce_allocation_rejects_overcommit_and_invalid_bench(db, journey):
         _validate_refs(db, invalid_bench, journey.organization.id)
 
 
+def test_workforce_transition_moves_active_allocation_to_bench(db, journey):
+    from backend.api.workforce import transition_deployment
+    from backend.schemas import WorkforceDeploymentTransitionInput
+
+    employee = m.Employee(
+        user_id=journey.candidate.id,
+        organization_id=journey.organization.id,
+        employee_number="WORKFORCE-003",
+        status="ACTIVE",
+    )
+    client = m.Organization(name="Transition client", normalized_name="transition-client")
+    db.add_all([employee, client])
+    db.flush()
+    deployment = m.WorkforceDeployment(
+        organization_id=journey.organization.id,
+        employee_id=employee.id,
+        client_organization_id=client.id,
+        title="Transition allocation",
+        status="ACTIVE",
+        utilization_percent=100,
+    )
+    db.add(deployment)
+    db.commit()
+
+    result = transition_deployment(
+        deployment.id,
+        WorkforceDeploymentTransitionInput(status="BENCH", note="Client assignment ended"),
+        journey.hr,
+        db,
+    )
+    assert result["status"] == "BENCH"
+    db.refresh(deployment)
+    assert deployment.client_organization_id is None
+    assert deployment.job_id is None
+    assert deployment.utilization_percent == 0
+
+
 def employee_bridge(db, journey, application, offer, case):
     employee = m.Employee(
         user_id=journey.candidate.id,

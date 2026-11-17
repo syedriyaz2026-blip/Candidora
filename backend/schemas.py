@@ -28,6 +28,11 @@ class WorkforceDeploymentInput(Input):
         return self
 
 
+class WorkforceDeploymentTransitionInput(Input):
+    status: Literal["ACTIVE", "PAUSED", "BENCH", "COMPLETED", "CANCELLED"]
+    note: str = Field(default="", min_length=3, max_length=1000)
+
+
 class OrganizationUnitInput(Input):
     name: str = Field(min_length=2, max_length=160)
     unit_type: Literal["DEPARTMENT", "TEAM", "LOCATION", "COST_CENTER"] = "DEPARTMENT"

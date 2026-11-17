@@ -13,6 +13,12 @@ from backend.lifecycle_relationships import record_workforce_deployment_relation
 from backend.security import audit, public, require_organization_permission
 
 router = APIRouter(prefix="/api/workforce", tags=["Workforce deployment"])
+ALLOWED_TRANSITIONS = {
+    "PLANNED": {"ACTIVE", "CANCELLED"},
+    "ACTIVE": {"PAUSED", "BENCH", "COMPLETED", "CANCELLED"},
+    "PAUSED": {"ACTIVE", "BENCH", "COMPLETED", "CANCELLED"},
+    "BENCH": {"CANCELLED"},
+}
 
 
 def _date(value):
@@ -160,6 +166,35 @@ def update_deployment(
     db.flush()
     record_workforce_deployment_relationship(db, row, user)
     audit(db, user.id, "workforce.deployment.updated", row.id, status=row.status)
+    db.commit()
+    db.refresh(row)
+    return public(row)
+
+
+@router.post("/{deployment_id}/transition")
+def transition_deployment(
+    deployment_id: str,
+    data: s.WorkforceDeploymentTransitionInput,
+    user=Depends(require_organization_permission("employees.manage")),
+    db=Depends(get_db),
+):
+    organization_id = organization_id_for(user)
+    row = _row(db, deployment_id, organization_id)
+    if not row:
+        raise HTTPException(404, "Deployment not found")
+    from_status = row.status
+    if data.status not in ALLOWED_TRANSITIONS.get(from_status, set()):
+        raise HTTPException(409, f"Cannot transition deployment from {from_status} to {data.status}")
+    row.status = data.status
+    if data.status == "BENCH":
+        row.client_organization_id = None
+        row.job_id = None
+        row.utilization_percent = 0
+    if data.status in {"COMPLETED", "CANCELLED"} and not row.end_date:
+        row.end_date = m.utcnow()
+    row.notes = f"{row.notes}\n{data.note.strip()}".strip()
+    db.flush()
+    audit(db, user.id, "workforce.deployment.transitioned", row.id, from_status=from_status, to_status=data.status)
     db.commit()
     db.refresh(row)
     return public(row)
